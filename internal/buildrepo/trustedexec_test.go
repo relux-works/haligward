@@ -33,7 +33,7 @@ func TestTrustedExecutableSelection(t *testing.T) {
 			if _, err := SelectTrustedExecutable(name, tool, root); err == nil || !strings.Contains(err.Error(), "managed command root") {
 				t.Fatalf("manager bin: %v", err)
 			}
-			for _, segment := range []string{".agents/bin", ".curator/bin", "global/bin", "environments/example/bin", "runtime/example/bin"} {
+			for _, segment := range []string{".agents/bin", ".archon/bin", ".curator/bin", "global/bin", "environments/example/bin", "runtime/example/bin"} {
 				project := filepath.Join(t.TempDir(), filepath.FromSlash(segment), name)
 				if err := os.MkdirAll(filepath.Dir(project), 0755); err != nil {
 					t.Fatal(err)
@@ -295,5 +295,41 @@ func TestSSHGitSelectionPrecedence(t *testing.T) {
 	}
 	if got, err := os.ReadFile(p); err != nil || string(got) != "unchanged" {
 		t.Fatalf("fixture changed: %v", err)
+	}
+}
+
+// Both configured publication roots are forbidden, even when one overrides
+// the other for publication. A symlink alias must not bypass the boundary.
+func TestOperatorManagedExecutableRootsMigration(t *testing.T) {
+	for _, name := range []string{"git", "ssh"} {
+		t.Run(name, func(t *testing.T) {
+			primary, legacy := t.TempDir(), t.TempDir()
+			t.Setenv("ARCHON_GLOBAL_USER_BIN", primary)
+			t.Setenv("CURATOR_GLOBAL_USER_BIN", legacy)
+			roots := OperatorManagedExecutableRoots()
+			for _, root := range []string{primary, legacy} {
+				tool := filepath.Join(root, name)
+				if err := os.WriteFile(tool, []byte("fixture"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := SelectTrustedExecutable(name, tool, roots...); err == nil || !strings.Contains(err.Error(), "managed command root") {
+					t.Fatalf("managed tool admitted: %v", err)
+				}
+				alias := filepath.Join(t.TempDir(), name)
+				if err := os.Symlink(tool, alias); err == nil {
+					if _, err := SelectTrustedExecutable(name, alias, roots...); err == nil {
+						t.Fatal("alias admitted")
+					}
+				}
+				if got, err := os.ReadFile(tool); err != nil || string(got) != "fixture" {
+					t.Fatal("refusal modified tool")
+				}
+			}
+			t.Setenv("ARCHON_GLOBAL_USER_BIN", "")
+			tool := filepath.Join(legacy, name)
+			if _, err := SelectTrustedExecutable(name, tool, OperatorManagedExecutableRoots()...); err == nil {
+				t.Fatal("legacy-only root admitted")
+			}
+		})
 	}
 }

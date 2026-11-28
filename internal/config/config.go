@@ -267,23 +267,61 @@ func (c *Config) TrustedRegistries() []Registry {
 // is pinned.
 var BuiltinRegistries = []Registry{}
 
-// UserPath resolves the user config path, honoring the env override.
+// Environment variable names controlling manager home and config resolution.
+// Primary ARCHON_* variables take precedence over legacy CURATOR_* fallbacks.
+const (
+	EnvConfig             = "ARCHON_CONFIG"
+	LegacyEnvConfig       = "CURATOR_CONFIG"
+	EnvHome               = "ARCHON_HOME"
+	LegacyEnvHome         = "CURATOR_HOME"
+	EnvSystemConfig       = "ARCHON_SYSTEM_CONFIG"
+	LegacyEnvSystemConfig = "CURATOR_SYSTEM_CONFIG"
+)
+
+// UserPathSource identifies the selected user config override, or "default".
+func UserPathSource() string {
+	for _, key := range []string{EnvConfig, EnvHome, LegacyEnvConfig, LegacyEnvHome} {
+		if os.Getenv(key) != "" {
+			return key
+		}
+	}
+	return "default"
+}
+
+// UserPath resolves primary overrides before legacy overrides, then selects
+// the default manager home without downgrading on primary inspection errors.
 func UserPath() string {
-	if override := os.Getenv("CURATOR_CONFIG"); override != "" {
-		return expandHome(override)
+	if source := UserPathSource(); source != "default" {
+		path := expandHome(os.Getenv(source))
+		if strings.HasSuffix(source, "_HOME") {
+			return filepath.Join(path, "config.json")
+		}
+		return path
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = "."
 	}
-	return filepath.Join(home, ".curator", "config.json")
+	return defaultConfigPath(filepath.Join(home, ".archon", "config.json"), filepath.Join(home, ".curator", "config.json"))
 }
 
-// SystemPath resolves the enforced system config path, honoring the env
-// override; returns "" when no system config exists.
+// defaultConfigPath only falls back when the primary config is absent.
+// An existing home directory alone does not select a config.
+func defaultConfigPath(primary, legacy string) string {
+	if _, err := os.Stat(primary); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return primary
+	}
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return primary
+}
+
+// SystemPath resolves the enforced system config path, honoring primary and
+// legacy overrides; returns "" when no default system config exists.
 func SystemPath() string {
 	candidate := SystemCandidatePath()
-	if os.Getenv("CURATOR_SYSTEM_CONFIG") != "" {
+	if os.Getenv(EnvSystemConfig) != "" || os.Getenv(LegacyEnvSystemConfig) != "" {
 		return candidate
 	}
 	if _, err := os.Stat(candidate); err == nil {
@@ -295,20 +333,19 @@ func SystemPath() string {
 // SystemCandidatePath includes a currently absent default system policy.
 // Transactional consumers freeze its absence as well as existing policy bytes.
 func SystemCandidatePath() string {
-	if override := os.Getenv("CURATOR_SYSTEM_CONFIG"); override != "" {
-		return expandHome(override)
+	for _, key := range []string{EnvSystemConfig, LegacyEnvSystemConfig} {
+		if override := os.Getenv(key); override != "" {
+			return expandHome(override)
+		}
 	}
-	var candidate string
 	if runtime.GOOS == "windows" {
 		programData := os.Getenv("ProgramData")
 		if programData == "" {
 			programData = `C:\ProgramData`
 		}
-		candidate = filepath.Join(programData, "curator", "config.json")
-	} else {
-		candidate = "/etc/curator/config.json"
+		return defaultConfigPath(filepath.Join(programData, "archon", "config.json"), filepath.Join(programData, "curator", "config.json"))
 	}
-	return candidate
+	return defaultConfigPath("/etc/archon/config.json", "/etc/curator/config.json")
 }
 
 // Load reads the user config, overlays the system config, and parses the

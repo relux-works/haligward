@@ -53,6 +53,14 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == godriver.WorkerMode {
 		os.Exit(runNativeBuildWorker())
 	}
+	if os.Getenv(cliHelperProcess) != "1" {
+		// Primary overrides must not hide per-test legacy selections.
+		for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+			if err := os.Unsetenv(key); err != nil {
+				panic(err)
+			}
+		}
+	}
 	// Before any branch that runs tests: a CLI helper child runs git too.
 	restoreGitEnv := testgitenv.Isolate()
 	if os.Getenv(cliHelperProcess) == "1" {

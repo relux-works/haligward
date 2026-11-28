@@ -34,7 +34,9 @@ func postureTestEnv(configPath, home string) []string {
 	env := make([]string, 0, len(os.Environ())+3)
 	for _, item := range os.Environ() {
 		if strings.HasPrefix(item, "HOME=") || strings.HasPrefix(item, "CURATOR_CONFIG=") ||
-			strings.HasPrefix(item, "CURATOR_SYSTEM_CONFIG=") {
+			strings.HasPrefix(item, "CURATOR_SYSTEM_CONFIG=") ||
+			strings.HasPrefix(item, "ARCHON_CONFIG=") || strings.HasPrefix(item, "ARCHON_HOME=") ||
+			strings.HasPrefix(item, "CURATOR_HOME=") || strings.HasPrefix(item, "ARCHON_SYSTEM_CONFIG=") {
 			continue
 		}
 		env = append(env, item)
@@ -1260,5 +1262,30 @@ func TestProductionEnforcedShimDoesNotLeakPermissiveWarning(t *testing.T) {
 				t.Fatalf("stub argv = %q, want the forwarded argument", report.Argv)
 			}
 		})
+	}
+}
+
+func TestPostureTestEnvScrubsManagerOverrides(t *testing.T) {
+	keys := []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG"}
+	for _, key := range keys {
+		t.Setenv(key, "ambient-override")
+	}
+	t.Setenv("CURATOR_CONFIG", "ambient-config")
+	t.Setenv("CURATOR_SYSTEM_CONFIG", "ambient-policy")
+	env := postureTestEnv("fixture-config", "fixture-home")
+	values := map[string]string{}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		values[key] = value
+	}
+	for _, key := range keys {
+		if _, present := values[key]; present {
+			t.Fatalf("%s leaked into child", key)
+		}
+	}
+	for key, want := range map[string]string{"HOME": "fixture-home", "CURATOR_CONFIG": "fixture-config", "CURATOR_SYSTEM_CONFIG": ""} {
+		if value, present := values[key]; !present || value != want {
+			t.Fatalf("%s = %q, present=%t", key, value, present)
+		}
 	}
 }

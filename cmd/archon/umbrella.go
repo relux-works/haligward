@@ -477,7 +477,7 @@ func userBinShimRefused(selection globalbins.Selection) (bool, error) {
 // override to the selector, so an operator-declared publishing
 // directory is honored as the refused shim directory.
 func pathEnvironment() map[string]string {
-	return map[string]string{"PATH": os.Getenv("PATH"), globalbins.UserBinEnv: os.Getenv(globalbins.UserBinEnv)}
+	return map[string]string{"PATH": os.Getenv("PATH"), globalbins.UserBinEnv: os.Getenv(globalbins.UserBinEnv), globalbins.LegacyUserBinEnv: os.Getenv(globalbins.LegacyUserBinEnv)}
 }
 
 func sameDir(a, b string) bool {

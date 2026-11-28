@@ -168,11 +168,9 @@ func posixHook(shellName string, includeGlobal bool, profile TrustProfile) strin
 	if includeGlobal {
 		globalPart = `
 _curator_global_env_file() {
-  local cfg="${CURATOR_CONFIG:-$HOME/.curator/config.json}"
+  local cfg
+  cfg="$(_curator_config_file)"
   local home_dir
-  case "$cfg" in
-    [A-Za-z]:\\*|[A-Za-z]:/*|\\\\*) cfg="$(printf '%s' "$cfg" | tr '\\' '/')" ;;
-  esac
   home_dir="${cfg%/*}"
   if [ "$home_dir" = "$cfg" ]; then
     home_dir="."
@@ -249,12 +247,45 @@ add-zsh-hook chpwd _curator_auto_env 2>/dev/null || true
 	}
 
 	trustPart := `
-_curator_hook_approvals_file() {
-  local cfg="${CURATOR_CONFIG:-$HOME/.curator/config.json}"
-  local home_dir
-  case "$cfg" in
-    [A-Za-z]:\\*|[A-Za-z]:/*|\\\\*) cfg="$(printf '%s' "$cfg" | tr '\\' '/')" ;;
+# Resolve in a subshell to keep temporary variables private in POSIX shells.
+_curator_config_file() (
+  _curator_cfg_home=false
+  if [ -n "${ARCHON_CONFIG:-}" ]; then
+    _curator_cfg="$ARCHON_CONFIG"
+  elif [ -n "${ARCHON_HOME:-}" ]; then
+    _curator_cfg="$ARCHON_HOME"
+    _curator_cfg_home=true
+  elif [ -n "${CURATOR_CONFIG:-}" ]; then
+    _curator_cfg="$CURATOR_CONFIG"
+  elif [ -n "${CURATOR_HOME:-}" ]; then
+    _curator_cfg="$CURATOR_HOME"
+    _curator_cfg_home=true
+  elif [ -e "${HOME:-}/.archon/config.json" ]; then
+    _curator_cfg="${HOME:-}/.archon/config.json"
+  elif [ -e "${HOME:-}/.curator/config.json" ]; then
+    _curator_cfg="${HOME:-}/.curator/config.json"
+  else
+    _curator_cfg="${HOME:-}/.archon/config.json"
+  fi
+  case "$_curator_cfg" in
+    [A-Za-z]:\\*|[A-Za-z]:/*|\\\\*) _curator_cfg="$(printf '%s' "$_curator_cfg" | tr '\\' '/')" ;;
+    "~/"*) _curator_cfg="${HOME:-}/${_curator_cfg#\~/}" ;;
+    "~\\"*) _curator_cfg="${HOME:-}/$(printf '%s' "${_curator_cfg#\~\\}" | tr '\\' '/')" ;;
+    "~") _curator_cfg="${HOME:-}" ;;
   esac
+  if [ "$_curator_cfg_home" = true ]; then
+    while [ "${_curator_cfg%/}" != "$_curator_cfg" ]; do
+      _curator_cfg="${_curator_cfg%/}"
+    done
+    _curator_cfg="$_curator_cfg/config.json"
+  fi
+  printf '%s\n' "$_curator_cfg"
+)
+
+_curator_hook_approvals_file() {
+  local cfg
+  cfg="$(_curator_config_file)"
+  local home_dir
   home_dir="${cfg%/*}"
   if [ "$home_dir" = "$cfg" ]; then
     home_dir="."
@@ -591,7 +622,7 @@ func powershellHook(includeGlobal bool, profile TrustProfile) string {
 	if includeGlobal {
 		globalPart = `
 function Get-CuratorGlobalEnvFile {
-  $cfg = if ($env:CURATOR_CONFIG) { $env:CURATOR_CONFIG } else { Join-Path $HOME ".curator/config.json" }
+  $cfg = Get-CuratorConfigFile
   $homeDir = Split-Path -Parent $cfg
   $candidate = Join-Path $homeDir "global/env.ps1"
   if (Test-Path $candidate) { return $candidate }
@@ -609,8 +640,28 @@ function Invoke-CuratorGlobalEnv {
 		sourceGlobal = "  Invoke-CuratorGlobalEnv\n"
 	}
 	trustPart := `
+function Get-CuratorConfigFile {
+  $cfg = $null
+  $isHome = $false
+  if ($env:ARCHON_CONFIG) { $cfg = $env:ARCHON_CONFIG }
+  elseif ($env:ARCHON_HOME) { $cfg = $env:ARCHON_HOME; $isHome = $true }
+  elseif ($env:CURATOR_CONFIG) { $cfg = $env:CURATOR_CONFIG }
+  elseif ($env:CURATOR_HOME) { $cfg = $env:CURATOR_HOME; $isHome = $true }
+  if ($cfg) {
+    if ($cfg -eq "~") { $cfg = $HOME }
+    elseif ($cfg.StartsWith("~/") -or $cfg.StartsWith("~\")) { $cfg = Join-Path $HOME $cfg.Substring(2) }
+    if ($isHome) { return ($cfg.TrimEnd([char[]]"/\") + "/config.json") }
+    return $cfg
+  }
+  $primary = Join-Path $HOME ".archon/config.json"
+  $legacy = Join-Path $HOME ".curator/config.json"
+  if (Test-Path -LiteralPath $primary) { return $primary }
+  if (Test-Path -LiteralPath $legacy) { return $legacy }
+  return $primary
+}
+
 function Get-CuratorHookApprovalsFile {
-  $cfg = if ($env:CURATOR_CONFIG) { $env:CURATOR_CONFIG } else { Join-Path $HOME ".curator/config.json" }
+  $cfg = Get-CuratorConfigFile
   $homeDir = Split-Path -Parent $cfg
   return (Join-Path $homeDir "hook-approvals.tsv")
 }

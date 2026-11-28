@@ -558,6 +558,7 @@ func hostBinFixture(t *testing.T) (managerHome, fakeHome, providerDir string) {
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("USERPROFILE", fakeHome)
 	t.Setenv(globalbins.UserBinEnv, "")
+	t.Setenv(globalbins.LegacyUserBinEnv, "")
 	return managerHome, fakeHome, providerDir
 }
 
@@ -715,5 +716,37 @@ func TestUmbrellaTrustRootCaseVariantIdentity(t *testing.T) {
 	in.pathEntries = []string{managed}
 	if outcome := resolveProvider("run", in); outcome.resolved != "" || outcome.diagnostic != providerDiagnosticUntrusted || outcome.untrustedPath != refused {
 		t.Fatalf("case-variant managed root outcome = %+v, want an untrusted refusal", outcome)
+	}
+}
+
+func TestPathEnvironmentCarriesBothUserBinOverrides(t *testing.T) {
+	t.Setenv("PATH", "fixture-path")
+	t.Setenv(globalbins.UserBinEnv, "primary-bin")
+	t.Setenv(globalbins.LegacyUserBinEnv, "legacy-bin")
+	got := pathEnvironment()
+	for key, want := range map[string]string{"PATH": "fixture-path", globalbins.UserBinEnv: "primary-bin", globalbins.LegacyUserBinEnv: "legacy-bin"} {
+		if got[key] != want {
+			t.Fatalf("%s = %q, want %q", key, got[key], want)
+		}
+	}
+}
+
+func TestProviderInputsForHostLegacyExplicitBinRefuses(t *testing.T) {
+	managerHome, fakeHome, providerDir := hostBinFixture(t)
+	planted := writeProviderFile(t, providerDir, "curator-run", true)
+	preferred := filepath.Join(fakeHome, ".local", "bin")
+	if err := os.MkdirAll(preferred, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pathValue := preferred + string(os.PathListSeparator) + providerDir
+	t.Setenv("PATH", pathValue)
+	t.Setenv(globalbins.LegacyUserBinEnv, providerDir)
+	in, err := providerInputsForHost(managerHome, nil, nil, providerRevisionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := resolveProvider("run", in)
+	if outcome.resolved != "" || outcome.diagnostic != providerDiagnosticUntrusted || outcome.untrustedPath != planted {
+		t.Fatalf("outcome = %+v, want an untrusted refusal of the legacy explicit shim dir", outcome)
 	}
 }

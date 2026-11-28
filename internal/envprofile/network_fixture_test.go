@@ -67,6 +67,12 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Primary overrides must not hide per-test legacy selections.
+	for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+		if err := os.Unsetenv(key); err != nil {
+			panic(err)
+		}
+	}
 	// An explicit system-policy path is required to exist by config.Load.
 	// Use a neutral fixture, rather than an absent override or host policy.
 	if err := os.WriteFile(filepath.Join(testHome, "system-config.json"), []byte("{\"schema_version\":1}\n"), 0o600); err != nil {

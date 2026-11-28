@@ -57,7 +57,7 @@ func SelectTrustedExecutable(name, configured string, forbiddenRoots ...string) 
 		// Project roots are recognized anywhere in the resolved path, independently
 		// of cwd, so selecting another project's command cannot bypass this check.
 		normalized := "/" + strings.ToLower(filepath.ToSlash(resolved)) + "/"
-		for _, part := range []string{"/.agents/bin/", "/.curator/bin/", "/global/bin/", "/environments/", "/runtime/"} {
+		for _, part := range []string{"/.agents/bin/", "/.archon/bin/", "/.curator/bin/", "/global/bin/", "/environments/", "/runtime/"} {
 			if strings.Contains(normalized, part) {
 				return "", fmt.Errorf("%s executable is inside a managed command root", name)
 			}
@@ -100,7 +100,9 @@ func DiscoveryEnvironment(environment []string) []string {
 
 // OperatorManagedExecutableRoots includes configurable manager command roots.
 // The value comes from operator state, never package or repository data.
-func OperatorManagedExecutableRoots() []string { return []string{os.Getenv("CURATOR_GLOBAL_USER_BIN")} }
+func OperatorManagedExecutableRoots() []string {
+	return []string{os.Getenv("ARCHON_GLOBAL_USER_BIN"), os.Getenv("CURATOR_GLOBAL_USER_BIN")}
+}
 
 // TrustedExecutableSelectionError retains the static reason returned by
 // SelectTrustedExecutable, without including operator paths or OS error text.

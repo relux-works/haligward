@@ -19,16 +19,18 @@ import (
 
 const (
 	// UserBinEnv explicitly selects a safe PATH-visible publication directory.
-	UserBinEnv   = "CURATOR_GLOBAL_USER_BIN"
-	managedFile  = ".curator-managed.json"
-	ledgerSchema = 1
+	UserBinEnv = "ARCHON_GLOBAL_USER_BIN"
+	// LegacyUserBinEnv preserves the original user-bin override.
+	LegacyUserBinEnv = "CURATOR_GLOBAL_USER_BIN"
+	managedFile      = ".curator-managed.json"
+	ledgerSchema     = 1
 )
 
 // Selection reports the selected user bin or why none can be used.
 type Selection struct {
 	Path    string
 	Warning string
-	// Explicit reports whether Path came from CURATOR_GLOBAL_USER_BIN
+	// Explicit reports whether Path came from either user-bin override
 	// rather than the PATH scan: an explicitly configured directory is
 	// the operator-declared publishing location, while a scanned one is
 	// only a candidate until the manager publishes there.
@@ -129,29 +131,34 @@ func Select(home, platform string, environment map[string]string, userHome strin
 		userHome, _ = os.UserHomeDir()
 	}
 	pathDirs := pathDirectories(envValue(environment, "PATH"), platform)
-	explicit := strings.TrimSpace(envValue(environment, UserBinEnv))
+	explicitEnv := UserBinEnv
+	explicit := strings.TrimSpace(envValue(environment, explicitEnv))
+	if explicit == "" {
+		explicitEnv = LegacyUserBinEnv
+		explicit = strings.TrimSpace(envValue(environment, explicitEnv))
+	}
 	if explicit != "" {
 		explicit = expandHome(explicit, userHome)
 		switch {
 		case disallowed(explicit, home, platform):
 			return Selection{Warning: fmt.Sprintf(
 				"global: %s points to a protected tool-manager or Curator directory: %s; choose a normal user bin or use curator shell-init --install",
-				UserBinEnv, explicit,
+				explicitEnv, explicit,
 			)}
 		case !underHome(explicit, userHome, platform):
 			return Selection{Warning: fmt.Sprintf(
 				"global: %s must select a directory below the user home: %s",
-				UserBinEnv, explicit,
+				explicitEnv, explicit,
 			)}
 		case !containsPath(pathDirs, explicit, platform):
 			return Selection{Warning: fmt.Sprintf(
 				"global: %s is not on PATH: %s; add it to PATH or choose an existing user bin",
-				UserBinEnv, explicit,
+				explicitEnv, explicit,
 			)}
 		case !writableOrCreatable(explicit):
 			return Selection{Warning: fmt.Sprintf(
 				"global: %s is not writable: %s; choose a writable PATH directory or use curator shell-init --install",
-				UserBinEnv, explicit,
+				explicitEnv, explicit,
 			)}
 		default:
 			return Selection{Path: explicit, Explicit: true}
@@ -245,7 +252,7 @@ func disallowed(path, managerHome, platform string) bool {
 		}
 		return false
 	}
-	for _, protected := range []string{".agents", ".curator", ".venv", "venv", "venvs"} {
+	for _, protected := range []string{".agents", ".archon", ".curator", ".venv", "venv", "venvs"} {
 		if has(protected) {
 			return true
 		}

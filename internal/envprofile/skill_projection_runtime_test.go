@@ -361,10 +361,15 @@ func TestSkillRuntimePackageHomeIsolation(t *testing.T) {
 				t.Fatalf("%s escapes package HOME", key)
 			}
 		}
+		for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+			if _, present := os.LookupEnv(key); present {
+				t.Fatalf("inherited %s was not cleared", key)
+			}
+		}
 		return
 	}
 	poisoned := t.TempDir()
-	for _, name := range []string{".claude", ".codex", ".config", ".curator"} {
+	for _, name := range []string{".claude", ".codex", ".config", ".curator", ".archon"} {
 		if err := os.Mkdir(filepath.Join(poisoned, name), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -377,7 +382,7 @@ func TestSkillRuntimePackageHomeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := exec.Command(image, "-test.run=^TestSkillRuntimePackageHomeIsolation$")
-	keys := map[string]bool{"HOME": true, "USERPROFILE": true, "CODEX_HOME": true, "CLAUDE_CONFIG_DIR": true, "XDG_CONFIG_HOME": true, "XDG_STATE_HOME": true, "PI_CODING_AGENT_DIR": true, "CURATOR_CONFIG": true, "CURATOR_SYSTEM_CONFIG": true, "CURATOR_GLOBAL_USER_BIN": true, "CURATOR_TEST_HOME_PROBE": true}
+	keys := map[string]bool{"HOME": true, "USERPROFILE": true, "CODEX_HOME": true, "CLAUDE_CONFIG_DIR": true, "XDG_CONFIG_HOME": true, "XDG_STATE_HOME": true, "PI_CODING_AGENT_DIR": true, "CURATOR_CONFIG": true, "CURATOR_SYSTEM_CONFIG": true, "CURATOR_GLOBAL_USER_BIN": true, "CURATOR_TEST_HOME_PROBE": true, "ARCHON_CONFIG": true, "ARCHON_HOME": true, "CURATOR_HOME": true, "ARCHON_SYSTEM_CONFIG": true, "ARCHON_GLOBAL_USER_BIN": true}
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		if !keys[key] {
@@ -394,7 +399,7 @@ func TestSkillRuntimePackageHomeIsolation(t *testing.T) {
 	if out, err := child.CombinedOutput(); err != nil {
 		t.Fatalf("HOME isolation probe: %v %s", err, out)
 	}
-	for _, name := range []string{".claude", ".codex", ".config", ".curator"} {
+	for _, name := range []string{".claude", ".codex", ".config", ".curator", ".archon"} {
 		raw, err := os.ReadFile(filepath.Join(poisoned, name, "sentinel"))
 		if err != nil || string(raw) != "untouched" {
 			t.Fatal("inherited root modified")

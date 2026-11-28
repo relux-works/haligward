@@ -124,10 +124,7 @@ func (c cli) cmdConfigClaudeAuth(args []string) int {
 		if err == nil {
 			origin := "selected-source"
 			if c.config.Path() == config.UserPath() {
-				origin = "default"
-				if os.Getenv("CURATOR_CONFIG") != "" {
-					origin = "CURATOR_CONFIG"
-				}
+				origin = config.UserPathSource()
 			}
 			if printJSON(struct {
 				*config.ClaudeAuthEditPlan

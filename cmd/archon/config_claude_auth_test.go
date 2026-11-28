@@ -198,3 +198,53 @@ func TestConfigClaudeAuthKeychainReferences(t *testing.T) {
 		t.Fatal("keychain references lost", err)
 	}
 }
+
+func TestConfigClaudeAuthManagerEnvironmentSelection(t *testing.T) {
+	for _, source := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "default"} {
+		t.Run(source, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "CURATOR_SYSTEM_CONFIG"} {
+				t.Setenv(key, "")
+			}
+			path := filepath.Join(home, ".archon", "config.json")
+			if source != "default" {
+				path = filepath.Join(home, "selected", "config.json")
+				value := path
+				if strings.HasSuffix(source, "_HOME") {
+					value = filepath.Dir(path)
+				}
+				t.Setenv(source, value)
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(`{"schema_version":2,"skills_root":"skills","projects":{}}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// A valid primary policy overrides a poisoned legacy selection.
+			policy := filepath.Join(home, "policy.json")
+			if err := os.WriteFile(policy, []byte(`{"schema_version":2,"locked":[]}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("ARCHON_SYSTEM_CONFIG", policy)
+			t.Setenv("CURATOR_SYSTEM_CONFIG", filepath.Join(home, "absent-policy.json"))
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"config", "claude-auth", "plan", "--file", filepath.Join(home, "absent-token"), "--out", filepath.Join(home, "candidate.json")}, fileConfigSource(config.UserPath()), &stdout, &stderr)
+			if code != exitOK || stderr.Len() != 0 {
+				t.Fatalf("plan = %d, %s", code, stderr.String())
+			}
+			var plan struct {
+				ConfigPath      string `json:"config_path"`
+				SelectionSource string `json:"selection_source"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
+				t.Fatal(err)
+			}
+			if plan.ConfigPath != path || plan.SelectionSource != source {
+				t.Fatalf("selection = %+v, want %q, %q", plan, path, source)
+			}
+		})
+	}
+}
