@@ -9,44 +9,14 @@ import (
 	"github.com/relux-works/archon/internal/config"
 	"github.com/relux-works/archon/internal/envprofile"
 	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/archon/internal/machineconfig"
 )
 
 // machineFromConfig threads the effective machine knobs used by environment
 // resolution and status: passable_env_names with its presence bit, and the
 // isolation map, pre-overlay user values, and system-lock source.
 func machineFromConfig(cfg *config.Config) envregistry.MachineConfig {
-	machine := envregistry.DefaultMachineConfig()
-	if cfg == nil {
-		return machine
-	}
-	machine.ClaudeSettingsMode = cfg.Env.ClaudeSettingsMode
-	machine.Forms = cfg.Env.Forms
-	machine.PassableEnvNames = cfg.Env.PassableEnvNames
-	machine.PassableEnvNamesSet = cfg.Env.PassableEnvNamesSet
-	machine.Isolation = cfg.Env.Isolation
-	machine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{}
-	for profile, entries := range cfg.Env.CredentialStore {
-		machine.CredentialStore[profile] = map[string]envregistry.CredentialStoreSelection{}
-		for id, selection := range entries {
-			machine.CredentialStore[profile][id] = selection
-		}
-	}
-	if machine.CredentialStore[envregistry.CredentialStoreDefaultProfile] == nil {
-		machine.CredentialStore[envregistry.CredentialStoreDefaultProfile] = map[string]envregistry.CredentialStoreSelection{}
-	}
-	for id, rt := range cfg.Runtimes {
-		if rt.CredentialStore != "" {
-			if _, present := machine.CredentialStore[envregistry.CredentialStoreDefaultProfile][id]; !present {
-				machine.CredentialStore[envregistry.CredentialStoreDefaultProfile][id] = rt.CredentialStore
-			}
-		}
-	}
-	machine.UserIsolation = cfg.UserIsolation
-	machine.IsolationLocked = cfg.Locked["environments.isolation"]
-	machine.IsolationLockSource = cfg.SystemConfigPath
-	machine.Permissions = cfg.Env.Permissions
-	machine.PermissionsLocked = cfg.Locked["environments.permissions"]
-	return machine
+	return machineconfig.MachineFromConfig(cfg)
 }
 
 // profileNativeHomeResolver keeps injected CLI homes consistent across the

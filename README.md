@@ -261,6 +261,11 @@ curator env config show|set|unset [<knob> [<value>]]  # section 12.1 knobs
 # outputs, markers, fragments, and config keep the canonical id.
 ```
 
+Machine administrators can use the separate `archon-configurator` binary
+for live schema discovery, validation, and top-level, environment, or runtime
+configuration edits. Start with `archon-configurator guide` (or
+`--json`); everyday read-only host discovery remains `archon runtime guide`.
+
 Profile listing, environment status and resolution without `--repair` only read
 existing local state. They do not create the builtin `default` profile, acquire
 sources, run implicit vendor release probes or recover pending mutations.

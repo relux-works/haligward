@@ -1,5 +1,20 @@
 # Environment machine configuration
 
+Machine administrators can use the dedicated `archon-configurator` binary
+for a live schema and safe configuration edits:
+
+```sh
+archon-configurator guide
+archon-configurator guide --json
+archon-configurator show --json
+archon-configurator validate
+```
+
+The configurator shares machine configuration and runtime operations with
+`archon` and `curator`. Everyday host discovery remains available through
+`archon runtime guide`; it is read-only and checks binary availability
+without running discovered programs.
+
 ## Host runtime registry
 
 The machine-owned `runtimes` object records which registered harnesses are
