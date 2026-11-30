@@ -7,6 +7,7 @@ import (
 
 	"github.com/relux-works/archon/internal/config"
 	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/archon/internal/envregistry"
 )
 
 // cmdEnvConfig implements `env config show|set|unset` (cli/curator.md): it
@@ -81,6 +82,18 @@ func (c cli) cmdEnvConfigShow(cfg *config.Config, args []string) int {
 		return exitUsage
 	}
 	segments = normalizeEnvKnob(segments)
+	if len(segments) == 2 && segments[0] == "credential_store" && segments[1] != envregistry.CredentialStoreDefaultProfile {
+		if _, present := lookupKnob(env, segments); !present {
+			if canonical := registeredEnvAlias(segments[1]); canonical != "" {
+				selection, err := machineFromConfig(cfg).CredentialStoreFor(envregistry.CredentialStoreDefaultProfile, canonical)
+				if err != nil {
+					_, _ = fmt.Fprintln(c.stderr, "curator:", err)
+					return exitUsage
+				}
+				return c.printJSON(selection)
+			}
+		}
+	}
 	if len(segments) == 3 && segments[0] == "credential_store" {
 		selection, err := machineFromConfig(cfg).CredentialStoreFor(segments[1], segments[2])
 		if err != nil {
@@ -126,6 +139,14 @@ func (c cli) cmdEnvConfigSet(cfg *config.Config, args []string) int {
 	var value any
 	if err := json.Unmarshal([]byte(rawValue), &value); err != nil {
 		value = rawValue
+	}
+	if len(segments) == 2 && segments[0] == "credential_store" && segments[1] != envregistry.CredentialStoreDefaultProfile {
+		if _, isMap := value.(map[string]any); !isMap {
+			if canonical := registeredEnvAlias(segments[1]); canonical != "" {
+				segments = []string{"credential_store", envregistry.CredentialStoreDefaultProfile, canonical}
+				knob = strings.Join(segments, ".")
+			}
+		}
 	}
 	value = normalizeEnvKnobValue(segments, value)
 	object, err := config.ReadRaw(cfg.Path)
@@ -189,6 +210,18 @@ func (c cli) cmdEnvConfigUnset(cfg *config.Config, args []string) int {
 	env, _ := object["environments"].(map[string]any)
 	if env == nil {
 		_, _ = fmt.Fprintf(c.stderr, "curator: environments knob %q is not set\n", knob)
+		return exitFail
+	}
+	if len(segments) == 2 && segments[0] == "credential_store" && segments[1] != envregistry.CredentialStoreDefaultProfile {
+		if _, present := lookupKnob(env, segments); !present {
+			if canonical := registeredEnvAlias(segments[1]); canonical != "" {
+				segments = []string{"credential_store", envregistry.CredentialStoreDefaultProfile, canonical}
+				knob = strings.Join(segments, ".")
+			}
+		}
+	}
+	if lock := config.EnvLockKey(knob); lock != "" && cfg.LockedBySystem(lock) {
+		_, _ = fmt.Fprintf(c.stderr, "curator: environments knob %q is locked by %s; the system value wins\n", knob, cfg.SystemConfigPath)
 		return exitFail
 	}
 	if !deleteKnob(env, segments) {
@@ -263,4 +296,12 @@ func lookupEffective(cfg *config.Config, segments []string) any {
 		return nil
 	}
 	return value
+}
+
+func registeredEnvAlias(id string) string {
+	canonical := envregistry.NormalizeEnvID(id)
+	if _, err := envregistry.ByID(canonical); err != nil {
+		return ""
+	}
+	return canonical
 }

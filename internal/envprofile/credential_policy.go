@@ -15,7 +15,7 @@ import (
 // Muse file is admitted by D10; other forced mappings remain gated.
 func admitCredentialStore(adapter envregistry.Adapter, profile string, selection envregistry.CredentialStoreSelection) error {
 	if adapter.ForcedCredentialStore != "" {
-		if selection == envregistry.CredentialStoreNative || selection == adapter.ForcedCredentialStore {
+		if selection == envregistry.CredentialStoreNative || selection == adapter.ForcedCredentialStore || (selection == envregistry.CredentialStoreKeychain && adapter.SupportsKeychainStore) {
 			return nil
 		}
 		guidance := adapter.ForcedStoreGuidance
@@ -25,6 +25,9 @@ func admitCredentialStore(adapter envregistry.Adapter, profile string, selection
 		return fmt.Errorf("%s: %s/%s selection %s: %s", envregistry.DiagCredentialStoreUnsupported, profile, adapter.ID, selection, guidance)
 	}
 	if selection == envregistry.CredentialStoreNative || adapter.ID == envregistry.Muse && selection == envregistry.CredentialStoreFile {
+		return nil
+	}
+	if (selection == envregistry.CredentialStoreKeychain && adapter.SupportsKeychainStore) || (selection == envregistry.CredentialStoreFile && adapter.SupportsFileStore) {
 		return nil
 	}
 	if adapter.ID == envregistry.CodexCLI && selection == envregistry.CredentialStoreFile {
@@ -43,7 +46,7 @@ func admitCredentialStore(adapter envregistry.Adapter, profile string, selection
 // effectiveCredentialPolicy is the operation-local projection for the existing
 // managed-home credential contract. It is not a runtime qualification or a
 // readiness verdict. Muse maps native to file here; other forced mappings
-// retain activation refusals until qualification and strict consumers land.
+// follow their declared adapter traits.
 type effectiveCredentialPolicy struct {
 	selection      envregistry.CredentialStoreSelection
 	effectiveStore envregistry.CredentialStoreSelection
@@ -92,13 +95,14 @@ func (req *ResolveRequest) resolveCredentialPolicyObserved(adapter envregistry.A
 }
 
 func (req *ResolveRequest) computeCredentialPolicy(adapter envregistry.Adapter, release string) (*effectiveCredentialPolicy, error) {
+	goos := req.targetGOOS()
 	selection, err := req.Machine.CredentialStoreFor(req.Profile, adapter.ID)
 	if err != nil {
 		return nil, err
 	}
 	p := &effectiveCredentialPolicy{
 		selection:      selection,
-		effectiveStore: selection,
+		effectiveStore: adapter.EffectiveCredentialStore(goos, selection),
 		launchEnv:      map[string]string{},
 		links:          map[string]string{}, strategies: map[string]string{}, records: []envmarker.Passthrough{},
 	}
@@ -121,8 +125,8 @@ func (req *ResolveRequest) computeCredentialPolicy(adapter envregistry.Adapter, 
 		p.launchEnv["TBH_CREDENTIAL_BACKEND"] = "file"
 	}
 	if adapter.ForcedCredentialStore != "" {
-		p.effectiveStore = adapter.ForcedCredentialStore
-		if adapter.ForcedCredentialEnvVar != "" {
+		p.effectiveStore = adapter.EffectiveCredentialStore(goos, selection)
+		if p.effectiveStore == adapter.ForcedCredentialStore && adapter.ForcedCredentialEnvVar != "" {
 			p.launchEnv[adapter.ForcedCredentialEnvVar] = adapter.ForcedCredentialEnvValue
 		}
 	}
@@ -137,6 +141,9 @@ func (req *ResolveRequest) computeCredentialPolicy(adapter envregistry.Adapter, 
 	if adapter.ID == envregistry.CodexCLI && p.isolation == envregistry.IsolationIsolated && p.nativeStore != "file" {
 		return nil, fmt.Errorf("%s: isolated is unsupported for codex_cli under native %s storage: the keyring identity is operator-global, independent of CODEX_HOME", envregistry.DiagIsolatedUnsupported, p.nativeStore)
 	}
+	if p.effectiveStore == envregistry.CredentialStoreKeychain && p.isolation == envregistry.IsolationIsolated && adapter.HasKeyringPreferredPassthrough(goos) {
+		return nil, fmt.Errorf("%s: isolated home cannot isolate an operator-global keyring identity", envregistry.DiagIsolatedUnsupported)
+	}
 	if p.isolation == envregistry.IsolationIsolated {
 		if adapter.ID == envregistry.ClaudeCode && runtime.GOOS == "darwin" {
 			p.records = append(p.records, envmarker.Passthrough{
@@ -144,8 +151,15 @@ func (req *ResolveRequest) computeCredentialPolicy(adapter envregistry.Adapter, 
 				SourceRole: "managed", Backend: "keychain", BackendVersion: adapter.VerifiedRelease,
 			})
 		}
+	} else if p.effectiveStore == envregistry.CredentialStoreKeychain {
+		if adapter.VerifiedRelease != "" && (len(adapter.PassthroughFor(goos)) > 0 || adapter.ForcedCredentialStore != "") {
+			p.records = append(p.records, envmarker.Passthrough{
+				Isolation: p.isolation, Strategy: envregistry.StrategyAmbient,
+				SourceRole: "native", Backend: "keychain", BackendVersion: adapter.VerifiedRelease,
+			})
+		}
 	} else {
-		entries := adapter.PassthroughFor(runtime.GOOS)
+		entries := adapter.PassthroughFor(goos)
 		if len(entries) > 0 && adapter.VerifiedRelease == "" {
 			return nil, fmt.Errorf("%s: %s has no verified credential backend release", envregistry.DiagCredentialUnsupported, adapter.ID)
 		}
@@ -164,7 +178,9 @@ func (req *ResolveRequest) computeCredentialPolicy(adapter envregistry.Adapter, 
 			case envregistry.StrategyFileLink:
 				record.Path = entry.Path
 			case envregistry.StrategyKeyringPreferred:
-				if p.nativeStore == "keyring" {
+				if p.effectiveStore == envregistry.CredentialStoreFile {
+					record.Path = entry.Path
+				} else if p.nativeStore == "keyring" {
 					record.Backend = "ambient"
 				} else {
 					record.Path = entry.Path

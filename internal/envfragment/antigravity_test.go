@@ -76,10 +76,26 @@ func TestAntigravityFragmentV7(t *testing.T) {
 		t.Fatal("accepted false force-file env")
 	}
 
-	badStore := *f
-	badStore.CredentialStore = &CredentialStore{Selection: envregistry.CredentialStoreKeychain}
-	if err := CheckBoundary(adapter, envRoot, &badStore); err == nil {
-		t.Fatal("accepted keychain credential store")
+	keychain := *f
+	keychain.Env = map[string]string{}
+	keychain.CredentialStore = &CredentialStore{Selection: envregistry.CredentialStoreKeychain}
+	if err := CheckBoundary(adapter, envRoot, &keychain); err != nil {
+		t.Fatalf("rejected keychain with empty env: %v", err)
+	}
+	keychainWithForceFile := keychain
+	keychainWithForceFile.Env = map[string]string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"}
+	if err := CheckBoundary(adapter, envRoot, &keychainWithForceFile); err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) {
+		t.Fatalf("accepted keychain with force-file env: %v", err)
+	}
+	fileWithoutForce := *f
+	fileWithoutForce.Env = map[string]string{}
+	if err := CheckBoundary(adapter, envRoot, &fileWithoutForce); err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) {
+		t.Fatalf("accepted file without force-file env: %v", err)
+	}
+	native := *f
+	native.CredentialStore = &CredentialStore{Selection: envregistry.CredentialStoreNative}
+	if err := CheckBoundary(adapter, envRoot, &native); err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) {
+		t.Fatalf("accepted native credential store in flag-home fragment: %v", err)
 	}
 
 	badPrompt := *f

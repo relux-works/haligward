@@ -527,13 +527,24 @@ func checkFlagHomeBoundary(adapter envregistry.Adapter, envRoot string, fragment
 		return fmt.Errorf("fragment home.path basename must not be %s", adapter.ForbiddenHomeBasename)
 	}
 	if adapter.ForcedCredentialStore != "" {
-		if fragment.CredentialStore == nil || fragment.CredentialStore.Selection != adapter.ForcedCredentialStore {
-			return fmt.Errorf("%s: managed %s requires effective %s credential store", envregistry.DiagCredentialStoreUnsupported, adapter.ID, adapter.ForcedCredentialStore)
+		if fragment.CredentialStore == nil {
+			return fmt.Errorf("%s: managed %s requires a credential_store selection", envregistry.DiagCredentialStoreUnsupported, adapter.ID)
 		}
-	}
-	if adapter.ForcedCredentialEnvVar != "" {
-		if len(fragment.Env) != 1 || fragment.Env[adapter.ForcedCredentialEnvVar] != adapter.ForcedCredentialEnvValue {
-			return fmt.Errorf("%s: managed %s requires env exactly %s=%s", envregistry.DiagCredentialStoreUnsupported, adapter.ID, adapter.ForcedCredentialEnvVar, adapter.ForcedCredentialEnvValue)
+		switch fragment.CredentialStore.Selection {
+		case adapter.ForcedCredentialStore:
+			if adapter.ForcedCredentialEnvVar != "" {
+				if len(fragment.Env) != 1 || fragment.Env[adapter.ForcedCredentialEnvVar] != adapter.ForcedCredentialEnvValue {
+					return fmt.Errorf("%s: managed %s requires env exactly %s=%s", envregistry.DiagCredentialStoreUnsupported, adapter.ID, adapter.ForcedCredentialEnvVar, adapter.ForcedCredentialEnvValue)
+				}
+			} else if len(fragment.Env) != 0 {
+				return fmt.Errorf("%s: managed %s declares no env variables", envregistry.DiagCredentialStoreUnsupported, adapter.ID)
+			}
+		case envregistry.CredentialStoreKeychain:
+			if !adapter.SupportsKeychainStore || len(fragment.Env) != 0 {
+				return fmt.Errorf("%s: managed %s keychain selection requires keychain support and empty env", envregistry.DiagCredentialStoreUnsupported, adapter.ID)
+			}
+		default:
+			return fmt.Errorf("%s: managed %s does not support credential store %s", envregistry.DiagCredentialStoreUnsupported, adapter.ID, fragment.CredentialStore.Selection)
 		}
 	} else if len(fragment.Env) != 0 {
 		return fmt.Errorf("flag-transported environment %s declares no env variables", adapter.ID)

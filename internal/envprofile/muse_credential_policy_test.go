@@ -35,7 +35,7 @@ func TestMuseCredentialPolicyMatrix(t *testing.T) {
 				configured, _ := json.Marshal(req.Machine.CredentialStore)
 				result, err := Resolve(req)
 				if selection == "keychain" {
-					if err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) || result != nil {
+					if err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) || !strings.Contains(err.Error(), "selection keychain") || result != nil {
 						t.Fatalf("keychain: %v %v", result, err)
 					}
 					if !reflect.DeepEqual(before, snapshotCredentialScope(t, fx)) {

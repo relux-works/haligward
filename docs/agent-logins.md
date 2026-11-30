@@ -6,10 +6,10 @@ Choose the store and isolation before preparing a home for launches.
 
 ## Availability
 
-This reference checks Curator `main` at `205272e7` on 2026-10-16.
-**works today** means implemented there. **rc.7** identifies the next
-implementation contract; those commands are unavailable on this baseline.
-**planned** identifies a proposed capability with no implementation claim.
+This reference describes the implementation in this checkout. **works today**
+means the behavior is implemented here. **rc.7** marks earlier release-slice
+history in sections that have not been rewritten. **planned** identifies a
+proposed capability with no implementation claim.
 The measurements below came from scratch homes on 2026-10-14.
 They describe the named tool releases, without claiming later versions
 behave identically.
@@ -18,7 +18,7 @@ behave identically.
 |---|---|---|
 | `isolation.<profile>.<env-id>` and credential links | works today | Follow the existing per-tool admission table linked below. |
 | `env resolve --format shell`, followed by the tool's login | works today | Login must use the same home and session kind as the launcher. |
-| `credential_store.<profile>.<env-id>` | rc.7 | Machine-owned selector; unsupported mappings refuse. |
+| `credential_store.<profile>.<env-id>` and `credential_store.*.<env-id>` | works today | Machine-owned selector with a wildcard default and per-profile override. |
 | `curator env login` and `curator profile prepare` | rc.7 | Interactive login requires a real terminal. |
 | `login: present \| absent \| unknown` readiness row | rc.7 | Metadata only; presence does not prove successful authentication. |
 | Codex typed `-c` settings and store overrides | rc.7 | The launcher applies overrides without rewriting `config.toml`. |
@@ -71,13 +71,13 @@ macOS and Linux keyring qualification or vendor failure messages.
 | macOS or Linux, selector absent or `file` | `$CODEX_HOME/auth.json`; absence selects `file`. Curator's native file-sharing route is available. | works today |
 | macOS or Linux, `keyring` or `auto` | Uses the OS keyring when available. Backend availability and session access matter; a working desktop keyring does not establish ssh access. Curator refuses isolated mode for either selector. | works today |
 | Per-invocation `-c 'cli_auth_credentials_store="file"'` | The CLI override wins over `config.toml` for that invocation. This is an existing vendor interface. | works today |
-| Curator-selected file/keyring override at login and launch | The launcher transports the machine selection with typed `-c` arguments. | rc.7 |
+| Curator-selected credential-store policy | Manager routing follows the effective selector without rewriting native configuration. | works today |
 
-Curator currently follows the **native** `config.toml` selector. A
-different selector in the managed `config.toml` does not change Curator's
-link strategy. Curator rewrites neither file. Native `keyring` has no
-credential link; `auto` retains a file link for fallback but can use an
-ambient keyring login. Isolated `keyring` or `auto` refuses with
+Curator validates the native `config.toml` selector on every operation and
+does not rewrite that file. The machine selector controls the manager's
+effective route: explicit file uses a file link, while keychain skips the auth
+file link. Native `keyring` has no credential link; `auto` can use an ambient
+keyring login. An operator-global keyring refuses isolated mode with
 `environment_isolated_unsupported`. An unknown native selector refuses
 with `environment_credential_unsupported`; an unreadable or malformed
 native configuration fails resolution, rather than selecting the default.
@@ -130,37 +130,44 @@ login instead belongs to the managed home's exact config-directory identity:
 
 ![Shared and isolated credential layout](../diagrams/plantuml/agent-login-homes.svg)
 
-## Credential store (rc.7)
+## Credential store
 
 The machine selects where a tool stores its login. The exact knob is
 `credential_store.<profile>.<env-id>`, with values `native`, `file`, and
-`keychain`. Its default is `native`. This knob is **rc.7**, unavailable
-on the checked baseline.
+`keychain`. `credential_store.*.<env-id>` sets a machine-wide default, and a
+profile-specific value overrides it. A two-segment environment alias such as
+`credential_store.agy` is shorthand for a machine default. The default when no
+entry matches is `native`.
 
-For profile `P`, select Codex file storage in rc.7 with:
+For profile `P`, select a per-profile store with:
 
 ```bash
 curator env config set credential_store.P.codex_cli file
 ```
 
 The general CLI spelling is
-`curator env config set credential_store.<profile>.<env-id> <value>`.
+`curator env config set credential_store.<profile>.<env-id> <value>`; use
+`credential_store.*.<env-id>` for a machine default.
 The operator owns this machine setting. Packages, overlays, system locks,
 and repositories never select the store. Keychain availability and session
 capabilities belong to the machine. A package must not decide that login
 tokens go to disk.
 
-| Adapter | `native` | `file` | `keychain` | Status |
+| Adapter | `native` | `file` | `keychain` |
 |---|---|---|---|---|
-| Codex | Follow native `config.toml`; absent means file; no override. | `-c 'cli_auth_credentials_store="file"'` at login and launch. | `-c 'cli_auth_credentials_store="keyring"'` only on a qualified macOS backend; otherwise refuse. Isolated remains refused. | rc.7 |
-| Muse | For managed Muse, resolve to effective file under CIP-0017. Preserve the stored `native` default. | `TBH_CREDENTIAL_BACKEND=file` at login and launch. | Refuse; no qualified force-Keychain interface. | rc.7 |
-| Claude | Use the session-qualified native choice. | Refuse; no established force-file interface. | Refuse; no established force-Keychain interface. | rc.7 |
+| Antigravity | `keychain` on macOS; `file` on other platforms. | Sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`; shared mode needs the native token file. | Empty launch environment; no native token file link. |
+| Claude Code | Follow the native session's store. | Admitted as a machine policy; native login behavior remains tool-owned. | Admitted; shared mode uses no file-link passthrough. |
+| Codex CLI | Follow native `config.toml`, after validating its store value. | Admitted; a keyring identity cannot be isolated per home. | Shared keychain mode creates no auth file link; isolated keyring mode refuses. |
+| OpenCode | Follow native behavior. | Admitted as a machine policy. | Admitted; no file-link passthrough is created. |
+| Pi | Follow native behavior. | Admitted as a machine policy. | Admitted; no file-link passthrough is created. |
+| Kimi Code | Follow native behavior. | Admitted as a machine policy. | Admitted; no file-link passthrough is created. |
+| Muse | Managed resolve maps native and file to effective file with its required backend variable. | Uses `TBH_CREDENTIAL_BACKEND=file` at login and launch. | Refused with `environment_credential_store_unsupported`. |
 
-CIP-0017 explicitly changes CIP-0015's generic Muse native mapping.
-An unset or `native` selector becomes effective `file` for managed Muse
-in rc.7. The vendor's ordinary native login remains Keychain-backed on
-the measured macOS release. Shared Muse therefore requires a native
-**file-backed** login; a Keychain-only login is insufficient.
+Machine selectors describe policy for the manager. Only Antigravity's file
+selection injects its documented force-file variable. Other adapter-specific
+login behavior remains governed by the tool's native configuration and login
+flow. Managed Muse preserves the established file mapping: shared mode requires
+a native **file-backed** login; a Keychain-only login is insufficient.
 
 Changing the selector never migrates or deletes a login. Inspect and
 explicitly migrate a recorded backend or link conflict before launching.

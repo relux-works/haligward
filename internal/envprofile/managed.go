@@ -103,6 +103,7 @@ func ManagedHomeDir(home, profile, envID string) string {
 
 // ResolveRequest is one env resolve or repair operation.
 type ResolveRequest struct {
+	credentialGOOS string
 	// readOnly consumes observations and never starts an implicit vendor probe.
 	readOnly bool
 	// Capture remains a strict evidence-producing operation at every level.
@@ -160,6 +161,13 @@ type ResolveRequest struct {
 	// afterStoreInspection injects object disappearance between structure and
 	// pin revalidation. Production leaves this race seam nil.
 	afterStoreInspection func()
+}
+
+func (req *ResolveRequest) targetGOOS() string {
+	if req.credentialGOOS != "" {
+		return req.credentialGOOS
+	}
+	return runtime.GOOS
 }
 
 // ResolveResult is the outcome: exactly one of Document and StaleErr is
@@ -482,7 +490,7 @@ func assembleHomeObserved(req *ResolveRequest, source Source, lock *contextlock.
 	if adapter.ID == envregistry.Muse && credentialPolicy.selection == envregistry.CredentialStoreNative {
 		plan.warnings = append(plan.warnings, "managed Muse maps configured native (including unset) to effective file storage; the stored selector is unchanged; refresh remains unqualified")
 	}
-	if adapter.ForcedCredentialStore != "" && adapter.CredentialPolicyNote != "" && credentialPolicy.selection == envregistry.CredentialStoreNative {
+	if adapter.ForcedCredentialStore != "" && adapter.CredentialPolicyNote != "" && credentialPolicy.selection == envregistry.CredentialStoreNative && credentialPolicy.effectiveStore == adapter.ForcedCredentialStore {
 		plan.warnings = append(plan.warnings, adapter.CredentialPolicyNote)
 	}
 	if form == envregistry.FormReferenced && adapter.ID == envregistry.OpenCode {
@@ -1747,7 +1755,7 @@ func finalizeMarker(op *operation, req *ResolveRequest, plan *homePlan, seeds *s
 			return nil, err
 		}
 	}
-	if err := removeStaleCredentialLinks(plan.adapter, plan.homeDir, native, prior, links, migrateCmd); err != nil {
+	if err := removeStaleCredentialLinks(plan.adapter, plan.homeDir, native, prior, links, plan.credentialPolicy.effectiveStore, true, migrateCmd); err != nil {
 		return nil, err
 	}
 	passthrough, err := req.credentialRecords(plan.adapter, provenance)
@@ -1986,15 +1994,12 @@ func inspectCredentialLink(root, homeRel, path, target string, recorded bool, mi
 // effective set no longer wants — the shared→isolated turn, or a native
 // store gone ambient (§7.4, §10.1): a mode change that leaves a recorded
 // link behind it is the explicit migration, never silent inside repair.
-// A stale recorded symlink still targeting the declared native store
-// refuses with environment_credential_conflict naming the path and
-// points at the explicit migration (migrateCmd); an already-absent path
-// is already gone and the caller drops the record, so hand-removed and
-// crash-recovery shapes converge here. Anything else — a regular file,
-// a symlink to any other target, or a directory — refuses the same way,
-// removing nothing: the operator resolves the conflict out of band and
-// re-runs.
-func removeStaleCredentialLinks(adapter envregistry.Adapter, homeDir, native string, prior *envmarker.Marker, links map[string]string, migrateCmd string) error {
+// A stale recorded symlink still targeting a live declared native store
+// refuses with environment_credential_conflict and points at the explicit
+// migration. Keychain repair may unlink only a recorded dangling symlink whose
+// declared native target is confirmed absent. Every other object refuses and
+// remains untouched.
+func removeStaleCredentialLinks(adapter envregistry.Adapter, homeDir, native string, prior *envmarker.Marker, links map[string]string, effectiveStore envregistry.CredentialStoreSelection, unlinkDangling bool, migrateCmd string) error {
 	if prior == nil || prior.Passthrough == nil {
 		return nil
 	}
@@ -2033,6 +2038,17 @@ func removeStaleCredentialLinks(adapter envregistry.Adapter, homeDir, native str
 		}
 		if got != declared {
 			return fmt.Errorf("%s: %s links to %s, not the recorded credential target %s: refusing to remove it; remove the link out of band and re-run", envregistry.DiagCredentialConflict, full, got, declared)
+		}
+		if effectiveStore == envregistry.CredentialStoreKeychain {
+			target, statErr := stateread.Stat(declared)
+			if statErr == nil && target.Kind == stateread.KindAbsent {
+				if unlinkDangling {
+					if err := os.Remove(full); err != nil {
+						return fmt.Errorf("%s: %s dead recorded credential link cannot be removed: %v", envregistry.DiagCredentialConflict, full, err)
+					}
+				}
+				continue
+			}
 		}
 		return fmt.Errorf("%s: %s is a stale recorded credential link (still targeting the declared store %s): migration needed: unlink it with `%s`; refusing to unlink it here", envregistry.DiagCredentialConflict, full, declared, migrateCmd)
 	}
@@ -3567,7 +3583,7 @@ func repairUnderLock(req *ResolveRequest, adapter envregistry.Adapter, source So
 	if err != nil {
 		return nil, err
 	}
-	if err := removeStaleCredentialLinks(adapter, plan.homeDir, native, verdict.marker, passthroughLinks, migrateCmd); err != nil {
+	if err := removeStaleCredentialLinks(adapter, plan.homeDir, native, verdict.marker, passthroughLinks, plan.credentialPolicy.effectiveStore, false, migrateCmd); err != nil {
 		return nil, err
 	}
 	if adapter.ID == envregistry.OpenCode {

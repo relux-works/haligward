@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -80,6 +81,63 @@ func TestCredentialStoreCLIConfigRoundTrip(t *testing.T) {
 	}
 }
 
+// Two-segment environment selectors target machine defaults, while profile maps
+// retain their identity and explicit native values override wildcard defaults.
+func TestCredentialStoreCLIMachineDefaultsAndProfileCollisions(t *testing.T) {
+	source := writeMachineConfig(t, `{"schema_version":5,"skills_root":"x","projects":{}}`)
+	for _, tc := range []struct{ knob, value string }{
+		{"credential_store.antigravity", "keychain"},
+		{"credential_store.agy", "native"},
+		{"credential_store.team.prod.antigravity", "native"},
+		{"credential_store.*.antigravity", "file"},
+		{"credential_store.*", `{"codex":"keychain","antigravity":"file"}`},
+		{"credential_store.codex", `{"codex_cli":"file"}`},
+	} {
+		if code, _, stderr := runProfile(t, source, "env", "config", "set", tc.knob, tc.value); code != exitOK {
+			t.Fatalf("set %s = %d %s", tc.knob, code, stderr)
+		}
+		source = reloadSource(t, source)
+	}
+	if source.cfg.Env.CredentialStore["*"]["antigravity"] != "file" || source.cfg.Env.CredentialStore["*"]["codex_cli"] != "keychain" {
+		t.Fatalf("machine defaults = %v", source.cfg.Env.CredentialStore["*"])
+	}
+	if source.cfg.Env.CredentialStore["team.prod"]["antigravity"] != "native" || source.cfg.Env.CredentialStore["codex"]["codex_cli"] != "file" {
+		t.Fatalf("profile overrides = %v", source.cfg.Env.CredentialStore)
+	}
+	for knob, want := range map[string]string{
+		"credential_store.agy":                   "file",
+		"credential_store.*.antigravity":         "file",
+		"credential_store.team.prod.antigravity": "native",
+		"credential_store.codex.codex_cli":       "file",
+	} {
+		code, stdout, stderr := runProfile(t, source, "env", "config", "show", knob)
+		if code != exitOK || strings.TrimSpace(stdout) != `"`+want+`"` {
+			t.Fatalf("show %s = %d %s %s; want %s", knob, code, stdout, stderr, want)
+		}
+	}
+	if code, stdout, stderr := runProfile(t, source, "env", "config", "show", "credential_store.codex"); code != exitOK || !strings.Contains(stdout, `"codex_cli": "file"`) {
+		t.Fatalf("profile codex map = %d %s %s", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runProfile(t, source, "env", "config", "show", "credential_store.*"); code != exitOK || !strings.Contains(stdout, `"antigravity": "file"`) {
+		t.Fatalf("wildcard map = %d %s %s", code, stdout, stderr)
+	}
+	if code, _, stderr := runProfile(t, source, "env", "config", "unset", "credential_store.*.antigravity"); code != exitOK {
+		t.Fatalf("unset wildcard selector: %s", stderr)
+	}
+	source = reloadSource(t, source)
+	if code, _, stderr := runProfile(t, source, "env", "config", "set", "credential_store.agy", "file"); code != exitOK {
+		t.Fatalf("set shorthand selector: %s", stderr)
+	}
+	source = reloadSource(t, source)
+	if code, _, stderr := runProfile(t, source, "env", "config", "unset", "credential_store.agy"); code != exitOK {
+		t.Fatalf("unset shorthand selector: %s", stderr)
+	}
+	source = reloadSource(t, source)
+	if code, stdout, stderr := runProfile(t, source, "env", "config", "show", "credential_store.antigravity"); code != exitOK || strings.TrimSpace(stdout) != `"native"` {
+		t.Fatalf("unset default = %d %s %s", code, stdout, stderr)
+	}
+}
+
 // Invalid selectors are rejected atomically beside valid canonical and alias-map controls.
 func TestCredentialStoreCLIConfigRefusesMalformed(t *testing.T) {
 	source := writeMachineConfig(t, `{"schema_version":5,"skills_root":"x","projects":{}}`)
@@ -133,57 +191,97 @@ func TestCredentialStoreCLIPromotion(t *testing.T) {
 	}
 }
 
-// The production CLI composition refuses unavailable explicit-store delivery without a fragment or writes.
-// Native selection remains a positive control. This does not qualify any vendor runtime.
-func TestCredentialStoreCLIResolveRefusesUnqualifiedDelivery(t *testing.T) {
-	source := credentialStoreCLIHome(t)
-	installCLIEnvProfile(t, source)
-	if code, _, stderr := runProfile(t, source, "env", "resolve", "codex", "--repair"); code != exitOK {
-		t.Fatal(stderr)
-	}
-	markerPath, marker, _ := cliEnvMarker(t, source, "codex_cli")
-	authPath := filepath.Join(filepath.Dir(markerPath), "auth.json")
-	link, err := os.Readlink(authPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	native, err := os.ReadFile(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, selection := range []string{"file", "keychain"} {
-		if code, _, stderr := runProfile(t, source, "env", "config", "set", "credential_store.acme.codex", selection); code != exitOK {
-			t.Fatal(stderr)
-		}
-		source = reloadSource(t, source)
-		configBefore, _ := os.ReadFile(source.path)
-		for _, repair := range [][]string{nil, {"--repair"}} {
-			args := append([]string{"env", "resolve", "codex"}, repair...)
-			code, stdout, stderr := runProfile(t, source, args...)
-			want := "codex_settings_unsupported"
-			if selection == "keychain" {
-				want = "environment_credential_store_unsupported"
+// Every declared Codex selector resolves through the production CLI; these
+// controls validate selector routing, not the vendor's runtime behavior.
+func TestCredentialStoreCLIResolveSelectors(t *testing.T) {
+	for _, selection := range []string{"native", "file", "keychain"} {
+		t.Run(selection, func(t *testing.T) {
+			source := credentialStoreCLIHome(t)
+			installCLIEnvProfile(t, source)
+			if code, _, stderr := runProfile(t, source, "env", "config", "set", "credential_store.acme.codex_cli", selection); code != exitOK {
+				t.Fatal(stderr)
 			}
-			if code != exitFail || stdout != "" || !strings.Contains(stderr, want) {
-				t.Fatalf("unqualified %s = %d %s %s", selection, code, stdout, stderr)
+			source = reloadSource(t, source)
+			if code, stdout, stderr := runProfile(t, source, "env", "resolve", "codex", "--repair"); code != exitOK || !strings.Contains(stdout, "launch-env-fragment") {
+				t.Fatalf("resolve selector %s = %d %s %s", selection, code, stdout, stderr)
 			}
-		}
-		for path, want := range map[string][]byte{markerPath: marker, link: native, source.path: configBefore} {
-			got, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(got, want) {
-				t.Fatalf("refusal changed %s: %v", filepath.Base(path), err)
+		})
+	}
+}
+
+// Antigravity resolves native to keychain on macOS and file elsewhere; explicit
+// keychain and file selectors honor machine defaults and per-profile overrides.
+func TestCredentialStoreCLIAntigravityDefaults(t *testing.T) {
+	wantNativeSelection := "file"
+	wantNativeForceFile := true
+	if runtime.GOOS == "darwin" {
+		wantNativeSelection = "keychain"
+		wantNativeForceFile = false
+	}
+	for _, tc := range []struct {
+		name          string
+		defaultSel    string
+		profileSel    string
+		useShorthand  bool
+		seedFile      bool
+		wantSelection string
+		wantForceFile bool
+	}{
+		{name: "platform native default", seedFile: wantNativeForceFile, wantSelection: wantNativeSelection, wantForceFile: wantNativeForceFile},
+		{name: "explicit keychain shorthand", defaultSel: "keychain", useShorthand: true, wantSelection: "keychain", wantForceFile: false},
+		{name: "explicit file shorthand", defaultSel: "file", useShorthand: true, seedFile: true, wantSelection: "file", wantForceFile: true},
+		{name: "profile keychain overrides file default", defaultSel: "file", profileSel: "keychain", wantSelection: "keychain", wantForceFile: false},
+		{name: "profile native overrides file default", defaultSel: "file", profileSel: "native", seedFile: wantNativeForceFile, wantSelection: wantNativeSelection, wantForceFile: wantNativeForceFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := credentialStoreCLIHome(t)
+			installCLIEnvProfile(t, source)
+			if tc.seedFile {
+				token := filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "antigravity-oauth-token")
+				if err := os.MkdirAll(filepath.Dir(token), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(token, []byte("synthetic-token"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		if got, err := os.Readlink(authPath); err != nil || got != link {
-			t.Fatal("refusal changed native credential link")
-		}
-	}
-	if code, _, stderr := runProfile(t, source, "env", "config", "unset", "credential_store.acme.codex"); code != exitOK {
-		t.Fatal(stderr)
-	}
-	source = reloadSource(t, source)
-	if code, stdout, stderr := runProfile(t, source, "env", "resolve", "codex"); code != exitOK || !strings.Contains(stdout, "launch-env-fragment") {
-		t.Fatalf("native control = %d %s %s", code, stdout, stderr)
+			if tc.defaultSel != "" {
+				knob := "credential_store.*.antigravity"
+				if tc.useShorthand {
+					knob = "credential_store.antigravity"
+				}
+				if code, _, stderr := runProfile(t, source, "env", "config", "set", knob, tc.defaultSel); code != exitOK {
+					t.Fatal(stderr)
+				}
+				source = reloadSource(t, source)
+			}
+			if tc.profileSel != "" {
+				if code, _, stderr := runProfile(t, source, "env", "config", "set", "credential_store.acme.antigravity", tc.profileSel); code != exitOK {
+					t.Fatal(stderr)
+				}
+				source = reloadSource(t, source)
+			}
+			code, stdout, stderr := runProfile(t, source, "env", "resolve", "agy", "--repair")
+			if code != exitOK {
+				t.Fatalf("resolve = %d %s", code, stderr)
+			}
+			var fragment map[string]any
+			if err := json.Unmarshal([]byte(stdout), &fragment); err != nil {
+				t.Fatal(err)
+			}
+			store, _ := fragment["credential_store"].(map[string]any)
+			if store["selection"] != tc.wantSelection {
+				t.Fatalf("credential_store = %v, want %s", store, tc.wantSelection)
+			}
+			env, _ := fragment["env"].(map[string]any)
+			if tc.wantForceFile {
+				if env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
+					t.Fatalf("file env = %v", env)
+				}
+			} else if len(env) != 0 {
+				t.Fatalf("keychain env = %v, want empty", env)
+			}
+		})
 	}
 }
 

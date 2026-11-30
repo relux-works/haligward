@@ -145,26 +145,26 @@ func TestMaterializeCaptureCurrentAndRelease(t *testing.T) {
 	_ = lock.Close()
 }
 
-// Native storage captures; unavailable explicit Codex stores refuse exactly as
-// Resolve does, before the closure callback, with no output or fixture changes.
+// Codex selectors all reach the capture callback, while Muse keychain refuses
+// before the callback and leaves the fixture unchanged.
 func TestMaterializeCaptureCredentialStoreAdmission(t *testing.T) {
 	for _, tc := range []struct {
+		id        string
 		selection envregistry.CredentialStoreSelection
-		code      string
+		refusal   string
 	}{
-		{envregistry.CredentialStoreFile, envregistry.DiagCodexSettingsUnsupported},
-		{envregistry.CredentialStoreKeychain, envregistry.DiagCredentialStoreUnsupported},
+		{envregistry.CodexCLI, envregistry.CredentialStoreNative, ""},
+		{envregistry.CodexCLI, envregistry.CredentialStoreFile, ""},
+		{envregistry.CodexCLI, envregistry.CredentialStoreKeychain, ""},
+		{envregistry.Muse, envregistry.CredentialStoreKeychain, envregistry.DiagCredentialStoreUnsupported},
 	} {
-		t.Run(string(tc.selection), func(t *testing.T) {
-			fx, req := captureFixture(t)
-			control, err := CaptureMaterialize(req)
-			if err != nil || control == nil || !bytes.Contains(control.Content, []byte("hello")) {
-				t.Fatalf("native control = %v, %v", control, err)
-			}
+		t.Run(tc.id+"/"+string(tc.selection), func(t *testing.T) {
+			fx, req := captureFixtureForStore(t, tc.id, tc.selection)
 			machine := envregistry.DefaultMachineConfig()
 			machine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{
-				fx.profile: {envregistry.CodexCLI: tc.selection},
+				fx.profile: {tc.id: tc.selection},
 			}
+			req.Resolve.Machine = machine
 			req.ReloadMachine = func() (envregistry.MachineConfig, Policy, error) {
 				return machine, Policy{}, nil
 			}
@@ -176,21 +176,56 @@ func TestMaterializeCaptureCredentialStoreAdmission(t *testing.T) {
 			}
 			before, _ := captureFixtureState(t, fx)
 			got, captureErr := CaptureMaterialize(req)
-			if captureErr == nil || !strings.Contains(captureErr.Error(), tc.code) || got != nil || captured {
-				t.Fatalf("capture = %v, %v, callback=%v; want %s before capture", got, captureErr, captured, tc.code)
-			}
-			resolve := req.Resolve
-			resolve.Machine = machine
-			resolved, resolveErr := Resolve(resolve)
-			if resolveErr == nil || resolveErr.Error() != captureErr.Error() || resolved != nil {
-				t.Fatalf("Resolve = %v, %v; want capture refusal %v and no fragment", resolved, resolveErr, captureErr)
+			if tc.refusal != "" {
+				if captureErr == nil || !strings.Contains(captureErr.Error(), tc.refusal) || got != nil || captured {
+					t.Fatalf("capture = %v, %v, callback=%v; want %s before capture", got, captureErr, captured, tc.refusal)
+				}
+			} else if captureErr != nil || got == nil || !bytes.Contains(got.Content, []byte("hello")) || !captured {
+				t.Fatalf("capture = %v, %v, callback=%v; want successful capture", got, captureErr, captured)
 			}
 			after, _ := captureFixtureState(t, fx)
-			if !bytes.Equal(before, after) {
+			if tc.refusal != "" && !bytes.Equal(before, after) {
 				t.Fatal("credential-store refusal changed source or credential state")
 			}
 		})
 	}
+}
+
+func captureFixtureForStore(t *testing.T, id string, selection envregistry.CredentialStoreSelection) (*managedFixture, MaterializeCaptureRequest) {
+	t.Helper()
+	fx := writeManagedFixture(t, "capture")
+	seedLiveNativeCredentials(t, fx)
+	machine := envregistry.DefaultMachineConfig()
+	machine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{fx.profile: {id: selection}}
+	provision := fx.request(id)
+	provisionMachine := machine
+	if id == envregistry.Muse && selection == envregistry.CredentialStoreKeychain {
+		provisionMachine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{fx.profile: {id: envregistry.CredentialStoreNative}}
+		provisionMachine.Isolation[fx.profile] = map[string]string{id: envregistry.IsolationIsolated}
+		machine.Isolation[fx.profile] = map[string]string{id: envregistry.IsolationIsolated}
+	}
+	provision.Machine = provisionMachine
+	provision.Repair = true
+	if _, err := Resolve(provision); err != nil {
+		t.Fatal(err)
+	}
+	req := MaterializeCaptureRequest{Resolve: fx.request(id)}
+	req.Resolve.Machine = machine
+	req.Resolve.Detect = nil
+	req.ReloadMachine = func() (envregistry.MachineConfig, Policy, error) { return machine, Policy{}, nil }
+	req.Capture = func(c *MaterializeCapture) ([]byte, error) {
+		path := filepath.Join(ManagedHomeDir(c.Request.Home, c.Request.Profile, c.Request.EnvID), "AGENTS.md")
+		path, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
+		}
+		file, err := openReadNoFollow(path)
+		if err != nil {
+			return nil, err
+		}
+		return c.ReadObject(path, file)
+	}
+	return fx, req
 }
 
 // Every durable journal phase refuses at the production capture entry point;

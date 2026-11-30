@@ -1387,7 +1387,7 @@ func SplitEnvKnob(knob string) ([]string, error) {
 			// The final operand is the environment; dots inside the profile
 			// belong to its identifier, not to additional object levels.
 			profile := strings.Join(segments[1:len(segments)-1], ".")
-			if !identifiers.Valid(profile) {
+			if profile != envregistry.CredentialStoreDefaultProfile && !identifiers.Valid(profile) {
 				return nil, verr.New("knob", "credential_store profile %q %s", profile, identifiers.Rule)
 			}
 			segments = []string{segments[0], profile, segments[len(segments)-1]}

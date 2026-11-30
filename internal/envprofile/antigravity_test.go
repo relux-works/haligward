@@ -50,33 +50,45 @@ func TestAntigravityManagedHomeLifecycle(t *testing.T) {
 		t.Fatal("StatusOf missing antigravity row")
 	}
 
-	// Shared isolation fails closed when native ~/.gemini/antigravity-cli/antigravity-oauth-token is absent.
+	// macOS native resolves to keychain and provisions without a native token file.
 	req := fx.request(envregistry.Antigravity)
+	req.credentialGOOS = "darwin"
 	req.Repair = true
-	if _, err := Resolve(req); err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialConflict) {
-		t.Fatalf("shared resolve without native token = %v, want %s", err, envregistry.DiagCredentialConflict)
+	if _, err := Resolve(req); err != nil {
+		t.Fatalf("macOS shared resolve without native token = %v", err)
 	}
 
-	// Explicit keychain credential_store refuses with environment_credential_store_unsupported.
+	// Explicit keychain is admitted and does not add a force-file launch variable.
 	keychainReq := fx.request(envregistry.Antigravity)
+	keychainReq.credentialGOOS = "linux"
 	keychainReq.Repair = true
 	keychainReq.Machine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{
 		fx.profile: {envregistry.Antigravity: envregistry.CredentialStoreKeychain},
 	}
-	if _, err := Resolve(keychainReq); err == nil || !strings.Contains(err.Error(), envregistry.DiagCredentialStoreUnsupported) {
-		t.Fatalf("keychain selector = %v, want %s", err, envregistry.DiagCredentialStoreUnsupported)
+	keychainResult, err := Resolve(keychainReq)
+	if err != nil {
+		t.Fatalf("explicit keychain resolve without native token = %v", err)
+	}
+	var keychainFragment map[string]any
+	if err := json.Unmarshal(keychainResult.Document, &keychainFragment); err != nil {
+		t.Fatal(err)
+	}
+	keychainEnv, _ := keychainFragment["env"].(map[string]any)
+	if len(keychainEnv) != 0 {
+		t.Fatalf("keychain fragment env = %v, want empty", keychainEnv)
 	}
 
 	// Provision under isolated mode without requiring native token.
 	isoReq := fx.request(envregistry.Antigravity)
+	isoReq.credentialGOOS = "darwin"
 	isoReq.Repair = true
 	isoReq.Machine.Isolation[fx.profile] = map[string]string{envregistry.Antigravity: envregistry.IsolationIsolated}
 	isoRes, err := Resolve(isoReq)
 	if err != nil {
 		t.Fatalf("isolated Resolve --repair: %v", err)
 	}
-	if !isoRes.Provisioned {
-		t.Fatal("expected Provisioned=true on first resolve")
+	if isoRes.Provisioned {
+		t.Fatal("expected existing macOS keychain home to be reused")
 	}
 	managedHome := ManagedHomeDir(fx.home, fx.profile, envregistry.Antigravity)
 	if filepath.Base(managedHome) != "antigravity" {
@@ -102,11 +114,11 @@ func TestAntigravityManagedHomeLifecycle(t *testing.T) {
 		t.Fatalf("unexpected fragment home: %v", frag["home"])
 	}
 	envObj, _ := frag["env"].(map[string]any)
-	if len(envObj) != 1 || envObj["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
+	if len(envObj) != 0 {
 		t.Fatalf("unexpected fragment env: %v", envObj)
 	}
 	credObj, _ := frag["credential_store"].(map[string]any)
-	if credObj["selection"] != "file" {
+	if credObj["selection"] != "keychain" {
 		t.Fatalf("unexpected fragment credential_store: %v", credObj)
 	}
 
@@ -161,6 +173,7 @@ func TestAntigravityManagedHomeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	sharedReq := fxShared.request(envregistry.Antigravity)
+	sharedReq.credentialGOOS = "linux"
 	sharedReq.Repair = true
 	if _, err := Resolve(sharedReq); err != nil {
 		t.Fatalf("shared Resolve --repair with live native token: %v", err)
@@ -172,6 +185,7 @@ func TestAntigravityManagedHomeLifecycle(t *testing.T) {
 	}
 	// Bare resolve stays current lock-free.
 	sharedBare := fxShared.request(envregistry.Antigravity)
+	sharedBare.credentialGOOS = "linux"
 	if _, err := Resolve(sharedBare); err != nil {
 		t.Fatalf("shared bare Resolve: %v", err)
 	}

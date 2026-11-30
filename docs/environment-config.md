@@ -28,25 +28,30 @@ All three knobs sit under one `environments` object:
 
 `env status` reports the effective state of every knob below.
 
-## Machine credential-store selector (rc.7 configuration slice)
+## Machine credential-store selector
 
 The user-owned selector uses the allocated `manager-config-v5` envelope:
 
 ```sh
-curator env config set credential_store.example.codex file
-curator env config show credential_store.example.codex_cli
-curator env config unset credential_store.example.codex
+curator env config set credential_store.*.codex_cli file
+curator env config set credential_store.team.prod.codex_cli native
+curator env config show credential_store.*.codex_cli
+curator env config unset credential_store.*.codex_cli
 ```
 
 Values are exactly `native`, `file`, or `keychain`; absent entries mean
-`native`. Set promotes older supported machine files to schema 5 and preserves an
-existing schema 7; unset leaves the current version in place. The persisted member is `environments.credential_store`,
-a profile map of canonical environment IDs (`claude_code`, `codex_cli`,
-`muse`, `pi`, `opencode`). CLI environment positions also accept `claude`
-and `codex`. Profile names are preserved, including internal dots: in
-`credential_store.team.prod.codex`, `team.prod` is the profile and `codex`
-is the environment operand. For whole-map edits a canonical
-environment key wins over its alias, matching existing CLI collision rules.
+`native`. The `*` profile is the machine default; a profile-specific selector
+overrides it, including an explicit profile `native`. Set promotes older
+supported machine files to schema 5 and preserves an existing schema 7; unset
+leaves the current version in place. The persisted member is
+`environments.credential_store`, a profile map of canonical environment IDs.
+All registered harnesses are supported. CLI environment positions also accept
+registered aliases, including `claude`, `codex`, and `agy`. A two-segment path
+such as `credential_store.agy` sets the machine default, while a JSON object at
+`credential_store.codex` remains the profile named `codex`. Profile names are
+preserved, including internal dots: in `credential_store.team.prod.codex`,
+`team.prod` is the profile and `codex` is the environment operand. For
+whole-map edits a canonical environment key wins over its alias.
 Nulls, malformed maps, unknown IDs and unknown selector values refuse
 without changing the machine file. Closed manager-config versions 1–3
 reject this member; version 4 is not allocated. Schema 5 retains version-3
@@ -57,26 +62,26 @@ overlays and repositories do not select it. Existing isolation locks remain
 independent. Editing the knob changes no managed home, marker, link,
 credential, or vendor `config.toml`; it does not migrate a login.
 
-The configuration slice stores policy and threads its typed selection into
-resolve. Native managed-home resolution now computes one operation-local
-credential policy: selection admission, native Codex store, isolation admission,
-links and marker records. Resolve (including repair), status verification and
-credential migration use this projection. Each new operation observes native
-configuration again. The one-time provisioning seed is a separate read; this
-projection is not an atomic snapshot of vendor-owned state. Muse native/unset/file now resolves to effective file and emits v4 with the
-mandatory `TBH_CREDENTIAL_BACKEND=file` literal and all four managed XDG paths.
-The selector remains unchanged. Shared requires a native file-backed login
-under the original XDG config home; if absent, run
-`TBH_CREDENTIAL_BACKEND=file muse login` in that native environment first.
-Isolated creates neither a credential link nor an auth placeholder.
-Other explicit file/keychain application remains disabled: Codex file
-returns `codex_settings_unsupported` pending supported-release
-login/app-server/refresh qualification and strict successor consumers;
-other unavailable mappings return `environment_credential_store_unsupported`.
-Invalid or unreadable native Codex configuration still refuses before this
-delivery diagnostic. No explicit selector silently falls back to native.
-Other adapters retain their existing native behavior. Readiness/login wrappers,
-qualified Codex v5 delivery and adopted external sources remain separate work.
+The selector is resolved once per operation with profile > machine default >
+native precedence. Adapter traits choose any platform default and determine
+which stores are supported. Antigravity's native selection resolves to
+`keychain` on macOS and `file` on other platforms; its explicit `file` selection
+sets `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, while keychain emits an empty
+launch environment and never attempts to link the native token file. Shared
+file mode still requires a live native token. Muse continues to map native,
+unset, and file to effective file with its required backend variable, and it
+refuses keychain. Other registered adapters admit native, file, and keychain
+selectors. Keychain mode skips file-link passthrough. Codex continues to inspect
+its native `config.toml`; malformed, unreadable, or unsupported store values
+remain refusals, and an operator-global keyring cannot be isolated per home.
+
+Flag-home Antigravity fragments carry the effective `credential_store`
+selection. Other non-Muse environment-home adapters retain the existing v2
+fragment shape. Resolve, repair, status verification, and credential migration
+use the same operation-local policy projection. Each new operation observes
+native configuration again; the one-time provisioning seed is a separate read,
+so this projection is not an atomic snapshot of vendor-owned state. No selector
+silently falls back after a refusal.
 Muse v4 carries `root_context: {"exclusive": true}` exactly when resolve
 verifies a declared root surface, including header-only output. Old v1–v3
 readers reject the successor; consumers must support v4 before managed launch.
@@ -234,7 +239,7 @@ a broader user exclusion may already cover a path.
 ## Logging in to managed homes
 
 See [Agent logins](agent-logins.md) for versioned Claude Code, Codex CLI and
-Muse storage behavior, session-specific recipes, and the rc.7 machine-owned
+Muse storage behavior, session-specific recipes, and the machine-owned
 `credential_store` selector (default `native`). The table below describes
 current isolation defaults; the reference marks rc.7 and planned changes
 separately.

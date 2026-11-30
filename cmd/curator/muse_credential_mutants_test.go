@@ -30,7 +30,7 @@ func TestMuseCredentialPolicyNarrowingMutants(t *testing.T) {
 		{"unrelated-root-mints-fact", "internal/envprofile/managed.go", "if _, ok := plan.marker.Surfaces[envmarker.SurfaceRootContext]; ok {", "_, ok := plan.marker.Surfaces[envmarker.SurfaceRootContext]; if !ok { _, e := os.Stat(filepath.Join(req.Home, \"AGENTS.md\")); ok = e == nil }; if ok {", "./cmd/curator", "TestMuseRootContextVectors/no-context"},
 		{"linked-root-fact-dropped", "internal/envprofile/managed.go", "fragment.RootContext = &envfragment.RootContext{Exclusive: true}", "fragment.RootContext = &envfragment.RootContext{Exclusive: true}\nif info, e := os.Lstat(filepath.Join(plan.homeDir, \"config/muse/AGENTS.md\")); e == nil && info.Mode()&os.ModeSymlink != 0 { fragment.RootContext = nil }", "./cmd/curator", "TestMuseRootContextVectors/monolithic"},
 		{"denied-root-admitted", "internal/envprofile/managed.go", "state, err := stateread.ReadFile(target) // #nosec G304 -- link target recomputed from the verified plan", "state, err := stateread.ReadFile(target) // #nosec G304 -- link target recomputed from the verified plan\nif plan.adapter.ID == envregistry.Muse && path == \"config/muse/AGENTS.md\" && errors.Is(err, os.ErrPermission) { continue }", "./cmd/curator", "TestMuseRootContextRefusals/denied"},
-		{"shared-status-misreports-isolation", "internal/envprofile/status.go", "policy.effectiveStore, policy.isolation)", "policy.effectiveStore, map[string]string{\"shared\": \"isolated\", \"isolated\": \"isolated\"}[policy.isolation])", "./cmd/curator", "TestMuseCredentialPolicyStatus/shared"},
+		{"shared-status-misreports-isolation", "internal/envprofile/status.go", "fmt.Sprintf(\"Muse credential policy: effective backend=%s; isolation=%s (optimistic admission; refresh behavior unknown)\", policy.effectiveStore, policy.isolation)", "fmt.Sprintf(\"Muse credential policy: effective backend=%s; isolation=%s (optimistic admission; refresh behavior unknown)\", policy.effectiveStore, map[string]string{\"shared\": \"isolated\", \"isolated\": \"isolated\"}[policy.isolation])", "./cmd/curator", "TestMuseCredentialPolicyStatus/shared"},
 		{"readlink-denial-admitted", "internal/envprofile/muse.go", "link, err = stateread.ReadlinkWith(full, req.passthroughReadlink)\n\t\t\t}", "link, err = stateread.ReadlinkWith(full, req.passthroughReadlink)\n\t\t\t}\nif err != nil && link.Kind == stateread.KindUnreadable { return museAuthState{live: true} }", "./internal/envprofile", "TestMuseAuthRepairAdditionalStates/readlink-error"},
 	}
 	for _, mutant := range mutants {
@@ -55,9 +55,19 @@ func TestMuseCredentialPolicyNarrowingMutants(t *testing.T) {
 // files are rewritten; the CLI subprocess retains its normal git isolation.
 func runMuseProducerOverlay(t *testing.T, file, before, after, pkg, test string) ([]byte, error) {
 	t.Helper()
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
+	root := os.Getenv("PWD")
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err == nil {
+		command := exec.Command(testtoolchain.Go(t), "list", "-f", "{{.Module.Dir}}")
+		command.Dir = root
+		if output, listErr := command.Output(); listErr == nil && strings.TrimSpace(string(output)) != "" {
+			root = strings.TrimSpace(string(output))
+		}
+	} else {
+		var absErr error
+		root, absErr = filepath.Abs("../..")
+		if absErr != nil {
+			t.Fatal(absErr)
+		}
 	}
 	original := filepath.Join(root, filepath.FromSlash(file))
 	payload, err := os.ReadFile(original)
@@ -75,7 +85,11 @@ func runMuseProducerOverlay(t *testing.T, file, before, after, pkg, test string)
 	if err := os.WriteFile(replacement, []byte(strings.Replace(source, before, after, 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{original: replacement}})
+	replacements := map[string]string{original: replacement}
+	if physical, resolveErr := filepath.EvalSymlinks(original); resolveErr == nil && physical != original {
+		replacements[physical] = replacement
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": replacements})
 	if err != nil {
 		t.Fatal(err)
 	}

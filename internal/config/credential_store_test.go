@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/relux-works/archon/internal/envregistry"
 )
 
 // Load admits only canonical machine v5 selectors; failed validation never rewrites the file.
@@ -15,10 +17,12 @@ func TestCredentialStoreConfigGrammar(t *testing.T) {
 	}{
 		{"empty", `{}`, true},
 		{"all selectors", `{"codex":{"codex_cli":"file","claude_code":"native","muse":"keychain","pi":"file","opencode":"native"}}`, true},
+		{"wildcard default", fmt.Sprintf(`{"*":{"%s":"keychain"},"team.prod":{"%s":"file"}}`, envregistry.CodexCLI, envregistry.CodexCLI), true},
 		{"null map", `null`, false},
 		{"array map", `[]`, false},
 		{"null profile", `{"p":null}`, false},
 		{"invalid profile", `{"../p":{}}`, false},
+		{"wildcard cannot be nested profile", `{"team.*":{}}`, false},
 		{"unknown id", `{"p":{"unknown":"file"}}`, false},
 		{"alias id", `{"p":{"codex":"file"}}`, false},
 		{"null selector", `{"p":{"codex_cli":null}}`, false},
@@ -44,6 +48,31 @@ func TestCredentialStoreConfigGrammar(t *testing.T) {
 				t.Fatalf("Load changed machine config: %v", err)
 			}
 		})
+	}
+}
+
+// SplitEnvKnob preserves dotted profiles while admitting the wildcard machine default.
+func TestCredentialStoreKnobGrammar(t *testing.T) {
+	for _, tc := range []struct {
+		knob string
+		want []string
+		bad  bool
+	}{
+		{knob: "credential_store.*." + string(envregistry.CodexCLI), want: []string{"credential_store", "*", string(envregistry.CodexCLI)}},
+		{knob: "credential_store.team.prod." + string(envregistry.CodexCLI), want: []string{"credential_store", "team.prod", string(envregistry.CodexCLI)}},
+		{knob: "credential_store.*", want: []string{"credential_store", "*"}},
+		{knob: "credential_store.team.*." + string(envregistry.CodexCLI), bad: true},
+	} {
+		got, err := SplitEnvKnob(tc.knob)
+		if tc.bad {
+			if err == nil {
+				t.Fatalf("SplitEnvKnob(%q) = %v, want refusal", tc.knob, got)
+			}
+			continue
+		}
+		if err != nil || strings.Join(got, "/") != strings.Join(tc.want, "/") {
+			t.Fatalf("SplitEnvKnob(%q) = %v, %v, want %v", tc.knob, got, err, tc.want)
+		}
 	}
 }
 

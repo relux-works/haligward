@@ -16,7 +16,7 @@ func parseCredentialStore(raw any) (map[string]map[string]envregistry.Credential
 	result := map[string]map[string]envregistry.CredentialStoreSelection{}
 	for profile, rawEntry := range profiles {
 		label := "environments.credential_store." + profile
-		if !identifiers.Valid(profile) {
+		if profile != envregistry.CredentialStoreDefaultProfile && !identifiers.Valid(profile) {
 			return nil, verr.New("environments.credential_store", "profile %q %s", profile, identifiers.Rule)
 		}
 		entries, ok := rawEntry.(map[string]any)

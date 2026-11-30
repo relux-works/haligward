@@ -256,6 +256,9 @@ type Adapter struct {
 	NativeLoginHint                   string
 	ForcedStoreGuidance               string
 	CredentialPolicyNote              string
+	SupportsKeychainStore             bool
+	SupportsFileStore                 bool
+	NativeDefaultStoreDarwin          CredentialStoreSelection
 }
 
 // Registry is the closed revision-1 adapter set (environments §7.1).

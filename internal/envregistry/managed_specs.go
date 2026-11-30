@@ -14,6 +14,7 @@ func init() {
 			EnvAliases[spec.Alias] = spec.ID
 		}
 	}
+	initializeCredentialStoreTraits()
 }
 
 func adapterFromManagedSpec(spec harnessapi.ManagedHomeSpec) Adapter {
@@ -46,8 +47,13 @@ func adapterFromManagedSpec(spec harnessapi.ManagedHomeSpec) Adapter {
 		NativeLoginHint:                   spec.NativeLoginHint,
 		ForcedStoreGuidance:               spec.ForcedStoreGuidance,
 		CredentialPolicyNote:              spec.CredentialPolicyNote,
+		SupportsKeychainStore:             true,
+		SupportsFileStore:                 true,
 		SeedWritten:                       map[string]bool{},
 		Passthrough:                       map[string][]Passthrough{},
+	}
+	if adapter.IsFlagHome() && adapter.ForcedCredentialStore == CredentialStoreFile {
+		adapter.NativeDefaultStoreDarwin = CredentialStoreKeychain
 	}
 	if spec.MCPFilename != "" {
 		adapter.MCP = &Channel{Kind: KindFile, Filename: spec.MCPFilename}
