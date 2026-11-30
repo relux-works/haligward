@@ -160,8 +160,15 @@ func (c cli) cmdEnvConfigSet(cfg *config.Config, args []string) int {
 		object["environments"] = env
 	}
 	setKnob(env, segments, value)
+	if len(segments) == 3 && segments[0] == "credential_store" && segments[1] == envregistry.CredentialStoreDefaultProfile {
+		if runtimes, ok := object["runtimes"].(map[string]any); ok {
+			if entry, ok := runtimes[segments[2]].(map[string]any); ok {
+				entry["credential_store"] = value
+			}
+		}
+	}
 	if segments[0] == "credential_store" {
-		if schema, _ := object["schema_version"].(float64); schema != float64(config.SchemaVersion7) {
+		if schema, _ := object["schema_version"].(float64); schema != float64(config.SchemaVersion5) && schema != float64(config.SchemaVersion7) && schema != float64(config.StartupVerificationSchemaVersion) {
 			config.PromoteSchemaPreservingPosture(object, config.SchemaVersion5, cfg.EffectiveSecurityPosture())
 		}
 	} else if schema, _ := object["schema_version"].(float64); schema == float64(config.SchemaVersion) {
@@ -227,6 +234,21 @@ func (c cli) cmdEnvConfigUnset(cfg *config.Config, args []string) int {
 	if !deleteKnob(env, segments) {
 		_, _ = fmt.Fprintf(c.stderr, "curator: environments knob %q is not set\n", knob)
 		return exitFail
+	}
+	if segments[0] == "credential_store" && len(segments) >= 2 && segments[1] == envregistry.CredentialStoreDefaultProfile {
+		if runtimes, ok := object["runtimes"].(map[string]any); ok {
+			if len(segments) == 3 {
+				if entry, ok := runtimes[segments[2]].(map[string]any); ok {
+					delete(entry, "credential_store")
+				}
+			} else if len(segments) == 2 {
+				for _, rawEntry := range runtimes {
+					if entry, ok := rawEntry.(map[string]any); ok {
+						delete(entry, "credential_store")
+					}
+				}
+			}
+		}
 	}
 	if _, err := config.WriteRaw(cfg.Path, object); err != nil {
 		_, _ = fmt.Fprintln(c.stderr, "curator:", err)

@@ -1,5 +1,28 @@
 # Environment machine configuration
 
+## Host runtime registry
+
+The machine-owned `runtimes` object records which registered harnesses are
+available on this host and which models an operator permits for routing. It
+is admitted in manager-config schemas 5, 7, and 11, cannot be locked by system
+configuration, and is omitted from effective output when empty.
+
+```sh
+archon runtime guide [--json] [--all]
+archon runtime list [--json] [--enabled]
+archon runtime set <harness> --enabled --model <id[:tiers[:reasoning]]>
+archon runtime enable <harness>
+archon runtime disable <harness>
+archon runtime unset <harness>
+```
+
+`guide` and `list` do not read credential contents or launch harness binaries;
+the guide checks binary availability from the host search path. Model tiers are
+`lead`, `flagship`, `heavy`, `mid`, and `fast`. Reasoning levels are `none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. A runtime credential
+store supplies the machine default unless `environments.credential_store`
+already defines that harness; profile selections continue to take precedence.
+
 Operator reference for the `environments` knobs of `manager-config`
 schema 2, including permission mode (environments §10.1/§10.2/§12.1/§12.2),
 the transitive system-module policy (E2), provider trust roots (E4), and

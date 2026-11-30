@@ -101,6 +101,7 @@ var managerKeys = map[string]bool{
 	"script_diagnostics_dir": true,
 	"environments":           true,
 	"extensions":             true,
+	"runtimes":               true,
 }
 
 // ScriptInterpreterIDs is the closed identifier set the operator may bind to
@@ -169,6 +170,7 @@ type Execution struct {
 
 // Config is the effective machine configuration.
 type Config struct {
+	Runtimes                  map[string]RuntimeHarness
 	StartupVerification       StartupVerification
 	StartupVerificationOrigin string
 	Path                      string
@@ -423,6 +425,9 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 	if _, present := systemData["extensions"]; present {
 		return nil, nil, fmt.Errorf("extensions: launcher selections belong only to the selected machine configuration")
 	}
+	if _, present := systemData["runtimes"]; present {
+		return nil, nil, verr.New("runtimes", "is user-owned and cannot be set by system config")
+	}
 	systemSchema, ok := integerValue(systemData["schema_version"])
 	if !ok || (systemSchema != SchemaVersion && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion)) {
 		return nil, nil, verr.New("schema_version", "system config %s requires schema_version 1 or 2", systemPath)
@@ -634,6 +639,17 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 	}
 	if schema != SchemaVersion && schema != SchemaVersion2 && schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
 		return nil, verr.New("schema_version", "unsupported config schema_version %d; this config requires a newer tool", schema)
+	}
+	var runtimes map[string]RuntimeHarness
+	if raw, present := data["runtimes"]; present {
+		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
+			return nil, verr.New("runtimes", "requires manager-config schema_version 5")
+		}
+		var err error
+		runtimes, err = parseRuntimes(raw)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var extensions *LauncherExtensions
 	if raw, present := data["extensions"]; present {
@@ -860,6 +876,7 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 		StartupVerificationOrigin: startupOrigin,
 		Path:                      path,
 		Schema:                    schema,
+		Runtimes:                  runtimes,
 		Extensions:                extensions,
 		Env:                       env,
 		UserIsolation:             env.Isolation,

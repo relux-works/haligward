@@ -226,6 +226,12 @@ func claudeAuthEquivalent(path string, before, after map[string]any) bool {
 	if len(b.Env.CredentialStore) == 0 {
 		b.Env.CredentialStore = nil
 	}
+	if len(a.Runtimes) == 0 {
+		a.Runtimes = nil
+	}
+	if len(b.Runtimes) == 0 {
+		b.Runtimes = nil
+	}
 	return reflect.DeepEqual(a, b)
 }
 

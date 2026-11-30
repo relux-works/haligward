@@ -24,7 +24,23 @@ func machineFromConfig(cfg *config.Config) envregistry.MachineConfig {
 	machine.PassableEnvNames = cfg.Env.PassableEnvNames
 	machine.PassableEnvNamesSet = cfg.Env.PassableEnvNamesSet
 	machine.Isolation = cfg.Env.Isolation
-	machine.CredentialStore = cfg.Env.CredentialStore
+	machine.CredentialStore = map[string]map[string]envregistry.CredentialStoreSelection{}
+	for profile, entries := range cfg.Env.CredentialStore {
+		machine.CredentialStore[profile] = map[string]envregistry.CredentialStoreSelection{}
+		for id, selection := range entries {
+			machine.CredentialStore[profile][id] = selection
+		}
+	}
+	if machine.CredentialStore[envregistry.CredentialStoreDefaultProfile] == nil {
+		machine.CredentialStore[envregistry.CredentialStoreDefaultProfile] = map[string]envregistry.CredentialStoreSelection{}
+	}
+	for id, rt := range cfg.Runtimes {
+		if rt.CredentialStore != "" {
+			if _, present := machine.CredentialStore[envregistry.CredentialStoreDefaultProfile][id]; !present {
+				machine.CredentialStore[envregistry.CredentialStoreDefaultProfile][id] = rt.CredentialStore
+			}
+		}
+	}
 	machine.UserIsolation = cfg.UserIsolation
 	machine.IsolationLocked = cfg.Locked["environments.isolation"]
 	machine.IsolationLockSource = cfg.SystemConfigPath

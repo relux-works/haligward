@@ -320,6 +320,11 @@ refuses them. No marker upgrade is required for this default-native repair.
 >
 > [Agent logins](docs/agent-logins.md) explains credential-store behavior across supported harnesses. The machine selector accepts `native`, `file`, or `keychain`, with `credential_store.*.<env-id>` defaults and profile-specific overrides. Antigravity resolves native to keychain on macOS and file elsewhere; explicit file mode sets its force-file variable. Muse retains its file mapping and refuses keychain. See [machine policy](docs/environment-config.md#machine-credential-store-selector).
 
+The host runtime registry records locally enabled harnesses and allowed models
+in the machine config. Run `archon runtime guide` for an agent-readable view,
+`archon runtime list` to inspect entries, and `archon runtime set|enable|disable|unset`
+to manage them. See [host runtime registry](docs/environment-config.md#host-runtime-registry).
+
 <details>
 <summary>Hybrid scope</summary>
 
