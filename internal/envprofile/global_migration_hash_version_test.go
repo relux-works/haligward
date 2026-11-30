@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextaudit"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/manifest"
+	"github.com/relux-works/haligward/internal/contextaudit"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/manifest"
 )
 
 // migrationRevisionFixture starts with a legacy branch declaration, then pins

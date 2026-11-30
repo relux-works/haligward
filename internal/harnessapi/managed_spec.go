@@ -1,6 +1,6 @@
 package harnessapi
 
-import upstream "github.com/relux-works/archon-pantheon/pkg/harnessapi"
+import upstream "github.com/relux-works/haligward-pantheon/pkg/harnessapi"
 
 type ShadowSpec = upstream.ShadowSpec
 type PassthroughSpec = upstream.PassthroughSpec

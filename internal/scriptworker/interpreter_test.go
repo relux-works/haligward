@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/scriptpolicy"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/scriptpolicy"
 )
 
 // TestResolveInterpreterFromOperatorConfigOnly proves the two closed

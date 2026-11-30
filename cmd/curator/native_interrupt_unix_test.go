@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // Real install entrypoints must propagate Ctrl-C/termination into Build. The

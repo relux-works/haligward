@@ -3,7 +3,7 @@ package envprofile
 import (
 	"testing"
 
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 func enableV2WritersForTest(t *testing.T) {

@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/testcli"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/testcli"
 )
 
 // copyBrokerBinary copies the compiled CLI under a broker basename so

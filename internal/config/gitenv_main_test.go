@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 // TestMain keeps every git this package's tests run off the operator's
@@ -12,7 +12,7 @@ import (
 func TestMain(m *testing.M) {
 	restoreGitEnv := testgitenv.Isolate()
 	// Primary overrides must not hide per-test legacy selections.
-	for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+	for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
 		if err := os.Unsetenv(key); err != nil {
 			panic(err)
 		}

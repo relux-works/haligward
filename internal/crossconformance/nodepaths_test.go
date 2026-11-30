@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/nodesource"
-	"github.com/relux-works/archon/internal/npmsource"
-	"github.com/relux-works/archon/internal/pnpmsource"
-	"github.com/relux-works/archon/internal/yarnclassicsource"
-	"github.com/relux-works/archon/internal/yarnmodernsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/nodesource"
+	"github.com/relux-works/haligward/internal/npmsource"
+	"github.com/relux-works/haligward/internal/pnpmsource"
+	"github.com/relux-works/haligward/internal/yarnclassicsource"
+	"github.com/relux-works/haligward/internal/yarnmodernsource"
 )
 
 // nodeCapture is the manager-neutral result of running one Node manager's

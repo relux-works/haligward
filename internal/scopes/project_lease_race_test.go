@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/projectlease"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/projectlease"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // managerHome is carried separately from the opaque composition projection.

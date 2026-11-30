@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/skillintegrity"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/skillintegrity"
 )
 
 func TestProfileFileSelectionInstallUpdateAndProjectBoundedSource(t *testing.T) {

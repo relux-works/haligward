@@ -15,21 +15,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/hookapproval"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/scopes"
-	"github.com/relux-works/archon/internal/testgitenv"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/hookapproval"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/scopes"
+	"github.com/relux-works/haligward/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 const (
@@ -55,7 +55,7 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv(cliHelperProcess) != "1" {
 		// Primary overrides must not hide per-test legacy selections.
-		for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+		for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
 			if err := os.Unsetenv(key); err != nil {
 				panic(err)
 			}

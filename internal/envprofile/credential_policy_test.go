@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Supported harnesses accept each declared selector; Muse retains its explicit

@@ -40,7 +40,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relux-works/archon/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identifiers"
 )
 
 // ValidProvider reports whether id is an admissible opaque authentication

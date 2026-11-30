@@ -1,10 +1,10 @@
 // Package opencode delegates the OpenCode harness adapter to
-// github.com/relux-works/archon-pantheon/pkg/agentic/systems/opencode.
+// github.com/relux-works/haligward-pantheon/pkg/agentic/systems/opencode.
 package opencode
 
 import (
-	"github.com/relux-works/archon-pantheon/pkg/agentic/systems/opencode"
-	"github.com/relux-works/archon/internal/harnessapi"
+	"github.com/relux-works/haligward-pantheon/pkg/agentic/systems/opencode"
+	"github.com/relux-works/haligward/internal/harnessapi"
 )
 
 const ID harnessapi.ID = "opencode"

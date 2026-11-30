@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/marker"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/marker"
 )
 
 func openProtectedStore(t *testing.T, home string) *buildcache.Store {

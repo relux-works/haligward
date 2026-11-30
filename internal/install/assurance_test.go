@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/buildsource"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildsource"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 type assuredTestProvider struct {

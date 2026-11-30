@@ -13,10 +13,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/opaquescan"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Classes and diagnostics.

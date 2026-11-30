@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // addCLISkillFilesAndRetag appends files to a CLI skill repository fixture

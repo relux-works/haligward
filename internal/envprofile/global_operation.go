@@ -9,14 +9,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/envauthority"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/skillruntime"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/envauthority"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/skillruntime"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // GlobalSkillTransaction joins profile publication and the legacy continuation

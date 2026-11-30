@@ -4,8 +4,8 @@ import (
 	"runtime"
 	"sort"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // GuideHarnessSpec describes one registered harness vocabulary entry.
@@ -24,7 +24,7 @@ type GuideKnobSpec struct {
 	Description string `json:"description"`
 }
 
-// ConfiguratorGuidePayload is the structured archon-configurator-guide/v1 schema.
+// ConfiguratorGuidePayload is the structured haligward-configurator-guide/v1 schema.
 type ConfiguratorGuidePayload struct {
 	Schema       string                     `json:"schema"`
 	Host         map[string]string          `json:"host"`
@@ -143,7 +143,7 @@ func BuildConfiguratorGuide(cfg *config.Config, cfgPath string, pathOverride *st
 
 	harnesses := buildHarnessVocab()
 	return ConfiguratorGuidePayload{
-		Schema:  "archon-configurator-guide/v1",
+		Schema:  "haligward-configurator-guide/v1",
 		Host:    map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH},
 		Config:  cfgMeta,
 		Summary: summary,

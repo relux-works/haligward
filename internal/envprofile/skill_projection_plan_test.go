@@ -9,16 +9,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 type preparationFixture struct {

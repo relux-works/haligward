@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 // BindingsSchemaVersion is the only machine-bindings schema this reader accepts.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // The unmodified selector admits outside homes and excludes managed homes.

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 func TestEffectiveLabels(t *testing.T) {

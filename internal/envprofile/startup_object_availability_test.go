@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 func removeStartupGitObject(t *testing.T, repo, oid string) {

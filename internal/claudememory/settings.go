@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // NativeFile names the operator's default memory, independently of the selected

@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // Source overlays schedule real tool writes without adding a production hook.

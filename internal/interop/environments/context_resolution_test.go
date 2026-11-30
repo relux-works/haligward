@@ -8,12 +8,12 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/pkgversion"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // vectorLock is the context-lock-v1 object as the vectors spell it.

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // TestResolvePublishesCredentialMarkerThroughLockedJournal drives Resolve's

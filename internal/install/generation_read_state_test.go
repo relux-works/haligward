@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 type generationErrorReader struct{ err error }

@@ -3,8 +3,8 @@ package scriptworker
 import (
 	"runtime"
 
-	"github.com/relux-works/archon/internal/scriptpolicy"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/scriptpolicy"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 // Script inventory, probing, and capability evidence for the enforced

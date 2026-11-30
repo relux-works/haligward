@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/relux-works/archon/internal/ciartifact"
+	"github.com/relux-works/haligward/internal/ciartifact"
 )
 
 func main() {

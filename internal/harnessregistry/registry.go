@@ -1,10 +1,10 @@
 // Package harnessregistry delegates the closed compile-time harness catalog to
-// github.com/relux-works/archon-pantheon/pkg/harnessregistry.
+// github.com/relux-works/haligward-pantheon/pkg/harnessregistry.
 package harnessregistry
 
 import (
-	upstream "github.com/relux-works/archon-pantheon/pkg/harnessregistry"
-	"github.com/relux-works/archon/internal/harnessapi"
+	upstream "github.com/relux-works/haligward-pantheon/pkg/harnessregistry"
+	"github.com/relux-works/haligward/internal/harnessapi"
 )
 
 const DefaultID harnessapi.ID = upstream.DefaultID

@@ -11,16 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/testgitenv"
-	"github.com/relux-works/archon/internal/testtoolchain"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 type nativeGlobalFixture struct {

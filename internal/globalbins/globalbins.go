@@ -11,15 +11,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/skillruntime"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/skillruntime"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 const (
 	// UserBinEnv explicitly selects a safe PATH-visible publication directory.
-	UserBinEnv = "ARCHON_GLOBAL_USER_BIN"
+	UserBinEnv = "HALIGWARD_GLOBAL_USER_BIN"
+	// ArchonUserBinEnv preserves the Archon-era override.
+	ArchonUserBinEnv = "ARCHON_GLOBAL_USER_BIN"
 	// LegacyUserBinEnv preserves the original user-bin override.
 	LegacyUserBinEnv = "CURATOR_GLOBAL_USER_BIN"
 	managedFile      = ".curator-managed.json"
@@ -133,6 +135,10 @@ func Select(home, platform string, environment map[string]string, userHome strin
 	pathDirs := pathDirectories(envValue(environment, "PATH"), platform)
 	explicitEnv := UserBinEnv
 	explicit := strings.TrimSpace(envValue(environment, explicitEnv))
+	if explicit == "" {
+		explicitEnv = ArchonUserBinEnv
+		explicit = strings.TrimSpace(envValue(environment, explicitEnv))
+	}
 	if explicit == "" {
 		explicitEnv = LegacyUserBinEnv
 		explicit = strings.TrimSpace(envValue(environment, explicitEnv))
@@ -252,7 +258,7 @@ func disallowed(path, managerHome, platform string) bool {
 		}
 		return false
 	}
-	for _, protected := range []string{".agents", ".archon", ".curator", ".venv", "venv", "venvs"} {
+	for _, protected := range []string{".agents", ".haligward", ".archon", ".curator", ".venv", "venv", "venvs"} {
 		if has(protected) {
 			return true
 		}

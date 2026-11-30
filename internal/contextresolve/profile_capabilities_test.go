@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/contextlock"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/contextlock"
 )
 
 func profileSkillEdge(present bool, hosts ...string) constraint {

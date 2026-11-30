@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 // The gate refuses a v1 NUL tree with the opaque finding whether audit

@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/audit"
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/audit"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 // Production entry: EnsureDefaultWithPolicy -> ensureDefault ->

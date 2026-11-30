@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // Every unrelated registered command rejects takeover through run(), both with

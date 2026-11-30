@@ -1,6 +1,6 @@
 GO ?= go
 VERSION ?= dev
-LDFLAGS := -X github.com/relux-works/curator/internal/version.value=$(VERSION)
+LDFLAGS := -X github.com/relux-works/haligward/internal/version.value=$(VERSION)
 
 # Compiled-build CI gates. EVIDENCE is where each gate writes its raw
 # `go test -json` stream, its suite plan and its platform-case report, so a
@@ -21,6 +21,8 @@ CAPTURE_WORKFLOW_PATH := $(CAPTURE_SOURCE_DIR)/.github/workflows/original-captur
 	capture-source capture-source-revision
 
 build:
+	$(GO) build -ldflags '$(LDFLAGS)' -o bin/haligward ./cmd/haligward
+	$(GO) build -ldflags '$(LDFLAGS)' -o bin/haligward-configurator ./cmd/haligward-configurator
 	$(GO) build -ldflags '$(LDFLAGS)' -o bin/curator ./cmd/curator
 
 capture-source-revision:

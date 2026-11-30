@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // P01: dormant plugin and macro declarations that the selected product never

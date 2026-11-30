@@ -12,10 +12,10 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/projectadapter"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/projectadapter"
 )
 
 type adapterOptions struct{ approval, mcp string }

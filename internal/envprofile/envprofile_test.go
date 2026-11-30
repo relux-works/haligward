@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/contextaudit"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/contextaudit"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // Production entry points under test: Install, List, Update, Remove, Use,

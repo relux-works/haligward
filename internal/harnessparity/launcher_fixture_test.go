@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // Inputs reproduce every row of the six original launcher witnesses. Their

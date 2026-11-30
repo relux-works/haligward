@@ -2,7 +2,7 @@ package envprofile
 
 import (
 	"encoding/json"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 	"os"
 	"os/exec"
 	"path/filepath"

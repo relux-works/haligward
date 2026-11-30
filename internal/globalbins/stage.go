@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 // Forwarding is the staged user-bin mirror of one global installation.

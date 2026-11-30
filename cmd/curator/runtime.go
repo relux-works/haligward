@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
 func (c cli) cmdRuntime(args []string) int {
@@ -56,7 +56,7 @@ func (c cli) cmdRuntimeGuide(cfg *config.Config, args []string) int {
 	if *jsonOut {
 		return c.printJSON(payload)
 	}
-	_, _ = fmt.Fprint(c.stdout, machineconfig.FormatRuntimeGuideMarkdown(payload, "archon"))
+	_, _ = fmt.Fprint(c.stdout, machineconfig.FormatRuntimeGuideMarkdown(payload, "haligward"))
 	return exitOK
 }
 

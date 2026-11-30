@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // Every current test binary that transitively imports scriptworker must answer

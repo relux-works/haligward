@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/gitcred"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/gitcred"
 )
 
 func httpsPromptRequest() BuildHTTPSRequest {

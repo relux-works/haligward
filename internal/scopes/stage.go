@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 // StageConsumer renders the machine-wide consumer registry that must exist

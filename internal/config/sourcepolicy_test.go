@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/identity"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/identity"
 )
 
 func TestDraftPolicyPublishedSchemaCases(t *testing.T) {

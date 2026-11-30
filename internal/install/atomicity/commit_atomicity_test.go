@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/scopes"
-	"github.com/relux-works/archon/internal/staging"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/scopes"
+	"github.com/relux-works/haligward/internal/staging"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // sweepScenario is one complete installation shape the fault sweep walks. Each

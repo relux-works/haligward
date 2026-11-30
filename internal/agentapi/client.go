@@ -9,14 +9,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/agentquery"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/agentquery"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
-// ClientOptions configures the everyday archon Agent-Facing API schema.
+// ClientOptions configures the everyday haligward Agent-Facing API schema.
 type ClientOptions struct {
 	Config               *config.Config
 	ConfigPath           string
@@ -328,7 +328,10 @@ func readSanctuarySessions(dir string, args []agentquery.Arg) ([]map[string]any,
 		if err != nil {
 			return []map[string]any{}, nil
 		}
-		dir = filepath.Join(home, ".archon", "sanctuary", "sessions")
+		dir = filepath.Join(home, ".haligward", "sanctuary", "sessions")
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			dir = filepath.Join(home, ".archon", "sanctuary", "sessions")
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {

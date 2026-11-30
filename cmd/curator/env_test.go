@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // These tests drive the production run() entry point for the env rows and

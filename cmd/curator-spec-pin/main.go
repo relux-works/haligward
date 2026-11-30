@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/relux-works/archon/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/buildrepo"
 )
 
 func main() {

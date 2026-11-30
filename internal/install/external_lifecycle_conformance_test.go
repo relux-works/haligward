@@ -16,13 +16,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/staging"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/staging"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // writeLegacyBuildSkill creates a normal registry skill for the production

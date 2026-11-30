@@ -6,16 +6,16 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/opaquescan"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/transaction"
-	"github.com/relux-works/archon/internal/whitelist"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/transaction"
+	"github.com/relux-works/haligward/internal/whitelist"
 )
 
 // The publication revision is independent of the audit ruleset: it versions

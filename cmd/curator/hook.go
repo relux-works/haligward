@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/relux-works/archon/internal/hookapproval"
-	"github.com/relux-works/archon/internal/manifest"
+	"github.com/relux-works/haligward/internal/hookapproval"
+	"github.com/relux-works/haligward/internal/manifest"
 )
 
 const hookUsage = `curator hook: approve project env files for the shell-hook trust gate (Manager profile §8)

@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 // Manager is the production adapter entry point. It deliberately owns only

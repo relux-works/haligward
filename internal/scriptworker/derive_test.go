@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/scriptpolicy"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/scriptpolicy"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 func runDerivedSession(t *testing.T, fixture *launchFixture) (Result, stubReport) {
@@ -33,7 +33,7 @@ func runDerivedSession(t *testing.T, fixture *launchFixture) (Result, stubReport
 func postureTestEnv(configPath, home string) []string {
 	env := make([]string, 0, len(os.Environ())+3)
 	for _, item := range os.Environ() {
-		if strings.HasPrefix(item, "HOME=") || strings.HasPrefix(item, "CURATOR_CONFIG=") ||
+		if strings.HasPrefix(item, "HOME=") || strings.HasPrefix(item, "HALIGWARD_CONFIG=") || strings.HasPrefix(item, "HALIGWARD_HOME=") || strings.HasPrefix(item, "HALIGWARD_SYSTEM_CONFIG=") || strings.HasPrefix(item, "HALIGWARD_GLOBAL_USER_BIN=") || strings.HasPrefix(item, "CURATOR_CONFIG=") ||
 			strings.HasPrefix(item, "CURATOR_SYSTEM_CONFIG=") ||
 			strings.HasPrefix(item, "ARCHON_CONFIG=") || strings.HasPrefix(item, "ARCHON_HOME=") ||
 			strings.HasPrefix(item, "CURATOR_HOME=") || strings.HasPrefix(item, "ARCHON_SYSTEM_CONFIG=") {
@@ -1266,7 +1266,7 @@ func TestProductionEnforcedShimDoesNotLeakPermissiveWarning(t *testing.T) {
 }
 
 func TestPostureTestEnvScrubsManagerOverrides(t *testing.T) {
-	keys := []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG"}
+	keys := []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG"}
 	for _, key := range keys {
 		t.Setenv(key, "ambient-override")
 	}

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envprofile"
 )
 
 func requireOnePermissivePostureWarning(t *testing.T, stderr string) {

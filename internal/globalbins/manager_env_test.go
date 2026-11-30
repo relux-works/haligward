@@ -9,27 +9,30 @@ import (
 )
 
 func TestUserBinMigrationPrecedence(t *testing.T) {
-	if UserBinEnv != "ARCHON_GLOBAL_USER_BIN" || LegacyUserBinEnv != "CURATOR_GLOBAL_USER_BIN" {
+	if UserBinEnv != "HALIGWARD_GLOBAL_USER_BIN" || ArchonUserBinEnv != "ARCHON_GLOBAL_USER_BIN" || LegacyUserBinEnv != "CURATOR_GLOBAL_USER_BIN" {
 		t.Fatal("override names changed")
 	}
 	for _, tc := range []struct {
-		name            string
-		primary, legacy bool
-		want            string
+		name                      string
+		haligward, archon, legacy bool
+		want                      string
 	}{
-		{"primary", true, false, "primary"}, {"legacy", false, true, "legacy"}, {"both", true, true, "primary"},
+		{"haligward", true, true, true, "haligward"}, {"archon", false, true, true, "archon"}, {"legacy", false, false, true, "legacy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			primary, legacy := filepath.Join(home, "primary"), filepath.Join(home, "legacy")
-			for _, bin := range []string{primary, legacy} {
+			haligward, archon, legacy := filepath.Join(home, "haligward"), filepath.Join(home, "archon"), filepath.Join(home, "legacy")
+			for _, bin := range []string{haligward, archon, legacy} {
 				if err := os.Mkdir(bin, 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
-			env := map[string]string{"PATH": primary + string(os.PathListSeparator) + legacy}
-			if tc.primary {
-				env[UserBinEnv] = primary
+			env := map[string]string{"PATH": haligward + string(os.PathListSeparator) + archon + string(os.PathListSeparator) + legacy}
+			if tc.haligward {
+				env[UserBinEnv] = haligward
+			}
+			if tc.archon {
+				env[ArchonUserBinEnv] = archon
 			}
 			if tc.legacy {
 				env[LegacyUserBinEnv] = legacy
@@ -47,6 +50,7 @@ func TestUserBinMigrationPrecedence(t *testing.T) {
 			// Nil environment reads the real process overrides too.
 			t.Setenv("PATH", env["PATH"])
 			t.Setenv(UserBinEnv, env[UserBinEnv])
+			t.Setenv(ArchonUserBinEnv, env[ArchonUserBinEnv])
 			t.Setenv(LegacyUserBinEnv, env[LegacyUserBinEnv])
 			if actual := Select(manager, runtime.GOOS, nil, home); actual != got {
 				t.Fatalf("process = %+v, injected = %+v", actual, got)
@@ -56,14 +60,14 @@ func TestUserBinMigrationPrecedence(t *testing.T) {
 }
 
 func TestUserBinMigrationRefusals(t *testing.T) {
-	for _, key := range []string{UserBinEnv, LegacyUserBinEnv} {
+	for _, key := range []string{UserBinEnv, ArchonUserBinEnv, LegacyUserBinEnv} {
 		for _, reason := range []string{"protected", "outside home", "off PATH", "not writable"} {
 			t.Run(key+"/"+reason, func(t *testing.T) {
 				home := t.TempDir()
 				bin, path := filepath.Join(home, "bin"), filepath.Join(home, "bin")
 				switch reason {
 				case "protected":
-					bin = filepath.Join(home, ".archon", "bin")
+					bin = filepath.Join(home, ".haligward", "bin")
 					path = bin
 				case "outside home":
 					bin = t.TempDir()
@@ -94,7 +98,7 @@ func TestUserBinMigrationRefusals(t *testing.T) {
 
 func TestDisallowedManagerHomes(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{".archon", ".curator", ".ARCHON"} {
+	for _, name := range []string{".haligward", ".archon", ".curator", ".HALIGWARD", ".ARCHON"} {
 		protected := filepath.Join(root, name, "bin")
 		if !disallowed(protected, filepath.Join(root, "manager"), runtime.GOOS) {
 			t.Fatalf("admitted %q", protected)

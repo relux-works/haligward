@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envmarker"
 )
 
 // Production entry points under test: Install, Use, Sync, List,

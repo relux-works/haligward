@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // DiagOwnershipUnproven identifies canonical entries whose preceding ownership

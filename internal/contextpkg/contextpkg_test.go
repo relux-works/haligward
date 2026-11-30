@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/whitelist"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/whitelist"
 )
 
 // Production entry points under test: ParseManifest, ParseMCP, LoadManifest,

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // Transport semantic rows (repository-transport §§2/6): the fallback

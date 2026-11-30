@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // The fragment schema driver validates the published

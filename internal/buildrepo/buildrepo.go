@@ -17,10 +17,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 const (

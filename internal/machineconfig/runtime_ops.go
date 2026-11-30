@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 type RuntimeGuideHarness struct {
@@ -69,7 +69,7 @@ func BuildRuntimeGuide(cfg *config.Config, all bool, path *string) RuntimeGuideP
 		ids = append(ids, a.ID)
 	}
 	sort.Strings(ids)
-	p := RuntimeGuidePayload{Schema: "archon-runtime-guide/v1", Configured: cfg != nil && len(cfg.Runtimes) > 0, Host: map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH}, Harnesses: []RuntimeGuideHarness{}, Tiers: map[string][]string{}, Setup: "Use runtime set <harness> --enabled --model <spec> to configure local availability."}
+	p := RuntimeGuidePayload{Schema: "haligward-runtime-guide/v1", Configured: cfg != nil && len(cfg.Runtimes) > 0, Host: map[string]string{"os": runtime.GOOS, "arch": runtime.GOARCH}, Harnesses: []RuntimeGuideHarness{}, Tiers: map[string][]string{}, Setup: "Use runtime set <harness> --enabled --model <spec> to configure local availability."}
 	for _, t := range config.RuntimeModelTiers {
 		p.Tiers[t] = []string{}
 	}
@@ -127,11 +127,11 @@ func BuildRuntimeList(cfg *config.Config, enabledOnly bool, path *string) Runtim
 			h = append(h, e)
 		}
 	}
-	return RuntimeListPayload{"archon-runtime-list/v1", h}
+	return RuntimeListPayload{"haligward-runtime-list/v1", h}
 }
 func FormatRuntimeGuideMarkdown(p RuntimeGuidePayload, cliName string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Archon Host Runtime Guide\n\nHost: `%s/%s`\n\n", p.Host["os"], p.Host["arch"])
+	fmt.Fprintf(&b, "# Haligward Host Runtime Guide\n\nHost: `%s/%s`\n\n", p.Host["os"], p.Host["arch"])
 	if !p.Configured {
 		fmt.Fprintf(&b, "No harnesses are configured. Run `%s runtime set <harness> --enabled --model <spec>` to add local availability.\n\n", cliName)
 	} else if len(p.Harnesses) == 0 {

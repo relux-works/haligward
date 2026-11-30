@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 // The real CLI uses the selected source, produces a private candidate without
@@ -200,12 +200,12 @@ func TestConfigClaudeAuthKeychainReferences(t *testing.T) {
 }
 
 func TestConfigClaudeAuthManagerEnvironmentSelection(t *testing.T) {
-	for _, source := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "default"} {
+	for _, source := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "default"} {
 		t.Run(source, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
-			for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "CURATOR_SYSTEM_CONFIG"} {
+			for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "CURATOR_SYSTEM_CONFIG"} {
 				t.Setenv(key, "")
 			}
 			path := filepath.Join(home, ".archon", "config.json")

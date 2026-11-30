@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/devsub"
-	"github.com/relux-works/archon/internal/gitops"
-	manifestpkg "github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/devsub"
+	"github.com/relux-works/haligward/internal/gitops"
+	manifestpkg "github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // legacyDirectoryGit is the canonical network identity shared by the

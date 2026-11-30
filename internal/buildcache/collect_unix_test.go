@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/closureexec"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/closureexec"
 )
 
 // TestSweepRetainsUntrustedUnixState proves that ownership and permission

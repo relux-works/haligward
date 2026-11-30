@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 type vectorPrecedence struct {

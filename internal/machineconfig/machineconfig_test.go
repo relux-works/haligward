@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 func sample(t *testing.T) (string, *config.Config) {
@@ -112,7 +112,7 @@ func TestTopLevelSecretRefusalSchemaPromotionAndAtomicFailure(t *testing.T) {
 
 func TestLockedKeysRefusedForTopAndEnv(t *testing.T) {
 	p, c := sample(t)
-	c.SystemConfigPath = "/etc/archon/system.json"
+	c.SystemConfigPath = "/etc/haligward/system.json"
 	c.Locked = map[string]bool{
 		"security_posture":       true,
 		"environments.isolation": true,
@@ -171,7 +171,7 @@ func TestRuntimeOptionsSyncAndEmptyCleanup(t *testing.T) {
 func TestConfiguratorGuideZeroConfigAndConfigured(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")
 	g := BuildConfiguratorGuide(nil, missing, nil)
-	if g.Schema != "archon-configurator-guide/v1" || g.Config.Exists {
+	if g.Schema != "haligward-configurator-guide/v1" || g.Config.Exists {
 		t.Fatalf("unexpected zero-config guide: %+v", g.Config)
 	}
 	if len(g.Vocabularies.TransitiveSystemModules) != 2 || len(g.Vocabularies.Harnesses) == 0 {

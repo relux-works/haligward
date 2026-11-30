@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 func itoa(n int) string { return strconv.Itoa(n) }

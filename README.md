@@ -1,17 +1,21 @@
-# Curator
+# Haligward
 
-Curator is an agent environment manager (AEM). The software manages what an AI coding agent receives in a project environment: skill packages, transitive dependencies, executable command shims, MCP server requirements, per-agent delivery adapters, and security verification gates. Declarative configuration produces reproducible installations.
+Haligward is an agent environment manager (AEM). The software manages what an AI coding agent receives in a project environment: skill packages, transitive dependencies, executable command shims, MCP server requirements, per-agent delivery adapters, and security verification gates. Declarative configuration produces reproducible installations.
 
 Curator implements the open [Curator Specification](https://github.com/relux-works/curator-spec). The specification defines skill packages, project manifests, installation semantics, and audit registry interactions; sections are cited across this repository as `Spec §N.M`.
 
 ## Agent-facing CLI API
 
-`archon` and `archon-configurator` provide `guide`, `schema`, `q`, and `m`.
+`haligward` and `haligward-configurator` provide `guide`, `schema`, `q`, and `m`.
 Use `guide` and `q 'schema()'` to discover the API, `q '<operation(...)>'`
 for read-only queries, and `m '<mutation(...)>' --dry-run` to preview changes.
 Destructive edits require `--confirm`. Everyday host discovery is available
-through `archon q 'runtimes()'`; machine administration uses
-`archon-configurator`.
+through `haligward q 'runtimes()'`; machine administration uses
+`haligward-configurator`.
+
+Legacy `archon` and `curator` command symlinks remain supported. Configuration
+resolution prefers `HALIGWARD_*` and `~/.haligward`, then falls back to
+`ARCHON_*` and `~/.archon`, and finally `CURATOR_*` and `~/.curator`.
 
 ## Status
 
@@ -270,10 +274,10 @@ curator env config show|set|unset [<knob> [<value>]]  # section 12.1 knobs
 # outputs, markers, fragments, and config keep the canonical id.
 ```
 
-Machine administrators can use the separate `archon-configurator` binary
+Machine administrators can use the separate `haligward-configurator` binary
 for live schema discovery, validation, and top-level, environment, or runtime
-configuration edits. Start with `archon-configurator guide` (or
-`--json`); everyday read-only host discovery remains `archon runtime guide`.
+configuration edits. Start with `haligward-configurator guide` (or
+`--json`); everyday read-only host discovery remains `haligward runtime guide`.
 
 Profile listing, environment status and resolution without `--repair` only read
 existing local state. They do not create the builtin `default` profile, acquire
@@ -335,8 +339,8 @@ refuses them. No marker upgrade is required for this default-native repair.
 > [Agent logins](docs/agent-logins.md) explains credential-store behavior across supported harnesses. The machine selector accepts `native`, `file`, or `keychain`, with `credential_store.*.<env-id>` defaults and profile-specific overrides. Antigravity resolves native to keychain on macOS and file elsewhere; explicit file mode sets its force-file variable. Muse retains its file mapping and refuses keychain. See [machine policy](docs/environment-config.md#machine-credential-store-selector).
 
 The host runtime registry records locally enabled harnesses and allowed models
-in the machine config. Run `archon runtime guide` for an agent-readable view,
-`archon runtime list` to inspect entries, and `archon runtime set|enable|disable|unset`
+in the machine config. Run `haligward runtime guide` for an agent-readable view,
+`haligward runtime list` to inspect entries, and `haligward runtime set|enable|disable|unset`
 to manage them. See [host runtime registry](docs/environment-config.md#host-runtime-registry).
 
 <details>
@@ -856,7 +860,7 @@ See [Linux build-cache process evidence](docs/linux-build-cache-sweep.md) for th
 
 The 40 network-contact vectors from curator-spec `c1a2bb25` are pinned in `internal/audit/testdata/network-contacts.json`; run `go test ./internal/audit ./internal/envprofile -run 'Test(NetworkContact|ProfileNetworkContact)'` for classification, cache, member-install and migration coverage. Fixture paths are placed under `scripts/`, the existing detector surface; save execution logs under `.temp/`.
 
-For the managed Muse policy and v4 slice, run `go test ./internal/envfragment ./internal/envprofile ./cmd/curator -run TestMuse`; this includes synthetic fixtures and narrowing controls, not runtime qualification. Credential-store conformance checks use `go test ./internal/config ./internal/envregistry ./internal/envfragment ./internal/envprofile ./cmd/archon ./cmd/curator -run 'TestCredentialStore|TestAntigravity'`. See [machine credential-store configuration](docs/environment-config.md#machine-credential-store-selector) for wildcard defaults, profile precedence, and platform behavior. Keep validation output under `.temp/`.
+For the managed Muse policy and v4 slice, run `go test ./internal/envfragment ./internal/envprofile ./cmd/curator -run TestMuse`; this includes synthetic fixtures and narrowing controls, not runtime qualification. Credential-store conformance checks use `go test ./internal/config ./internal/envregistry ./internal/envfragment ./internal/envprofile ./cmd/haligward ./cmd/curator -run 'TestCredentialStore|TestAntigravity'`. See [machine credential-store configuration](docs/environment-config.md#machine-credential-store-selector) for wildcard defaults, profile precedence, and platform behavior. Keep validation output under `.temp/`.
 
 The [Codex 0.164.0 permission grammar record](docs/qualification/codex-0.164.0.md) preserves sanitized native observations and admission limits.
 The [Codex 0.167.0 permission grammar record](docs/qualification/codex-0.167.0.md) independently repeats those probes for the exact disposable npm binary and records the comparison.

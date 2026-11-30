@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildmeta"
 )
 
 // newSweepStore builds a store whose manager home is provable protected state.

@@ -16,17 +16,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/envfiles"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/scopes"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/envfiles"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/scopes"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // authoritativeDryRunCase is the published no-mutation contract. Only the field

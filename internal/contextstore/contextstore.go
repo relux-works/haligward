@@ -16,13 +16,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/opaquescan"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Diagnostics for state trees (environments §1.1). A missing path operand

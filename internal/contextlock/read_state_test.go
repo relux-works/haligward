@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 func TestReadDistinguishesAbsentAndUnreadableLock(t *testing.T) {

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 const markdownContact = "Read https://api.example.net/guide\n"

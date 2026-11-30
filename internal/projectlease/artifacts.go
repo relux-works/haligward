@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/buildrepo"
 )
 
 // verifyArtifacts rechecks entry presence, not cache receipt/hash validity:

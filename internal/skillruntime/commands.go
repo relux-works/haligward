@@ -8,14 +8,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/staging"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/staging"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // Export is one actual exposed command and its admitted provider.

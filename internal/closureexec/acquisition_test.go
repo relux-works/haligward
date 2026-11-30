@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 type acquisitionRunnerFixture struct {

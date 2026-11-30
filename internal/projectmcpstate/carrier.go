@@ -11,12 +11,12 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/pkgversion"
-	"github.com/relux-works/archon/internal/projectmcp"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/projectmcp"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // Resolved binds a package declaration to exact acquired content and server.

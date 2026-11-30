@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 type binding struct {

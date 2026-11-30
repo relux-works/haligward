@@ -15,16 +15,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/identity"
-	markerpkg "github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/identity"
+	markerpkg "github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // registryFixture describes how the fake registry stamps and serves its

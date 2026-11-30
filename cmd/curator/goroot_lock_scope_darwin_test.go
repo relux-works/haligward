@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 const unrelatedGOROOTChildMarker = "CURATOR_TEST_UNRELATED_GOROOT_CHILD_MARKER"

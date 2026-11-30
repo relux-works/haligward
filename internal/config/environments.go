@@ -8,10 +8,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 // Environments is the machine environments configuration (environments

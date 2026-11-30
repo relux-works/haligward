@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 var topKeys = map[string]bool{

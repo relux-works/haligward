@@ -13,12 +13,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/harnessapi"
-	"github.com/relux-works/archon/internal/harnessregistry"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/harnessapi"
+	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // AgentPaths maps agent identifiers to their project-relative adapter

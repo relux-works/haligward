@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/curatormutations"
+	"github.com/relux-works/haligward/internal/curatormutations"
 	"gopkg.in/yaml.v3"
 )
 

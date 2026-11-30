@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 // ResolutionClass records where one observed or declared read resolved.

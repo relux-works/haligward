@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/scopes"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/scopes"
 )
 
 // setupLegacyScriptRepo lays out one runnable schema-9 script skill as a

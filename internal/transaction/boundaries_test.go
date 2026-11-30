@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 // boundaryCall records one per-write guard invocation.

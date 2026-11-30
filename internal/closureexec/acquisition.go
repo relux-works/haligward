@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 const (

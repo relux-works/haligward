@@ -6,7 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/relux-works/archon/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/buildrepo"
 	"os"
 	"os/exec"
 	"path/filepath"

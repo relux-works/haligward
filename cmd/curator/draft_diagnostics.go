@@ -20,8 +20,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 // draftRemediation maps one stable error class to its sanitized operator

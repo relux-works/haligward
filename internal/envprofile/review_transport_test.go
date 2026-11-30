@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/privatedir"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/privatedir"
 )
 
 // The reviewer regression keeps its original name. Both origin substitution

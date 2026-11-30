@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/globalbins"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/globalbins"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // TestGlobalReconcilesOwnedLegacyForwardingLink drives install.Global against

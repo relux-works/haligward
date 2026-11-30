@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // Production entry points under test: Install, UpdateWithPolicy, Resolve,

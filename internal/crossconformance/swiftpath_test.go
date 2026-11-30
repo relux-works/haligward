@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // swiftDestinations are the two exact SwiftPM destinations the cross suite

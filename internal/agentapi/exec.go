@@ -1,5 +1,5 @@
 // Package agentapi provides the standard agentquery-backed Agent-Facing API
-// shared by archon, curator, and archon-configurator.
+// shared by haligward, curator, and haligward-configurator.
 package agentapi
 
 import (
@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/agentquery"
+	"github.com/relux-works/haligward/internal/agentquery"
 )
 
 // ParseFormat maps CLI --format values to agentquery OutputMode.

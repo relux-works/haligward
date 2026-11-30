@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/agentquery"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/agentquery"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
 func setupTestConfig(t *testing.T) (string, *config.Config) {
@@ -116,9 +116,29 @@ func TestClientSchemaQueryProjectionBatchingAndSessions(t *testing.T) {
 	}
 
 	// 5. Guide rendering (Markdown & JSON)
-	md, err := RenderGuide(s, "Archon Agent Guide", ClientGuideOverview(ClientOptions{Config: reloaded, ConfigPath: p, PathOverride: &binDir}), "", agentquery.LLMReadable)
+	md, err := RenderGuide(s, "Haligward Agent Guide", ClientGuideOverview(ClientOptions{Config: reloaded, ConfigPath: p, PathOverride: &binDir}), "", agentquery.LLMReadable)
 	if err != nil || !strings.Contains(string(md), "## runtimes") {
 		t.Fatalf("RenderGuide markdown: err=%v out=%s", err, string(md))
+	}
+}
+
+func TestSanctuarySessionsFallsBackToArchonHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	legacy := filepath.Join(home, ".archon", "sanctuary", "sessions", "legacy-session")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "state.json"), []byte(`{"execution":"legacy-session","goal":{"state":"active"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := readSanctuarySessions("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["execution"] != "legacy-session" {
+		t.Fatalf("legacy sessions = %#v", rows)
 	}
 }
 
@@ -191,7 +211,7 @@ func TestConfiguratorZeroConfigGuideAndStatus(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), `"exists": false`) {
 		t.Fatalf("zero-config status(): err=%v out=%s", err, string(out))
 	}
-	md, err := RenderGuide(s, "Archon Configurator Guide", ConfiguratorGuideOverview(ConfiguratorOptions{ConfigPath: missing}), "credential_store", agentquery.LLMReadable)
+	md, err := RenderGuide(s, "Haligward Configurator Guide", ConfiguratorGuideOverview(ConfiguratorOptions{ConfigPath: missing}), "credential_store", agentquery.LLMReadable)
 	if err != nil || !strings.Contains(string(md), "## credential_store") {
 		t.Fatalf("zero-config guide(topic=credential_store): err=%v out=%s", err, string(md))
 	}

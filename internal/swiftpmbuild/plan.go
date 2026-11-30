@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/swiftpminterop"
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/swiftpminterop"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // executionPolicyID is the exact C5 execution policy this stage plans under.

@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 func isCode(err error, code string) bool {

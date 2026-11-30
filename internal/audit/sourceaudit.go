@@ -32,12 +32,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // SourceAuditSchemaVersion is the only source-audit wire version accepted.

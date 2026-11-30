@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/opaquescan"
 )
 
 func TestContentHashFollowsWriterVersionNULRule(t *testing.T) {

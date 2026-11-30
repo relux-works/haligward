@@ -7,16 +7,16 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/devsub"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/opaquescan"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/whitelist"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/devsub"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/whitelist"
 )
 
 // DraftResolveConfig carries the explicit inputs of one draft source

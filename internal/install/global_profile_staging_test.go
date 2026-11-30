@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/manifest"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/manifest"
 )
 
 // Private compilation holds the global project lock, leaves the home lock

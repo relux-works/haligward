@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // Boundary semantic rows (protocol/skillfile-sources.md §1): every case

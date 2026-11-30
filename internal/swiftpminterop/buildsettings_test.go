@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // swiftpmSetting builds a build-setting record in exactly the shape

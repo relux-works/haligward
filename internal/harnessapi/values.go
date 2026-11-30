@@ -3,8 +3,8 @@ package harnessapi
 import (
 	"time"
 
-	upstream "github.com/relux-works/archon-pantheon/pkg/harnessapi"
-	"github.com/relux-works/archon/internal/harnessvalue"
+	upstream "github.com/relux-works/haligward-pantheon/pkg/harnessapi"
+	"github.com/relux-works/haligward/internal/harnessvalue"
 )
 
 const (

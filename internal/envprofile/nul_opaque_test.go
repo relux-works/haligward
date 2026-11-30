@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextaudit"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/opaquescan"
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/contextaudit"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/opaquescan"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 // TestInstallBlocksBothV1CollidingSkillTrees drives Install through

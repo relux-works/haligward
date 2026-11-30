@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 // A lock-named store entry that is missing after lock creation is refused

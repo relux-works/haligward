@@ -16,14 +16,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/pkgversion"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/startupverification"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/whitelist"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/startupverification"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/whitelist"
 )
 
 // File names fixed by the protocol.

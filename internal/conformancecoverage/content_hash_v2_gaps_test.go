@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/registry"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/registry"
 )
 
 func isContentHashV2Gap(gap Gap) bool {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 	"os"
 	"path/filepath"
 	"reflect"

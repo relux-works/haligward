@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/contextstore"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/contextstore"
 )
 
 // Adapted upstream witness, retaining its name. Install -> resolver ->

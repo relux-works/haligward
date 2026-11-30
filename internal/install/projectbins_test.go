@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 // A colliding foreign file refuses the complete install and preserves its

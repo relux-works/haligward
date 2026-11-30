@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/relux-works/archon/internal/harnessapi"
+	"github.com/relux-works/haligward/internal/harnessapi"
 )
 
 func code(err error) string {

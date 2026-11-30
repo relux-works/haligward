@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Proven absence is allowed; an untraversable ancestor or dangling ownership

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 func buildKnobCatalog() map[string][]GuideKnobSpec {
@@ -53,31 +53,31 @@ func buildKnobCatalog() map[string][]GuideKnobSpec {
 
 func buildGuideExamples() []string {
 	return []string{
-		"archon-configurator guide --json",
-		"archon-configurator validate --json",
-		"archon-configurator show --json",
-		"archon-configurator env set credential_store.<harness> keychain",
-		"archon-configurator env set credential_store.<profile>.<harness> file",
-		"archon-configurator runtime set <harness> --enabled --credential-store keychain --model \"<model-id>:lead,flagship:xhigh\" --notes \"<host note>\"",
-		"archon-configurator runtime enable <harness>",
-		"archon-configurator runtime disable <harness>",
-		"archon-configurator runtime unset <harness>",
-		"archon-configurator set security_posture hardened",
-		"archon-configurator env set isolation.<profile>.<harness> isolated",
-		"archon-configurator env set require_source_signers true",
-		"archon-configurator env set mcp_package_allowlist '[\"pkg-a\"]'",
-		"archon-configurator startup-verification --level 3",
+		"haligward-configurator guide --json",
+		"haligward-configurator validate --json",
+		"haligward-configurator show --json",
+		"haligward-configurator env set credential_store.<harness> keychain",
+		"haligward-configurator env set credential_store.<profile>.<harness> file",
+		"haligward-configurator runtime set <harness> --enabled --credential-store keychain --model \"<model-id>:lead,flagship:xhigh\" --notes \"<host note>\"",
+		"haligward-configurator runtime enable <harness>",
+		"haligward-configurator runtime disable <harness>",
+		"haligward-configurator runtime unset <harness>",
+		"haligward-configurator set security_posture hardened",
+		"haligward-configurator env set isolation.<profile>.<harness> isolated",
+		"haligward-configurator env set require_source_signers true",
+		"haligward-configurator env set mcp_package_allowlist '[\"pkg-a\"]'",
+		"haligward-configurator startup-verification --level 3",
 	}
 }
 
 // FormatConfiguratorGuideMarkdown renders a compact, self-describing Markdown guide.
 func FormatConfiguratorGuideMarkdown(p ConfiguratorGuidePayload) string {
 	var b strings.Builder
-	b.WriteString("# Archon Configurator Guide\n\n")
+	b.WriteString("# Haligward Configurator Guide\n\n")
 	fmt.Fprintf(&b, "- **Host:** `%s/%s`\n", p.Host["os"], p.Host["arch"])
 	fmt.Fprintf(&b, "- **Config Path:** `%s` (exists: `%t`)\n", p.Config.Path, p.Config.Exists)
 	if !p.Config.Exists {
-		b.WriteString("- **Status:** No machine configuration exists yet. Initialize with `archon init` before applying mutations.\n")
+		b.WriteString("- **Status:** No machine configuration exists yet. Initialize with `haligward init` before applying mutations.\n")
 	} else {
 		fmt.Fprintf(&b, "- **Schema Version:** `%d` | **Security Posture:** `%s`\n", p.Config.SchemaVersion, p.Config.SecurityPosture)
 		if p.Config.SystemConfigPath != "" {

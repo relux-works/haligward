@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // Attestation-evidence semantic rows (skillfile-sources §4): a missing,

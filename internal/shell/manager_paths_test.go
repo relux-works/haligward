@@ -20,9 +20,9 @@ type managerPathCase struct {
 // Paths and sources are derived directly from the required ordering. Distinct
 // marker files ensure global loading and approval lookup use the same home.
 func managerPathCases(root string) []managerPathCase {
-	keys := []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"}
+	keys := []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"}
 	var cases []managerPathCase
-	for mask := 1; mask < 16; mask++ {
+	for mask := 1; mask < 64; mask++ {
 		tc := managerPathCase{name: fmt.Sprintf("overrides-%02d", mask), env: map[string]string{}}
 		for i, key := range keys {
 			if mask&(1<<i) == 0 {
@@ -30,7 +30,7 @@ func managerPathCases(root string) []managerPathCase {
 			}
 			home := filepath.Join(root, key+" with space")
 			value := filepath.Join(home, "config.json")
-			if i == 1 || i == 3 {
+			if strings.HasSuffix(key, "_HOME") {
 				value = home + "/"
 			}
 			tc.env[key] = value
@@ -40,13 +40,14 @@ func managerPathCases(root string) []managerPathCase {
 		}
 		cases = append(cases, tc)
 	}
-	primary, legacy := filepath.Join(root, ".archon", "config.json"), filepath.Join(root, ".curator", "config.json")
+	primary, archon, legacy := filepath.Join(root, ".haligward", "config.json"), filepath.Join(root, ".archon", "config.json"), filepath.Join(root, ".curator", "config.json")
 	return append(cases,
 		managerPathCase{name: "fresh", config: primary},
 		managerPathCase{name: "legacy", config: legacy, files: []string{legacy}},
+		managerPathCase{name: "archon", config: archon, files: []string{archon}},
 		managerPathCase{name: "sanctuary-only-primary", config: legacy, files: []string{legacy, filepath.Join(root, ".archon", "sanctuary", "sentinel")}},
 		managerPathCase{name: "primary", config: primary, files: []string{primary}},
-		managerPathCase{name: "both-defaults", config: primary, files: []string{primary, legacy}},
+		managerPathCase{name: "both-defaults", config: primary, files: []string{primary, archon, legacy}},
 	)
 }
 
@@ -85,7 +86,7 @@ func TestPosixManagerConfigMigration(t *testing.T) {
 					hook := writeHook(t, hookShell, true)
 					script := `set -eu
 if [ "$EMPTY_SELECTORS" = true ]; then
-  unset ARCHON_CONFIG ARCHON_HOME CURATOR_CONFIG CURATOR_HOME
+  unset HALIGWARD_CONFIG HALIGWARD_HOME ARCHON_CONFIG ARCHON_HOME CURATOR_CONFIG CURATOR_HOME
 fi
 . "$HOOK_PATH"
 _curator_config_file
@@ -102,7 +103,7 @@ _curator_global_env_file
 					cmd := exec.CommandContext(t.Context(), executable, args...)
 					cmd.Dir = root
 					cmd.Env = append(os.Environ(), "HOME="+root, "HOOK_PATH="+hook, fmt.Sprintf("EMPTY_SELECTORS=%t", tc.env == nil))
-					for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
+					for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
 						cmd.Env = append(cmd.Env, key+"="+tc.env[key])
 					}
 					out, err := cmd.CombinedOutput()
@@ -126,7 +127,7 @@ func TestPosixManagerConfigWindowsAndTildePaths(t *testing.T) {
 			if err != nil {
 				t.Skip(shellName + " unavailable")
 			}
-			for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
+			for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
 				for _, trailing := range []string{"", "/", `\`} {
 					if strings.HasSuffix(key, "_CONFIG") && trailing != "" {
 						continue
@@ -192,7 +193,7 @@ func TestPowerShellManagerConfigMigrationText(t *testing.T) {
 		end := strings.Index(hook[start:], "\n}\n") + start
 		helper := hook[start:end]
 		last := -1
-		for _, fragment := range []string{"$env:ARCHON_CONFIG", "$env:ARCHON_HOME", "$env:CURATOR_CONFIG", "$env:CURATOR_HOME", `".archon/config.json"`, `".curator/config.json"`, "Test-Path -LiteralPath $primary", "Test-Path -LiteralPath $legacy", "return $primary"} {
+		for _, fragment := range []string{"$env:HALIGWARD_CONFIG", "$env:HALIGWARD_HOME", "$env:ARCHON_CONFIG", "$env:ARCHON_HOME", "$env:CURATOR_CONFIG", "$env:CURATOR_HOME", `".haligward/config.json"`, `".archon/config.json"`, `".curator/config.json"`, "Test-Path -LiteralPath $primary", "Test-Path -LiteralPath $archon", "Test-Path -LiteralPath $legacy", "return $primary"} {
 			i := strings.Index(helper, fragment)
 			// The final return also occurs in the primary existence branch.
 			if fragment == "return $primary" {
@@ -240,7 +241,7 @@ func TestPowerShellManagerConfigMigration(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), executable, "-NoProfile", "-NonInteractive", "-Command", script)
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "HOME="+root, "FIXTURE_HOME="+root, "HOOK_PATH="+hook)
-			for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
+			for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"} {
 				cmd.Env = append(cmd.Env, key+"="+tc.env[key])
 			}
 			out, err := cmd.CombinedOutput()
@@ -260,7 +261,7 @@ func TestPowerShellManagerHomeWindowsSeparators(t *testing.T) {
 	if err != nil {
 		t.Skip("pwsh unavailable")
 	}
-	for _, key := range []string{"ARCHON_HOME", "CURATOR_HOME"} {
+	for _, key := range []string{"HALIGWARD_HOME", "ARCHON_HOME", "CURATOR_HOME"} {
 		for _, suffix := range []string{"", `\`, "/", `\/`} {
 			t.Run(key+suffix, func(t *testing.T) {
 				root := t.TempDir()

@@ -3,8 +3,8 @@ package projectlease
 import (
 	"fmt"
 
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // RecoverUnderLock shares the conservative lifecycle transition between every

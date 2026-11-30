@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envprofile"
 )
 
 // Drive run() through explicit install, takeover, and unmanage so the first

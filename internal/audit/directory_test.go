@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 // TestVerdictCacheBindsSelectedDirectory pins the core §4.4 audit-cache

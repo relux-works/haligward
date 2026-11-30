@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/projectmcp"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/projectmcp"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 func testLock(t *testing.T) *Lock {

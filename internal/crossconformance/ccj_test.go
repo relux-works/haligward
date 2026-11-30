@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // The independent scanner must accept exactly the canonical form and reject

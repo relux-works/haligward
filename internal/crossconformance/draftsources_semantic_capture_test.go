@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/audit"
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/staging"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/audit"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/staging"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 // Capture and audit-state semantic rows (§3–§4): mutation detection,

@@ -17,9 +17,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 // SchemaVersion is the original machine config schema. SchemaVersion2 adds
@@ -270,19 +270,22 @@ func (c *Config) TrustedRegistries() []Registry {
 var BuiltinRegistries = []Registry{}
 
 // Environment variable names controlling manager home and config resolution.
-// Primary ARCHON_* variables take precedence over legacy CURATOR_* fallbacks.
+// HALIGWARD_* variables take precedence over ARCHON_* and CURATOR_* fallbacks.
 const (
-	EnvConfig             = "ARCHON_CONFIG"
+	EnvConfig             = "HALIGWARD_CONFIG"
+	ArchonEnvConfig       = "ARCHON_CONFIG"
 	LegacyEnvConfig       = "CURATOR_CONFIG"
-	EnvHome               = "ARCHON_HOME"
+	EnvHome               = "HALIGWARD_HOME"
+	ArchonEnvHome         = "ARCHON_HOME"
 	LegacyEnvHome         = "CURATOR_HOME"
-	EnvSystemConfig       = "ARCHON_SYSTEM_CONFIG"
+	EnvSystemConfig       = "HALIGWARD_SYSTEM_CONFIG"
+	ArchonEnvSystemConfig = "ARCHON_SYSTEM_CONFIG"
 	LegacyEnvSystemConfig = "CURATOR_SYSTEM_CONFIG"
 )
 
 // UserPathSource identifies the selected user config override, or "default".
 func UserPathSource() string {
-	for _, key := range []string{EnvConfig, EnvHome, LegacyEnvConfig, LegacyEnvHome} {
+	for _, key := range []string{EnvConfig, EnvHome, ArchonEnvConfig, ArchonEnvHome, LegacyEnvConfig, LegacyEnvHome} {
 		if os.Getenv(key) != "" {
 			return key
 		}
@@ -290,8 +293,7 @@ func UserPathSource() string {
 	return "default"
 }
 
-// UserPath resolves primary overrides before legacy overrides, then selects
-// the default manager home without downgrading on primary inspection errors.
+// UserPath resolves overrides and then checks default homes in migration order.
 func UserPath() string {
 	if source := UserPathSource(); source != "default" {
 		path := expandHome(os.Getenv(source))
@@ -304,26 +306,27 @@ func UserPath() string {
 	if err != nil {
 		home = "."
 	}
-	return defaultConfigPath(filepath.Join(home, ".archon", "config.json"), filepath.Join(home, ".curator", "config.json"))
+	return defaultConfigPath(filepath.Join(home, ".haligward", "config.json"), filepath.Join(home, ".archon", "config.json"), filepath.Join(home, ".curator", "config.json"))
 }
 
-// defaultConfigPath only falls back when the primary config is absent.
-// An existing home directory alone does not select a config.
-func defaultConfigPath(primary, legacy string) string {
-	if _, err := os.Stat(primary); err == nil || !errors.Is(err, os.ErrNotExist) {
-		return primary
+// defaultConfigPath falls back only on absence. Inspection failures fail closed.
+func defaultConfigPath(paths ...string) string {
+	if len(paths) == 0 {
+		return ""
 	}
-	if _, err := os.Stat(legacy); err == nil {
-		return legacy
+	for _, path := range paths {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+			return path
+		}
 	}
-	return primary
+	return paths[0]
 }
 
 // SystemPath resolves the enforced system config path, honoring primary and
 // legacy overrides; returns "" when no default system config exists.
 func SystemPath() string {
 	candidate := SystemCandidatePath()
-	if os.Getenv(EnvSystemConfig) != "" || os.Getenv(LegacyEnvSystemConfig) != "" {
+	if os.Getenv(EnvSystemConfig) != "" || os.Getenv(ArchonEnvSystemConfig) != "" || os.Getenv(LegacyEnvSystemConfig) != "" {
 		return candidate
 	}
 	if _, err := os.Stat(candidate); err == nil {
@@ -335,7 +338,7 @@ func SystemPath() string {
 // SystemCandidatePath includes a currently absent default system policy.
 // Transactional consumers freeze its absence as well as existing policy bytes.
 func SystemCandidatePath() string {
-	for _, key := range []string{EnvSystemConfig, LegacyEnvSystemConfig} {
+	for _, key := range []string{EnvSystemConfig, ArchonEnvSystemConfig, LegacyEnvSystemConfig} {
 		if override := os.Getenv(key); override != "" {
 			return expandHome(override)
 		}
@@ -345,9 +348,9 @@ func SystemCandidatePath() string {
 		if programData == "" {
 			programData = `C:\ProgramData`
 		}
-		return defaultConfigPath(filepath.Join(programData, "archon", "config.json"), filepath.Join(programData, "curator", "config.json"))
+		return defaultConfigPath(filepath.Join(programData, "haligward", "config.json"), filepath.Join(programData, "archon", "config.json"), filepath.Join(programData, "curator", "config.json"))
 	}
-	return defaultConfigPath("/etc/archon/config.json", "/etc/curator/config.json")
+	return defaultConfigPath("/etc/haligward/config.json", "/etc/archon/config.json", "/etc/curator/config.json")
 }
 
 // Load reads the user config, overlays the system config, and parses the

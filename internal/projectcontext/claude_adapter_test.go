@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/managerlock"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/managerlock"
 )
 
 func claudeFixture(t *testing.T, empty bool, withMCP bool) (fixture, ComposeRequest, CompositionPreview, string) {

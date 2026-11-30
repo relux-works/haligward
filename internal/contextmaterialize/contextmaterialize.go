@@ -18,9 +18,9 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/hashing"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/hashing"
 )
 
 // HeaderTypeLine is the generation-header type line.

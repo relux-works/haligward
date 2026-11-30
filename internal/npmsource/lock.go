@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // Target is the exact npm platform selection used to classify optional edges.

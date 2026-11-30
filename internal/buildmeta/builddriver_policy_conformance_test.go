@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // policyVectors is the execution-policy slice of the authoritative build-driver

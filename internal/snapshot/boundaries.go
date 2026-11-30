@@ -25,10 +25,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 // LocalAcquisition is a validated local package ready for capture: the

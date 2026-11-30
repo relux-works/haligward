@@ -15,13 +15,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 // These are test drivers for the unchanged legacy APIs, never staged adapters.

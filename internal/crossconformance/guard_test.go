@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/npmsource"
-	"github.com/relux-works/archon/internal/rustsource"
-	"github.com/relux-works/archon/internal/swiftpmbuild"
-	"github.com/relux-works/archon/internal/yarnclassicsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/npmsource"
+	"github.com/relux-works/haligward/internal/rustsource"
+	"github.com/relux-works/haligward/internal/swiftpmbuild"
+	"github.com/relux-works/haligward/internal/yarnclassicsource"
 )
 
 // The integration package owns no process boundary of its own. This extends

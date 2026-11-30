@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/devsub"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/devsub"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 // Currentness, substitution, and marker-plan semantic rows (§4): the

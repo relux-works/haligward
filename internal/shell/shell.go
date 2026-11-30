@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/relux-works/archon/internal/hookapproval"
+	"github.com/relux-works/haligward/internal/hookapproval"
 )
 
 var hookFilenames = map[string]string{
@@ -250,7 +250,12 @@ add-zsh-hook chpwd _curator_auto_env 2>/dev/null || true
 # Resolve in a subshell to keep temporary variables private in POSIX shells.
 _curator_config_file() (
   _curator_cfg_home=false
-  if [ -n "${ARCHON_CONFIG:-}" ]; then
+  if [ -n "${HALIGWARD_CONFIG:-}" ]; then
+    _curator_cfg="$HALIGWARD_CONFIG"
+  elif [ -n "${HALIGWARD_HOME:-}" ]; then
+    _curator_cfg="$HALIGWARD_HOME"
+    _curator_cfg_home=true
+  elif [ -n "${ARCHON_CONFIG:-}" ]; then
     _curator_cfg="$ARCHON_CONFIG"
   elif [ -n "${ARCHON_HOME:-}" ]; then
     _curator_cfg="$ARCHON_HOME"
@@ -260,12 +265,14 @@ _curator_config_file() (
   elif [ -n "${CURATOR_HOME:-}" ]; then
     _curator_cfg="$CURATOR_HOME"
     _curator_cfg_home=true
+  elif [ -e "${HOME:-}/.haligward/config.json" ]; then
+    _curator_cfg="${HOME:-}/.haligward/config.json"
   elif [ -e "${HOME:-}/.archon/config.json" ]; then
     _curator_cfg="${HOME:-}/.archon/config.json"
   elif [ -e "${HOME:-}/.curator/config.json" ]; then
     _curator_cfg="${HOME:-}/.curator/config.json"
   else
-    _curator_cfg="${HOME:-}/.archon/config.json"
+    _curator_cfg="${HOME:-}/.haligward/config.json"
   fi
   case "$_curator_cfg" in
     [A-Za-z]:\\*|[A-Za-z]:/*|\\\\*) _curator_cfg="$(printf '%s' "$_curator_cfg" | tr '\\' '/')" ;;
@@ -643,7 +650,9 @@ function Invoke-CuratorGlobalEnv {
 function Get-CuratorConfigFile {
   $cfg = $null
   $isHome = $false
-  if ($env:ARCHON_CONFIG) { $cfg = $env:ARCHON_CONFIG }
+  if ($env:HALIGWARD_CONFIG) { $cfg = $env:HALIGWARD_CONFIG }
+  elseif ($env:HALIGWARD_HOME) { $cfg = $env:HALIGWARD_HOME; $isHome = $true }
+  elseif ($env:ARCHON_CONFIG) { $cfg = $env:ARCHON_CONFIG }
   elseif ($env:ARCHON_HOME) { $cfg = $env:ARCHON_HOME; $isHome = $true }
   elseif ($env:CURATOR_CONFIG) { $cfg = $env:CURATOR_CONFIG }
   elseif ($env:CURATOR_HOME) { $cfg = $env:CURATOR_HOME; $isHome = $true }
@@ -653,9 +662,11 @@ function Get-CuratorConfigFile {
     if ($isHome) { return ($cfg.TrimEnd([char[]]"/\") + "/config.json") }
     return $cfg
   }
-  $primary = Join-Path $HOME ".archon/config.json"
+  $primary = Join-Path $HOME ".haligward/config.json"
+  $archon = Join-Path $HOME ".archon/config.json"
   $legacy = Join-Path $HOME ".curator/config.json"
   if (Test-Path -LiteralPath $primary) { return $primary }
+  if (Test-Path -LiteralPath $archon) { return $archon }
   if (Test-Path -LiteralPath $legacy) { return $legacy }
   return $primary
 }

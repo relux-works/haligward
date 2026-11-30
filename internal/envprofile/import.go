@@ -17,13 +17,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // envAdapterByID resolves the registry adapter for import skills-surface

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/scriptworker"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/scriptworker"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // This suite exercises the draft local runtime lane at the production

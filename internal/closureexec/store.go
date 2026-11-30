@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // PublishedHit is returned only after an independently derived expected input

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/pathboundary"
 	"golang.org/x/sys/windows"
 )
 

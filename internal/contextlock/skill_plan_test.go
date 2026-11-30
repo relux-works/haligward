@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/protocoljson"
 	"strings"
 	"testing"
 )

@@ -15,7 +15,7 @@ func TestAgentAPIGuideSchemaQueryAndInterspersedFormat(t *testing.T) {
 
 	// archon guide (Markdown default & --format json)
 	code, out, errout := runProfile(t, source, "guide")
-	if code != exitOK || !strings.Contains(out, "# Archon Agent Guide") || !strings.Contains(out, "## runtimes") {
+	if code != exitOK || !strings.Contains(out, "# Haligward Agent Guide") || !strings.Contains(out, "## runtimes") {
 		t.Fatalf("guide: %d %s %s", code, out, errout)
 	}
 	code, out, errout = runProfile(t, source, "guide", "--topic", "runtimes", "--format", "json")

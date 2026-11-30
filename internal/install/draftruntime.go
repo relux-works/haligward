@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/buildsource"
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildsource"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 // draftRuntimeKeys derives the protected runtime-store leaf of every locked

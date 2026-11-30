@@ -7,13 +7,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/harnessapi"
-	"github.com/relux-works/archon/internal/harnessregistry"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/harnessapi"
+	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // inPlaceSkillsDir preserves opencode staging; only the single-home native

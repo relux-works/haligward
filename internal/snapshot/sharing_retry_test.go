@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 var errInjectedSharingViolation = errors.New("injected sharing violation")

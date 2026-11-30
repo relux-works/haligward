@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 // DiagNativeHomeBindingRequired refuses an absent or inadmissible native target.

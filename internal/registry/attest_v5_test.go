@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/marker"
+	"github.com/relux-works/haligward/internal/marker"
 )
 
 // writeAttestMarker stages one installed skill directory holding a valid

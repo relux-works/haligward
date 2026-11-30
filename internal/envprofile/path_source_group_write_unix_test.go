@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // TestResolveRejectsGroupWritableOnlyPathOverlay narrows the §4 permissions

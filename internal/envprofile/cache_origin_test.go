@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/gitops"
+	"github.com/relux-works/haligward/internal/gitops"
 )
 
 const (

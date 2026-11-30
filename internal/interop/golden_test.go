@@ -24,16 +24,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/registry"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/whitelist"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/registry"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/whitelist"
 )
 
 func suiteRoot(t *testing.T) string {

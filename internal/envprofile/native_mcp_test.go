@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/mcpnative"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/mcpnative"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 func nativeWriterFixture(t *testing.T) (*managedFixture, ProfileMCPRequest) {

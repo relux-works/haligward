@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/gitcred"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/gitcred"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 func TestDraftTransportEnabled(t *testing.T) {

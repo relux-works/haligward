@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 var binaryOnce struct {

@@ -1,10 +1,10 @@
 package main
 
 import (
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envfragment"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/shell"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envfragment"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/shell"
 )
 
 func securityPostureRevisions() config.SecurityPostureRevisions {

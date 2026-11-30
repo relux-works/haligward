@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/privatedir"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/privatedir"
 )
 
 // ManagerProcessRunner is the portable CLI process implementation. It reports

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envauthority"
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/projectmcpstate"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/envauthority"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/projectmcpstate"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // A real schema-valid orphan marker covers manager-wide authority rather than

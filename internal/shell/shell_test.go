@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/envfiles"
-	"github.com/relux-works/archon/internal/hookapproval"
+	"github.com/relux-works/haligward/internal/envfiles"
+	"github.com/relux-works/haligward/internal/hookapproval"
 )
 
 func TestDetectIsCrossPlatform(t *testing.T) {

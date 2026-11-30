@@ -1,5 +1,5 @@
 // Package machineconfig contains shared, non-secret machine configuration
-// operations used by the Archon command line tools.
+// operations used by the Haligward command line tools.
 package machineconfig
 
 import (
@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // UsageError identifies invalid command operands. Other errors are operational.

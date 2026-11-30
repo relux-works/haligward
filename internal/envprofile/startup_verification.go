@@ -7,12 +7,12 @@ import (
 	"os"
 	"sort"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/skillintegrity"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/startupverification"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/skillintegrity"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/startupverification"
 )
 
 func (policy Policy) startupBaseline() int {

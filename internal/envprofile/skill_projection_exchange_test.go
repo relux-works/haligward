@@ -5,7 +5,7 @@ package envprofile
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // A separately running reader, synchronized at every transaction hook during

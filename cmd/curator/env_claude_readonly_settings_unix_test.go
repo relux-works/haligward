@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envprofile"
 )
 
 // The real CLI opt-in creates the mandatory regular 0400 settings file;

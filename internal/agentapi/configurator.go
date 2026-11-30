@@ -9,13 +9,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/agentquery"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/agentquery"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
-// ConfiguratorOptions configures the archon-configurator Agent-Facing API schema.
+// ConfiguratorOptions configures the haligward-configurator Agent-Facing API schema.
 type ConfiguratorOptions struct {
 	Config       *config.Config
 	ConfigPath   string
@@ -57,7 +57,7 @@ func NewConfiguratorSchema(o ConfiguratorOptions) *agentquery.Schema[map[string]
 		if o.Config != nil {
 			return o.Config, nil
 		}
-		return nil, fmt.Errorf("machine configuration %q does not exist (run archon init first)", o.ConfigPath)
+		return nil, fmt.Errorf("machine configuration %q does not exist (run haligward init first)", o.ConfigPath)
 	}
 	currentCfg := func() *config.Config {
 		if cfg, err := loadFresh(); err == nil {

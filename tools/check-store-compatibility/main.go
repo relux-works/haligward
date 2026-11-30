@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/relux-works/archon/internal/storecompatibility"
+	"github.com/relux-works/haligward/internal/storecompatibility"
 )
 
 func main() {

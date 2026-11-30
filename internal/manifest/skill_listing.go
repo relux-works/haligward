@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identifiers"
 	"gopkg.in/yaml.v3"
 )
 

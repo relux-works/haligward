@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/harnessregistry"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 func TestMain(m *testing.M) {

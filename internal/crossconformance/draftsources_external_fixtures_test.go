@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/marker"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/marker"
 )
 
 // External-build fixtures for the conformance suites: a fake toolchain,

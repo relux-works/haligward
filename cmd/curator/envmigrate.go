@@ -3,9 +3,9 @@ package main
 import (
 	"fmt"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // cmdEnvMigrate runs the explicit credential migration step

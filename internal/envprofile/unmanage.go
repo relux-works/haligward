@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/envmarker"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/envmarker"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // UnmanageRequest selects native in-place environment surfaces to return to

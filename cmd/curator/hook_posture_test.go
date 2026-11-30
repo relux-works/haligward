@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/hookapproval"
+	"github.com/relux-works/haligward/internal/hookapproval"
 )
 
 // These tests drive the production run() entry point for the §8.6 posture

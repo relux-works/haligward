@@ -4,9 +4,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
 )
 
 // AllowlistEmptyWarning reports the §2.2 empty-allowlist warning for the

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envprofile"
 )
 
 func repinCommit(t *testing.T, repo string) string {

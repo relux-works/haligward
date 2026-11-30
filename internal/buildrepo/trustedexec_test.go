@@ -303,11 +303,12 @@ func TestSSHGitSelectionPrecedence(t *testing.T) {
 func TestOperatorManagedExecutableRootsMigration(t *testing.T) {
 	for _, name := range []string{"git", "ssh"} {
 		t.Run(name, func(t *testing.T) {
-			primary, legacy := t.TempDir(), t.TempDir()
+			haligward, primary, legacy := t.TempDir(), t.TempDir(), t.TempDir()
+			t.Setenv("HALIGWARD_GLOBAL_USER_BIN", haligward)
 			t.Setenv("ARCHON_GLOBAL_USER_BIN", primary)
 			t.Setenv("CURATOR_GLOBAL_USER_BIN", legacy)
 			roots := OperatorManagedExecutableRoots()
-			for _, root := range []string{primary, legacy} {
+			for _, root := range []string{haligward, primary, legacy} {
 				tool := filepath.Join(root, name)
 				if err := os.WriteFile(tool, []byte("fixture"), 0700); err != nil {
 					t.Fatal(err)
@@ -325,6 +326,7 @@ func TestOperatorManagedExecutableRootsMigration(t *testing.T) {
 					t.Fatal("refusal modified tool")
 				}
 			}
+			t.Setenv("HALIGWARD_GLOBAL_USER_BIN", "")
 			t.Setenv("ARCHON_GLOBAL_USER_BIN", "")
 			tool := filepath.Join(legacy, name)
 			if _, err := SelectTrustedExecutable(name, tool, OperatorManagedExecutableRoots()...); err == nil {

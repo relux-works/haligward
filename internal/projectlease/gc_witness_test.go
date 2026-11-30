@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/relux-works/archon/internal/managerlock"
+	"github.com/relux-works/haligward/internal/managerlock"
 )
 
 type assertOnlyLock struct{}

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/testcli"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/testcli"
 )
 
 // Draft literal-lane environment and ssh isolation (TASK-260920-3ccq6b).

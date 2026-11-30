@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/projectmcp"
-	"github.com/relux-works/archon/internal/projectmcpstate"
-	"github.com/relux-works/archon/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/projectmcp"
+	"github.com/relux-works/haligward/internal/projectmcpstate"
+	"github.com/relux-works/haligward/internal/sourcelock"
 )
 
 func mcpDeclarations(t *testing.T) map[string]projectmcp.Declaration {

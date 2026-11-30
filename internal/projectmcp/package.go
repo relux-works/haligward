@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // LoadPackage composes the unchanged legacy package validator (including byte

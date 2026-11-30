@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 const (

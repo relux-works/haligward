@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // Drive main -> cli.install -> install.Project -> gitignore.Ensure with the

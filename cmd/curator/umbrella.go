@@ -10,13 +10,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/globalbins"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/globalbins"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Umbrella subcommand discovery (environments §11): a CLI subcommand the
@@ -477,7 +477,7 @@ func userBinShimRefused(selection globalbins.Selection) (bool, error) {
 // override to the selector, so an operator-declared publishing
 // directory is honored as the refused shim directory.
 func pathEnvironment() map[string]string {
-	return map[string]string{"PATH": os.Getenv("PATH"), globalbins.UserBinEnv: os.Getenv(globalbins.UserBinEnv), globalbins.LegacyUserBinEnv: os.Getenv(globalbins.LegacyUserBinEnv)}
+	return map[string]string{"PATH": os.Getenv("PATH"), globalbins.UserBinEnv: os.Getenv(globalbins.UserBinEnv), globalbins.ArchonUserBinEnv: os.Getenv(globalbins.ArchonUserBinEnv), globalbins.LegacyUserBinEnv: os.Getenv(globalbins.LegacyUserBinEnv)}
 }
 
 func sameDir(a, b string) bool {

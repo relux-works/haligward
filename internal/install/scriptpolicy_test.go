@@ -12,15 +12,15 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/runtimestore"
-	"github.com/relux-works/archon/internal/scriptpolicy"
-	"github.com/relux-works/archon/internal/scriptworker"
-	"github.com/relux-works/archon/internal/skillspec"
-	"github.com/relux-works/archon/internal/testgitenv"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/scriptpolicy"
+	"github.com/relux-works/haligward/internal/scriptworker"
+	"github.com/relux-works/haligward/internal/skillspec"
+	"github.com/relux-works/haligward/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 // errInjectedProbeFailure fails one native-control probe through the
@@ -95,7 +95,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// Primary overrides must not hide per-test legacy selections.
-	for _, key := range []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
+	for _, key := range []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "HALIGWARD_SYSTEM_CONFIG", "HALIGWARD_GLOBAL_USER_BIN", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_HOME", "ARCHON_SYSTEM_CONFIG", "ARCHON_GLOBAL_USER_BIN"} {
 		if err := os.Unsetenv(key); err != nil {
 			panic(err)
 		}

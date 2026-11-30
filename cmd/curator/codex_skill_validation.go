@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/archon/internal/codexskillcheck"
+	"github.com/relux-works/haligward/internal/codexskillcheck"
 )
 
 // Parse the entire recognized handler before inspecting its input. In

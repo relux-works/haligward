@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/gitops"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/gitops"
 )
 
 // Real SSH commit/tag signatures verify through the local transport, tampered signed bytes

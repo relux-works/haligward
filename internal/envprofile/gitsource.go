@@ -13,17 +13,17 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/pkgversion"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // gitManager is the contextresolve.Source over the profile git cache and

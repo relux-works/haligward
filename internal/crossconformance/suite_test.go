@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	policyconformance "github.com/relux-works/archon/internal/artifactpolicy/conformance"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/nodesource"
-	"github.com/relux-works/archon/internal/npmsource"
-	"github.com/relux-works/archon/internal/pnpmsource"
-	"github.com/relux-works/archon/internal/rustsource"
-	"github.com/relux-works/archon/internal/swiftpmsource"
-	"github.com/relux-works/archon/internal/yarnclassicsource"
-	"github.com/relux-works/archon/internal/yarnmodernsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	policyconformance "github.com/relux-works/haligward/internal/artifactpolicy/conformance"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/nodesource"
+	"github.com/relux-works/haligward/internal/npmsource"
+	"github.com/relux-works/haligward/internal/pnpmsource"
+	"github.com/relux-works/haligward/internal/rustsource"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/yarnclassicsource"
+	"github.com/relux-works/haligward/internal/yarnmodernsource"
 )
 
 // pathProfiles binds every delivered path to the exact adapter and profile

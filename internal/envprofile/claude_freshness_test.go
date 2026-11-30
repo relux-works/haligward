@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextstore"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextstore"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // Real Resolve schedules a tool write after early validation. Successful merges

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/relux-works/archon/internal/godriver"
+	"github.com/relux-works/haligward/internal/godriver"
 	"golang.org/x/sys/windows"
 )
 

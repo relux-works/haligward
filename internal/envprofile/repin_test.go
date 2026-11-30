@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
 )
 
 type repinFixture struct {

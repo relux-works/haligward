@@ -22,13 +22,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/gitcred"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/testgitenv"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/gitcred"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 const (

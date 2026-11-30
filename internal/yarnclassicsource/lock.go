@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // SupportedYarnVersion pins the exact Classic implementation whose lock and

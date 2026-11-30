@@ -10,13 +10,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 // This suite proves the draft repair, refresh, and boundary contract at

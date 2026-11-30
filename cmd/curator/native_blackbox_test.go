@@ -18,11 +18,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/testcli"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/testcli"
 )
 
 func TestNativeBlackboxExternalBuildLifecycle(t *testing.T) {

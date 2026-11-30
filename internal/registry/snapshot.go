@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // DefaultSnapshotMaxAge is the staleness bound: an older reachable snapshot

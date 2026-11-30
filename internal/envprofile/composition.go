@@ -5,12 +5,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/envauthority"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/identity"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/envauthority"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identity"
 )
 
 // VisitCompositionProfile retains default local verification for existing

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/projectmcp"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/projectmcp"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // Warm caches and policy switches cannot substitute another source's commit,

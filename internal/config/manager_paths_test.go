@@ -10,14 +10,14 @@ import (
 	"testing"
 )
 
-var userPathKeys = []string{"ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"}
+var userPathKeys = []string{"HALIGWARD_CONFIG", "HALIGWARD_HOME", "ARCHON_CONFIG", "ARCHON_HOME", "CURATOR_CONFIG", "CURATOR_HOME"}
 
 func isolateManagerPaths(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	for _, key := range append(append([]string{}, userPathKeys...), "ARCHON_SYSTEM_CONFIG", "CURATOR_SYSTEM_CONFIG") {
+	for _, key := range append(append([]string{}, userPathKeys...), "HALIGWARD_SYSTEM_CONFIG", "ARCHON_SYSTEM_CONFIG", "CURATOR_SYSTEM_CONFIG") {
 		t.Setenv(key, "")
 	}
 	return home
@@ -26,7 +26,7 @@ func isolateManagerPaths(t *testing.T) string {
 // Every combination includes empty primaries and lower-priority conflicts.
 // Expected paths come from the public precedence contract, not the resolver.
 func TestUserPathOverridePrecedence(t *testing.T) {
-	for mask := 1; mask < 16; mask++ {
+	for mask := 1; mask < 64; mask++ {
 		t.Run(fmt.Sprint(mask), func(t *testing.T) {
 			home := isolateManagerPaths(t)
 			wantSource, wantPath := "", ""
@@ -38,7 +38,7 @@ func TestUserPathOverridePrecedence(t *testing.T) {
 				t.Setenv(key, value)
 				if wantSource == "" {
 					wantSource, wantPath = key, value
-					if i == 1 || i == 3 {
+					if strings.HasSuffix(key, "_HOME") {
 						wantPath = filepath.Join(value, "config.json")
 					}
 				}
@@ -56,7 +56,7 @@ func TestUserPathOverridePrecedence(t *testing.T) {
 			home := isolateManagerPaths(t)
 			t.Setenv(key, "~/chosen")
 			want := filepath.Join(home, "chosen")
-			if key == "ARCHON_HOME" || key == "CURATOR_HOME" {
+			if strings.HasSuffix(key, "_HOME") {
 				want = filepath.Join(want, "config.json")
 			}
 			if got := UserPath(); got != want {
@@ -68,19 +68,21 @@ func TestUserPathOverridePrecedence(t *testing.T) {
 
 func TestUserPathDefaultMigration(t *testing.T) {
 	for _, tc := range []struct {
-		name                       string
-		primary, legacy, sanctuary bool
-		want                       string
+		name                                 string
+		haligward, archon, legacy, sanctuary bool
+		want                                 string
 	}{
-		{name: "fresh", want: ".archon"},
-		{name: "legacy only", legacy: true, want: ".curator"},
+		{name: "fresh", want: ".haligward"},
+		{name: "curator only", legacy: true, want: ".curator"},
+		{name: "archon only", archon: true, want: ".archon"},
+		{name: "archon and curator", archon: true, legacy: true, want: ".archon"},
+		{name: "haligward only", haligward: true, want: ".haligward"},
+		{name: "all tiers", haligward: true, archon: true, legacy: true, want: ".haligward"},
 		{name: "sanctuary does not select home", legacy: true, sanctuary: true, want: ".curator"},
-		{name: "primary only", primary: true, want: ".archon"},
-		{name: "both", primary: true, legacy: true, want: ".archon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := isolateManagerPaths(t)
-			for name, create := range map[string]bool{".archon": tc.primary, ".curator": tc.legacy} {
+			for name, create := range map[string]bool{".haligward": tc.haligward, ".archon": tc.archon, ".curator": tc.legacy} {
 				if !create {
 					continue
 				}
@@ -111,7 +113,7 @@ func TestUserPathDefaultMigration(t *testing.T) {
 // Neither the user nor system default selector may downgrade on this error.
 func TestDefaultConfigPathFailsClosed(t *testing.T) {
 	home := isolateManagerPaths(t)
-	if err := os.WriteFile(filepath.Join(home, ".archon"), []byte("blocked"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, ".haligward"), []byte("blocked"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(home, ".curator"), 0700); err != nil {
@@ -121,7 +123,7 @@ func TestDefaultConfigPathFailsClosed(t *testing.T) {
 	if err := os.WriteFile(legacy, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	primary := filepath.Join(home, ".archon", "config.json")
+	primary := filepath.Join(home, ".haligward", "config.json")
 	if _, err := os.Stat(primary); err == nil {
 		t.Fatal("fixture must cause a stat error")
 	} else if errors.Is(err, os.ErrNotExist) {
@@ -130,20 +132,22 @@ func TestDefaultConfigPathFailsClosed(t *testing.T) {
 	if got := UserPath(); got != primary {
 		t.Fatalf("downgraded user path: %q", got)
 	}
-	if got := defaultConfigPath(primary, legacy); got != primary {
+	if got := defaultConfigPath(primary, filepath.Join(home, ".archon", "config.json"), legacy); got != primary {
 		t.Fatalf("downgraded default: %q", got)
 	}
 }
 
 func TestSystemPathOverridePrecedence(t *testing.T) {
-	for _, tc := range []struct{ name, primary, legacy, want string }{
-		{"primary", "~/primary.json", "", "primary.json"},
-		{"legacy", "", "~/legacy.json", "legacy.json"},
-		{"both", "~/primary.json", "~/legacy.json", "primary.json"},
+	for _, tc := range []struct{ name, primary, archon, legacy, want string }{
+		{"haligward", "~/primary.json", "~/archon.json", "~/legacy.json", "primary.json"},
+		{"archon", "", "~/archon.json", "~/legacy.json", "archon.json"},
+		{"legacy", "", "", "~/legacy.json", "legacy.json"},
+		{"both", "~/primary.json", "~/archon.json", "~/legacy.json", "primary.json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := isolateManagerPaths(t)
-			t.Setenv("ARCHON_SYSTEM_CONFIG", tc.primary)
+			t.Setenv("HALIGWARD_SYSTEM_CONFIG", tc.primary)
+			t.Setenv("ARCHON_SYSTEM_CONFIG", tc.archon)
 			t.Setenv("CURATOR_SYSTEM_CONFIG", tc.legacy)
 			want := filepath.Join(home, tc.want)
 			if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(minimal), 0600); err != nil {
@@ -176,7 +180,7 @@ func TestWindowsSystemDefaultMigration(t *testing.T) {
 	isolateManagerPaths(t)
 	root := t.TempDir()
 	t.Setenv("ProgramData", root)
-	primary, legacy := filepath.Join(root, "archon", "config.json"), filepath.Join(root, "curator", "config.json")
+	primary, archon, legacy := filepath.Join(root, "haligward", "config.json"), filepath.Join(root, "archon", "config.json"), filepath.Join(root, "curator", "config.json")
 	if got := SystemCandidatePath(); got != primary || SystemPath() != "" {
 		t.Fatalf("fresh = %q", got)
 	}
@@ -188,6 +192,15 @@ func TestWindowsSystemDefaultMigration(t *testing.T) {
 	}
 	if SystemCandidatePath() != legacy || SystemPath() != legacy {
 		t.Fatal("legacy policy not selected")
+	}
+	if err := os.MkdirAll(filepath.Dir(archon), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archon, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if SystemCandidatePath() != archon || SystemPath() != archon {
+		t.Fatal("archon policy not selected")
 	}
 	if err := os.MkdirAll(filepath.Dir(primary), 0700); err != nil {
 		t.Fatal(err)

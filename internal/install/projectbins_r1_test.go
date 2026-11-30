@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/snapshot"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/snapshot"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 type projectBinTestImage struct {

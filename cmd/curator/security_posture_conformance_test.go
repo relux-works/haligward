@@ -17,11 +17,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/conformancecoverage"
-	"github.com/relux-works/archon/internal/envfragment"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/manifest"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/envfragment"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/manifest"
 )
 
 type cliSecurityPostureVector struct {

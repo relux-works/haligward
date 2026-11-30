@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/scriptpolicy"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/scriptpolicy"
 )
 
 // TestLaunchRefusesAtPreflight proves the production entry refuses before

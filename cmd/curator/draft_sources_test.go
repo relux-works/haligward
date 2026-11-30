@@ -21,10 +21,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/sourcelock"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/sourcelock"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 func writeCLISkill(t *testing.T, dir, name string) {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 func TestReadStateDistinguishesAbsentAndUnreadable(t *testing.T) {

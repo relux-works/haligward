@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 const (

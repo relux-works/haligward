@@ -2,9 +2,9 @@ package envprofile
 
 import (
 	"bytes"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/transaction"
 	"os"
 	"path/filepath"
 	"runtime"

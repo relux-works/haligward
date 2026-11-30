@@ -4,9 +4,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/marker"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/marker"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // AttestResult is one re-check outcome (Spec §13.3, status --attest).

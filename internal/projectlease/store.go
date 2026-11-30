@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/pathboundary"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 type entry struct {

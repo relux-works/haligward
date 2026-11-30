@@ -22,7 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/identifiers"
+	"github.com/relux-works/haligward/internal/identifiers"
 	"golang.org/x/text/unicode/norm"
 )
 

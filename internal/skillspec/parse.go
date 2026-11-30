@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/capabilities"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/moduleroots"
-	"github.com/relux-works/archon/internal/protocoljson"
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/capabilities"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/moduleroots"
+	"github.com/relux-works/haligward/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 var (

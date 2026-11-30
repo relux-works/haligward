@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/globalbins"
-	"github.com/relux-works/archon/internal/runtimestore"
+	"github.com/relux-works/haligward/internal/globalbins"
+	"github.com/relux-works/haligward/internal/runtimestore"
 )
 
 func TestGlobalInstallRecognizesAdoptedForwardingShim(t *testing.T) {

@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	policyconformance "github.com/relux-works/archon/internal/artifactpolicy/conformance"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/crossconformance"
-	"github.com/relux-works/archon/internal/rustsource"
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	policyconformance "github.com/relux-works/haligward/internal/artifactpolicy/conformance"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/crossconformance"
+	"github.com/relux-works/haligward/internal/rustsource"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // proveRejectionMatrix runs the published cross-adapter rejection matrix. Each

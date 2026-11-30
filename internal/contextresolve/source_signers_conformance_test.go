@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextlock"
 )
 
 type sourceSignerVectorFile struct {

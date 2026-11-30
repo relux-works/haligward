@@ -7,13 +7,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/buildmeta"
-	"github.com/relux-works/archon/internal/buildsource"
-	"github.com/relux-works/archon/internal/closure"
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildsource"
+	"github.com/relux-works/haligward/internal/closure"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 // BuildOutcome is the stable per-command planner vocabulary. The values match

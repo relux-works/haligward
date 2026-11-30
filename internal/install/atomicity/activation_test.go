@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/adapters"
-	"github.com/relux-works/archon/internal/install"
-	"github.com/relux-works/archon/internal/scopes"
+	"github.com/relux-works/haligward/internal/adapters"
+	"github.com/relux-works/haligward/internal/install"
+	"github.com/relux-works/haligward/internal/scopes"
 )
 
 // The machine-level hybrid manifest decides which declarations join a project's

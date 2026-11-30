@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 // SourceKind preserves SwiftPM's source-control location kind. The two kinds

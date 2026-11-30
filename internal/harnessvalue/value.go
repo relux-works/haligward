@@ -1,8 +1,8 @@
 // Package harnessvalue delegates bounded, immutable harness policy values to
-// github.com/relux-works/archon-pantheon/pkg/harnessvalue.
+// github.com/relux-works/haligward-pantheon/pkg/harnessvalue.
 package harnessvalue
 
-import upstream "github.com/relux-works/archon-pantheon/pkg/harnessvalue"
+import upstream "github.com/relux-works/haligward-pantheon/pkg/harnessvalue"
 
 const (
 	MaxTextBytes = upstream.MaxTextBytes

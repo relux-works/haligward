@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/staging"
+	"github.com/relux-works/haligward/internal/staging"
 )
 
 func TestProjectOutputRootsCoverManagedTrees(t *testing.T) {

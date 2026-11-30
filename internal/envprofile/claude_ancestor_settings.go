@@ -9,11 +9,11 @@ import (
 	"path"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/claudememory"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/stateread"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/claudememory"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/stateread"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 type claudeAncestorSettingsPlan struct {

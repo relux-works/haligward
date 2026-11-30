@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/buildcache"
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/projectlease"
+	"github.com/relux-works/haligward/internal/buildcache"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/projectlease"
 )
 
 // A real acquisition during executable enumeration invalidates the old mark

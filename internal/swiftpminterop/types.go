@@ -3,9 +3,9 @@ package swiftpminterop
 import (
 	"context"
 
-	"github.com/relux-works/archon/internal/closureexec"
-	"github.com/relux-works/archon/internal/closuregraph"
-	"github.com/relux-works/archon/internal/swiftpmsource"
+	"github.com/relux-works/haligward/internal/closureexec"
+	"github.com/relux-works/haligward/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/swiftpmsource"
 )
 
 // ProfileID reuses the SwiftPM source profile: the interop stage is a later

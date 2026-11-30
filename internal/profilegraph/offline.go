@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/envprofile"
-	"github.com/relux-works/archon/internal/hashing"
-	"github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/envprofile"
+	"github.com/relux-works/haligward/internal/hashing"
+	"github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/pkgversion"
 )
 
 type offlineSource struct{ b *build }

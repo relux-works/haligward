@@ -5,12 +5,12 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/relux-works/archon/internal/agentquery"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/agentquery"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
-// ClientGuideOverview returns a concise live host overview line for archon guide.
+// ClientGuideOverview returns a concise live host overview line for haligward guide.
 func ClientGuideOverview(o ClientOptions) string {
 	rt := machineconfig.BuildRuntimeGuide(o.Config, false, o.PathOverride)
 	posture := "unconfigured"
@@ -19,19 +19,19 @@ func ClientGuideOverview(o ClientOptions) string {
 	}
 	return fmt.Sprintf(
 		"Host: `%s/%s` | Config: `%s` (%s) | Enabled runtimes: `%d`.\n"+
-			"Everyday read-only discovery uses `archon q '<dsl>'` (default `--format compact`; `--format json` for JSON) and `archon q 'schema()'`. "+
-			"Machine administration lives in `archon-configurator guide`.",
+			"Everyday read-only discovery uses `haligward q '<dsl>'` (default `--format compact`; `--format json` for JSON) and `haligward q 'schema()'`. "+
+			"Machine administration lives in `haligward-configurator guide`.",
 		runtime.GOOS, runtime.GOARCH, o.ConfigPath, posture, len(rt.Harnesses),
 	)
 }
 
-// ConfiguratorGuideOverview returns a live host & config status overview for archon-configurator guide.
+// ConfiguratorGuideOverview returns a live host & config status overview for haligward-configurator guide.
 func ConfiguratorGuideOverview(o ConfiguratorOptions) string {
 	p := machineconfig.BuildConfiguratorGuide(o.Config, o.ConfigPath, o.PathOverride)
 	if !p.Config.Exists {
 		return fmt.Sprintf(
-			"Host: `%s/%s` | Config: `%s` (exists: `false` — initialize with `archon init` before applying mutations).\n"+
-				"Discover full schemas and mutation contracts via `archon-configurator q 'schema()'` and `archon-configurator q 'vocabularies(); knobs()'`.",
+			"Host: `%s/%s` | Config: `%s` (exists: `false` — initialize with `haligward init` before applying mutations).\n"+
+				"Discover full schemas and mutation contracts via `haligward-configurator q 'schema()'` and `haligward-configurator q 'vocabularies(); knobs()'`.",
 			p.Host["os"], p.Host["arch"], p.Config.Path,
 		)
 	}
@@ -41,7 +41,7 @@ func ConfiguratorGuideOverview(o ConfiguratorOptions) string {
 	}
 	return fmt.Sprintf(
 		"Host: `%s/%s` | Config: `%s` (schema_version=`%d`, security_posture=`%s`, locked=`%s`) | Runtimes: `%d` configured / `%d` enabled.\n"+
-			"Use `archon-configurator q '<dsl>'` for token-efficient reads, `archon-configurator m '<dsl>'` for guarded mutations (`--dry-run` to preview, `--confirm` for destructive unsets), and `archon-configurator q 'schema()'` for live introspection.",
+			"Use `haligward-configurator q '<dsl>'` for token-efficient reads, `haligward-configurator m '<dsl>'` for guarded mutations (`--dry-run` to preview, `--confirm` for destructive unsets), and `haligward-configurator q 'schema()'` for live introspection.",
 		p.Host["os"], p.Host["arch"], p.Config.Path,
 		p.Config.SchemaVersion, p.Config.SecurityPosture, locks,
 		p.Summary.Runtimes.ConfiguredCount, p.Summary.Runtimes.EnabledCount,
@@ -51,28 +51,28 @@ func ConfiguratorGuideOverview(o ConfiguratorOptions) string {
 func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions) {
 	s.Guide("overview", agentquery.GuideTopic{
 		Topic:     "overview",
-		Purpose:   "Use archon's standard Agent-Facing API (`q`, `m`, `schema`, `guide`) for everyday host discovery without hardcoded profile assumptions.",
+		Purpose:   "Use haligward's standard Agent-Facing API (`q`, `m`, `schema`, `guide`) for everyday host discovery without hardcoded profile assumptions.",
 		WhenToUse: "At session start, before delegating workers, or when inspecting installed profiles and managed environments.",
 		Rules: []string{
-			"Always query `archon q 'runtimes()'` dynamically instead of assuming which harnesses or models exist on the current host.",
+			"Always query `haligward q 'runtimes()'` dynamically instead of assuming which harnesses or models exist on the current host.",
 			"Use `--format compact` (default) for minimal tokens and `--format json` when piping into scripts.",
-			"Batch multiple reads in one call with semicolons, e.g. `archon q 'summary(); runtimes() { minimal }'`.",
-			"Route machine configuration changes (credential stores, runtimes, security posture, signers) to `archon-configurator`.",
+			"Batch multiple reads in one call with semicolons, e.g. `haligward q 'summary(); runtimes() { minimal }'`.",
+			"Route machine configuration changes (credential stores, runtimes, security posture, signers) to `haligward-configurator`.",
 		},
 		Workflows: []agentquery.GuideWorkflow{
 			{
 				Name:    "discover-host",
 				Trigger: "Before delegating or resolving environments",
 				Steps: []string{
-					`archon q 'runtimes()'`,
-					`archon q 'tiers()'`,
-					`archon q 'summary(); profiles() { name current }'`,
+					`haligward q 'runtimes()'`,
+					`haligward q 'tiers()'`,
+					`haligward q 'summary(); profiles() { name current }'`,
 				},
 			},
 		},
 		AntiPatterns: []string{
 			"Do not hardcode host harness or model lists into portable agent profiles.",
-			"Do not parse human CLI help text when `archon q 'schema()'` provides machine-readable metadata.",
+			"Do not parse human CLI help text when `haligward q 'schema()'` provides machine-readable metadata.",
 		},
 	})
 
@@ -88,9 +88,9 @@ func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions)
 			{
 				Name: "query-runtimes",
 				Steps: []string{
-					`archon q 'runtimes()'`,
-					`archon q 'runtimes(tier=lead) { id binary models }'`,
-					`archon q 'runtimes() { full }' --format json`,
+					`haligward q 'runtimes()'`,
+					`haligward q 'runtimes(tier=lead) { id binary models }'`,
+					`haligward q 'runtimes() { full }' --format json`,
 				},
 			},
 		},
@@ -98,14 +98,14 @@ func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions)
 
 	s.Guide("profiles", agentquery.GuideTopic{
 		Topic:     "profiles",
-		Purpose:   "List installed profiles, active pointers, and lock hashes; switch everyday profile pointers with `archon m`.",
+		Purpose:   "List installed profiles, active pointers, and lock hashes; switch everyday profile pointers with `haligward m`.",
 		WhenToUse: "Checking installed profiles or switching active profile scope.",
 		Workflows: []agentquery.GuideWorkflow{
 			{
 				Name: "inspect-and-switch-profile",
 				Steps: []string{
-					`archon q 'profiles()'`,
-					`archon m 'use_profile(profile=<name>)' --dry-run`,
+					`haligward q 'profiles()'`,
+					`haligward m 'use_profile(profile=<name>)' --dry-run`,
 				},
 			},
 		},
@@ -114,13 +114,13 @@ func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions)
 	s.Guide("environments", agentquery.GuideTopic{
 		Topic:     "environments",
 		Purpose:   "Inspect materialized managed environment homes, effective credential stores, and isolation posture.",
-		WhenToUse: "Verifying managed homes before or after `archon env resolve <harness> --repair`.",
+		WhenToUse: "Verifying managed homes before or after `haligward env resolve <harness> --repair`.",
 		Workflows: []agentquery.GuideWorkflow{
 			{
 				Name: "inspect-environments",
 				Steps: []string{
-					`archon q 'environments()'`,
-					`archon q 'environments(profile=<name>) { profile harness exists effective_credential_store }'`,
+					`haligward q 'environments()'`,
+					`haligward q 'environments(profile=<name>) { profile harness exists effective_credential_store }'`,
 				},
 			},
 		},
@@ -134,8 +134,8 @@ func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions)
 			{
 				Name: "inspect-sessions",
 				Steps: []string{
-					`archon q 'sessions()'`,
-					`archon q 'sessions(active=true) { execution model goal_state }'`,
+					`haligward q 'sessions()'`,
+					`haligward q 'sessions(active=true) { execution model goal_state }'`,
 				},
 			},
 		},
@@ -146,10 +146,10 @@ func registerClientGuides(s *agentquery.Schema[map[string]any], o ClientOptions)
 func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o ConfiguratorOptions, currentCfg func() *config.Config) {
 	s.Guide("overview", agentquery.GuideTopic{
 		Topic:     "overview",
-		Purpose:   "Inspect, validate, and safely mutate Archon machine configuration using the standard Agent-Facing API (`q`, `m`, `schema`, `guide`).",
+		Purpose:   "Inspect, validate, and safely mutate Haligward machine configuration using the standard Agent-Facing API (`q`, `m`, `schema`, `guide`).",
 		WhenToUse: "When an administrator (CTO or Sysadmin) configures host harnesses, credential stores, isolation, security posture, or trust roots.",
 		Rules: []string{
-			"Start with `archon-configurator q 'status(); vocabularies()'` or `archon-configurator q 'schema()'` to inspect live state and allowed enum values.",
+			"Start with `haligward-configurator q 'status(); vocabularies()'` or `haligward-configurator q 'schema()'` to inspect live state and allowed enum values.",
 			"Preview mutations with `--dry-run`; destructive unsets require `--confirm`.",
 			"Never request or print secret build credential blocks (`build_ssh`, `build_https`); they are refused by design.",
 			"Respect system-locked keys reported by `status()`.",
@@ -159,9 +159,9 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 				Name:    "inspect-host-config",
 				Trigger: "Before making any machine configuration change",
 				Steps: []string{
-					`archon-configurator q 'status(); validate()'`,
-					`archon-configurator q 'runtimes() { overview }; credential_stores()'`,
-					`archon-configurator q 'knobs(group=environments) { name values lockable }'`,
+					`haligward-configurator q 'status(); validate()'`,
+					`haligward-configurator q 'runtimes() { overview }; credential_stores()'`,
+					`haligward-configurator q 'knobs(group=environments) { name values lockable }'`,
 				},
 			},
 		},
@@ -179,10 +179,10 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 			{
 				Name: "configure-credential-store",
 				Steps: []string{
-					`archon-configurator q 'credential_stores()'`,
-					`archon-configurator m 'set_credential_store(harness="<harness>", store="keychain")' --dry-run`,
-					`archon-configurator m 'set_credential_store(harness="<harness>", store="keychain")'`,
-					`archon-configurator m 'unset_credential_store(harness="<harness>")' --confirm`,
+					`haligward-configurator q 'credential_stores()'`,
+					`haligward-configurator m 'set_credential_store(harness="<harness>", store="keychain")' --dry-run`,
+					`haligward-configurator m 'set_credential_store(harness="<harness>", store="keychain")'`,
+					`haligward-configurator m 'unset_credential_store(harness="<harness>")' --confirm`,
 				},
 			},
 		},
@@ -191,15 +191,15 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 	s.Guide("runtimes", agentquery.GuideTopic{
 		Topic:     "runtimes",
 		Purpose:   "Declare locally enabled harnesses, approved models, tier tags (`lead|flagship|heavy|mid|fast`), reasoning levels, and host operational notes.",
-		WhenToUse: "Provisioning a host so portable profiles dynamically discover available models via `archon q 'runtimes()'`.",
+		WhenToUse: "Provisioning a host so portable profiles dynamically discover available models via `haligward q 'runtimes()'`.",
 		Workflows: []agentquery.GuideWorkflow{
 			{
 				Name: "configure-runtime",
 				Steps: []string{
-					`archon-configurator q 'runtimes(all=true) { id enabled binary_available effective_credential_store }'`,
-					`archon-configurator m 'set_runtime(harness="<harness>", enabled="true", credential_store="keychain", models="model-a:lead,flagship:xhigh|model-b:fast:low", notes="<host note>")'`,
-					`archon-configurator m 'disable_runtime(harness="<harness>")'`,
-					`archon-configurator m 'unset_runtime(harness="<harness>")' --confirm`,
+					`haligward-configurator q 'runtimes(all=true) { id enabled binary_available effective_credential_store }'`,
+					`haligward-configurator m 'set_runtime(harness="<harness>", enabled="true", credential_store="keychain", models="model-a:lead,flagship:xhigh|model-b:fast:low", notes="<host note>")'`,
+					`haligward-configurator m 'disable_runtime(harness="<harness>")'`,
+					`haligward-configurator m 'unset_runtime(harness="<harness>")' --confirm`,
 				},
 			},
 		},
@@ -213,10 +213,10 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 			{
 				Name: "manage-env-knobs",
 				Steps: []string{
-					`archon-configurator q 'knobs(group=environments)'`,
-					`archon-configurator q 'env()' --format json`,
-					`archon-configurator m 'set_env(knob="isolation.*.<harness>", value="isolated")'`,
-					`archon-configurator m 'unset_env(knob="isolation.*.<harness>")' --confirm`,
+					`haligward-configurator q 'knobs(group=environments)'`,
+					`haligward-configurator q 'env()' --format json`,
+					`haligward-configurator m 'set_env(knob="isolation.*.<harness>", value="isolated")'`,
+					`haligward-configurator m 'unset_env(knob="isolation.*.<harness>")' --confirm`,
 				},
 			},
 		},
@@ -230,8 +230,8 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 			{
 				Name: "harden-host",
 				Steps: []string{
-					`archon-configurator q 'status(); knobs(lockable=true)'`,
-					`archon-configurator m 'set_top(key="security_posture", value="hardened"); set_startup_verification(level="3")' --dry-run`,
+					`haligward-configurator q 'status(); knobs(lockable=true)'`,
+					`haligward-configurator m 'set_top(key="security_posture", value="hardened"); set_startup_verification(level="3")' --dry-run`,
 				},
 			},
 		},
@@ -245,9 +245,9 @@ func registerConfiguratorGuides(s *agentquery.Schema[map[string]any], o Configur
 			{
 				Name: "edit-top-level",
 				Steps: []string{
-					`archon-configurator q 'top()'`,
-					`archon-configurator m 'set_top(key="adapter_mode", value="auto")'`,
-					`archon-configurator m 'unset_top(key="adapter_mode")' --confirm`,
+					`haligward-configurator q 'top()'`,
+					`haligward-configurator m 'set_top(key="adapter_mode", value="auto")'`,
+					`haligward-configurator m 'unset_top(key="adapter_mode")' --confirm`,
 				},
 			},
 		},

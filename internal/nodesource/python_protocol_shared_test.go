@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/relux-works/archon/internal/closuregraph"
+	"github.com/relux-works/haligward/internal/closuregraph"
 )
 
 const (

@@ -7,11 +7,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/audit"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/hashing"
-	skillmanifest "github.com/relux-works/archon/internal/manifest"
-	"github.com/relux-works/archon/internal/skillspec"
+	"github.com/relux-works/haligward/internal/audit"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/hashing"
+	skillmanifest "github.com/relux-works/haligward/internal/manifest"
+	"github.com/relux-works/haligward/internal/skillspec"
 )
 
 func (op *operation) skill(r registered, req Request) (Candidate, error) {

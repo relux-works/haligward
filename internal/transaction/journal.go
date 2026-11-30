@@ -15,8 +15,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/relux-works/archon/internal/privatedir"
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/privatedir"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 func (engine *Engine) journalPath(transactionID string) string {

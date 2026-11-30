@@ -5,7 +5,7 @@ package envprofile
 import (
 	"os"
 
-	"github.com/relux-works/archon/internal/stateread"
+	"github.com/relux-works/haligward/internal/stateread"
 )
 
 // inspectCredentialLink performs metadata-only inspection. It never opens the

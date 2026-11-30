@@ -1,30 +1,37 @@
 # Environment machine configuration
 
-Machine administrators can use the dedicated `archon-configurator` binary
+Machine administrators can use the dedicated `haligward-configurator` binary
 for a live schema and safe configuration edits:
 
 ```sh
-archon-configurator guide
-archon-configurator guide --json
-archon-configurator show --json
-archon-configurator validate
+haligward-configurator guide
+haligward-configurator guide --json
+haligward-configurator show --json
+haligward-configurator validate
 ```
 
 The configurator shares machine configuration and runtime operations with
-`archon` and `curator`. Everyday host discovery remains available through
-`archon runtime guide`; it is read-only and checks binary availability
+`haligward` and `curator`. Everyday host discovery remains available through
+`haligward runtime guide`; it is read-only and checks binary availability
 without running discovered programs.
 
 ## Agent-facing query API
 
-Both `archon` and `archon-configurator` expose `guide`, `schema`, `q`, and
+Both `haligward` and `haligward-configurator` expose `guide`, `schema`, `q`, and
 `m`. Start with `guide`, discover operations with `q 'schema()'`, then use
 `q 'operation(...)'` for read-only queries. The DSL supports semicolon
 batches and field projections. Use `m 'mutation(...)' --dry-run` to preview
 edits; destructive mutations require `--confirm` to apply. `--format compact`
 is the default and `--format json` returns structured output. Everyday agents
-can use `archon q 'runtimes()'`; machine administration uses
-`archon-configurator`.
+can use `haligward q 'runtimes()'`; machine administration uses
+`haligward-configurator`.
+
+Config selection checks `HALIGWARD_CONFIG` / `HALIGWARD_HOME`, then
+`ARCHON_CONFIG` / `ARCHON_HOME`, then `CURATOR_CONFIG` / `CURATOR_HOME`.
+Without an override, existing `~/.haligward/config.json`, `~/.archon/config.json`,
+and `~/.curator/config.json` files are checked in that order. System config
+uses the matching `*_SYSTEM_CONFIG` order and Haligward, Archon, then Curator
+system directories. The older command symlinks remain supported.
 
 ## Host runtime registry
 
@@ -34,12 +41,12 @@ is admitted in manager-config schemas 5, 7, and 11, cannot be locked by system
 configuration, and is omitted from effective output when empty.
 
 ```sh
-archon runtime guide [--json] [--all]
-archon runtime list [--json] [--enabled]
-archon runtime set <harness> --enabled --model <id[:tiers[:reasoning]]>
-archon runtime enable <harness>
-archon runtime disable <harness>
-archon runtime unset <harness>
+haligward runtime guide [--json] [--all]
+haligward runtime list [--json] [--enabled]
+haligward runtime set <harness> --enabled --model <id[:tiers[:reasoning]]>
+haligward runtime enable <harness>
+haligward runtime disable <harness>
+haligward runtime unset <harness>
 ```
 
 `guide` and `list` do not read credential contents or launch harness binaries;

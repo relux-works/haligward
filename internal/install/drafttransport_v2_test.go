@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildrepo"
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/gitcred"
+	"github.com/relux-works/haligward/internal/buildrepo"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/gitcred"
 )
 
 // Revision-2 bounded resolution and provenance through the production

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/relux-works/archon/internal/privatedir"
+	"github.com/relux-works/haligward/internal/privatedir"
 )
 
 // Named targets (lock, marker, store entry) fail closed when missing; only

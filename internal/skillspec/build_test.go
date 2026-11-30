@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/relux-works/archon/internal/verr"
+	"github.com/relux-works/haligward/internal/verr"
 )
 
 const validBuildCommand = `"tool":{"type":"build","driver":"go-v1","source_dir":"build/cmd/tool"}`

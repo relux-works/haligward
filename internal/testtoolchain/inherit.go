@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/managerlock"
+	"github.com/relux-works/haligward/internal/managerlock"
 )
 
 type hostGOROOTLease struct {

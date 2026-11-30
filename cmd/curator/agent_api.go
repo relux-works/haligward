@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/relux-works/archon/internal/agentapi"
-	"github.com/relux-works/archon/internal/agentquery"
-	"github.com/relux-works/archon/internal/config"
+	"github.com/relux-works/haligward/internal/agentapi"
+	"github.com/relux-works/haligward/internal/agentquery"
+	"github.com/relux-works/haligward/internal/config"
 )
 
 func (c cli) loadOptionalAgentConfig() (*config.Config, error) {
@@ -55,7 +55,7 @@ func (c cli) runAgentAPI(command string, args []string) int {
 			_, _ = fmt.Fprintln(c.stderr, "curator: guide [--topic <name>] [--format compact|json]")
 			return exitUsage
 		}
-		out, err = agentapi.RenderGuide(schema, "Archon Agent Guide", agentapi.ClientGuideOverview(opts), *topic, mode)
+		out, err = agentapi.RenderGuide(schema, "Haligward Agent Guide", agentapi.ClientGuideOverview(opts), *topic, mode)
 		if err != nil {
 			_, _ = fmt.Fprintln(c.stderr, "curator:", err)
 			return exitFail

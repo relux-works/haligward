@@ -9,14 +9,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/archon/internal/contextaudit"
-	"github.com/relux-works/archon/internal/contextlock"
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/contextpkg"
-	"github.com/relux-works/archon/internal/contextresolve"
-	"github.com/relux-works/archon/internal/hashing"
-	sourceidentity "github.com/relux-works/archon/internal/identity"
-	"github.com/relux-works/archon/internal/pkgversion"
+	"github.com/relux-works/haligward/internal/contextaudit"
+	"github.com/relux-works/haligward/internal/contextlock"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/contextpkg"
+	"github.com/relux-works/haligward/internal/contextresolve"
+	"github.com/relux-works/haligward/internal/hashing"
+	sourceidentity "github.com/relux-works/haligward/internal/identity"
+	"github.com/relux-works/haligward/internal/pkgversion"
 )
 
 type offlineSource struct {

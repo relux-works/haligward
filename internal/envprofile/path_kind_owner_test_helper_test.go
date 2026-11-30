@@ -4,7 +4,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/pathboundary"
+	"github.com/relux-works/haligward/internal/pathboundary"
 )
 
 // forceWrongOwnerForTest injects a foreign owner identity for one path while

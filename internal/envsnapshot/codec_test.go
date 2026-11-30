@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 const corpus = "../crossconformance/testdata/managed-home-snapshot-v1"

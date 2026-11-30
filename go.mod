@@ -1,4 +1,4 @@
-module github.com/relux-works/archon
+module github.com/relux-works/haligward
 
 go 1.25.5
 
@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/term v0.2.1
 	github.com/dlclark/regexp2 v1.11.5
-	github.com/relux-works/archon-pantheon v0.7.1-0.20261127000434-422c6aa1dd27
+	github.com/relux-works/haligward-pantheon v0.8.1-0.20261130214358-1df538b424ff
 	github.com/relux-works/skill-go-testing-tools/tuitestkit v0.1.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.47.0

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/buildmeta"
+	"github.com/relux-works/haligward/internal/buildmeta"
 )
 
 func TestInvalidInputsFailClosed(t *testing.T) {

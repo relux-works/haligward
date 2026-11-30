@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 func releaseForRepair(t *testing.T, f fixture) {

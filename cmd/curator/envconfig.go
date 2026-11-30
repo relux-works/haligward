@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/machineconfig"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/machineconfig"
 )
 
 // cmdEnvConfig implements `env config show|set|unset` (cli/curator.md) by

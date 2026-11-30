@@ -12,9 +12,9 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/gitops"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/gitops"
+	"github.com/relux-works/haligward/internal/testgitenv"
 )
 
 // The draft resolve/refresh caller preserves the clone's typed bound refusal

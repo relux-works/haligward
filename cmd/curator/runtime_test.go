@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/config"
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/config"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 func TestRuntimeSetEnableDisableUnsetListGuide(t *testing.T) {
@@ -42,14 +42,14 @@ func TestRuntimeSetEnableDisableUnsetListGuide(t *testing.T) {
 		t.Fatalf("list: %d %s %s", code, out, errout)
 	}
 	var listing map[string]any
-	if json.Unmarshal([]byte(out), &listing) != nil || listing["schema"] != "archon-runtime-list/v1" {
+	if json.Unmarshal([]byte(out), &listing) != nil || listing["schema"] != "haligward-runtime-list/v1" {
 		t.Fatalf("list JSON: %s", out)
 	}
 	if code, out, errout = runProfile(t, source, "runtime", "guide", "--json"); code != exitOK {
 		t.Fatalf("guide: %d %s %s", code, out, errout)
 	}
 	var guide map[string]any
-	if json.Unmarshal([]byte(out), &guide) != nil || guide["schema"] != "archon-runtime-guide/v1" {
+	if json.Unmarshal([]byte(out), &guide) != nil || guide["schema"] != "haligward-runtime-guide/v1" {
 		t.Fatalf("guide JSON: %s", out)
 	}
 	if code, out, errout = runProfile(t, source, "runtime", "disable", "claude_code"); code != exitOK {
@@ -130,7 +130,7 @@ func TestRuntimeGuideMarkdownMetadataAndTierFiltering(t *testing.T) {
 	if err := json.Unmarshal([]byte(js), &payload); err != nil {
 		t.Fatalf("unmarshal guide json: %v\n%s", err, js)
 	}
-	if payload.Schema != "archon-runtime-guide/v1" || !payload.Configured {
+	if payload.Schema != "haligward-runtime-guide/v1" || !payload.Configured {
 		t.Fatalf("unexpected guide header: %+v", payload)
 	}
 	if len(payload.Harnesses) != 1 {

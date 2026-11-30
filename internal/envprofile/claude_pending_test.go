@@ -3,14 +3,14 @@ package envprofile
 import (
 	"bytes"
 	"context"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/transaction"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 )
 
 // Real durable prepared intent, real manager lock, and public Resolve. No

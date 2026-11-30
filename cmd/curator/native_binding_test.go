@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/relux-works/archon/internal/envprofile"
+	"github.com/relux-works/haligward/internal/envprofile"
 	"strings"
 	"testing"
 )

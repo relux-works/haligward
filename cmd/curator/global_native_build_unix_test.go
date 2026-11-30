@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/godriver"
-	"github.com/relux-works/archon/internal/testtoolchain"
+	"github.com/relux-works/haligward/internal/godriver"
+	"github.com/relux-works/haligward/internal/testtoolchain"
 )
 
 const nativeBuildPauseMarker = ".curator-test-build-pause"

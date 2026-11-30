@@ -3,13 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
-	"github.com/relux-works/archon/internal/testgitenv"
+	"github.com/relux-works/haligward/internal/testgitenv"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/scopes"
+	"github.com/relux-works/haligward/internal/scopes"
 )
 
 // Hybrid schema 1 works through list/status/preview/install. Project-only

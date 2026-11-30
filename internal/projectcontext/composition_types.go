@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/relux-works/archon/internal/contextmaterialize"
-	"github.com/relux-works/archon/internal/identifiers"
-	"github.com/relux-works/archon/internal/projectadapter"
+	"github.com/relux-works/haligward/internal/contextmaterialize"
+	"github.com/relux-works/haligward/internal/identifiers"
+	"github.com/relux-works/haligward/internal/projectadapter"
 )
 
 // CompositionRecord is the closed project-composition/1 wire record. The

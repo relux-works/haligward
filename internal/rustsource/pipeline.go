@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/archon/internal/artifactpolicy"
-	"github.com/relux-works/archon/internal/protocoljson"
+	"github.com/relux-works/haligward/internal/artifactpolicy"
+	"github.com/relux-works/haligward/internal/protocoljson"
 )
 
 // cargoToolchain is the C0-bound physical Cargo implementation admitted by

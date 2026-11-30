@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/archon/internal/conformancecoverage"
+	"github.com/relux-works/haligward/internal/conformancecoverage"
 )
 
 func TestReleasedSkillBuildSchemaCases(t *testing.T) {

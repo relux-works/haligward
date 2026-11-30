@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/managerlock"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/managerlock"
 )
 
 func request(t *testing.T) CodexRequest {

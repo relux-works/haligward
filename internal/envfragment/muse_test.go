@@ -1,7 +1,7 @@
 package envfragment
 
 import (
-	"github.com/relux-works/archon/internal/envregistry"
+	"github.com/relux-works/haligward/internal/envregistry"
 	"path/filepath"
 	"strings"
 	"testing"

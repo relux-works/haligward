@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/relux-works/archon/internal/envregistry"
-	"github.com/relux-works/archon/internal/managerlock"
-	"github.com/relux-works/archon/internal/transaction"
+	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/managerlock"
+	"github.com/relux-works/haligward/internal/transaction"
 )
 
 func captureFixture(t *testing.T) (*managedFixture, MaterializeCaptureRequest) {
