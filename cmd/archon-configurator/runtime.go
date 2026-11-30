@@ -170,7 +170,13 @@ func hasHelpFlag(args []string) bool {
 func printHelp(w io.Writer, topic string) {
 	switch strings.TrimSpace(topic) {
 	case "guide":
-		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] guide [--json]\n\nPrint the live self-describing schema, machine config summary, vocabularies, and mutation examples.")
+		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] guide [--topic <name>] [--format compact|json]\n\nPrint the self-describing Agent-Facing API playbook and live host status.")
+	case "schema":
+		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] schema [--format compact|json]\n\nPrint the full agentquery schema (operations, fields, presets, mutations, guides TOC).")
+	case "q":
+		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] q <dsl> [--format compact|json]\n\nExecute read-only agentquery DSL statements (supports field projection and semicolon batching).")
+	case "m":
+		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] m <dsl> [--format compact|json] [--dry-run] [--confirm]\n\nExecute guarded machine configuration mutations (destructive unsets require --confirm).")
 	case "env":
 		_, _ = fmt.Fprintln(w, "usage: archon-configurator [--config <path>] env <show|set|unset> [<knob> [<value>]]\n\nInspect or edit machine environment configuration knobs.")
 	case "runtime":
@@ -178,8 +184,13 @@ func printHelp(w io.Writer, topic string) {
 	default:
 		_, _ = fmt.Fprint(w, `usage: archon-configurator [--config <path>] <command> [arguments]
 
-Commands:
-  guide [--json]                  Self-describing live schema, config summary, vocabularies & examples
+Agent-Facing API (preferred):
+  guide [--topic <name>]          Self-describing playbook + live host status (--format compact|json)
+  schema                          Introspect full agentquery schema (--format compact|json)
+  q <dsl>                         Read-only DSL query: status(), vocabularies(), knobs(), runtimes(), credential_stores(), env(), top(), validate()
+  m <dsl>                         Guarded DSL mutation (--dry-run to preview, --confirm for destructive unsets)
+
+Direct Shorthands (backwards-compatible):
   show [--json]                   Print effective non-secret machine configuration
   validate [--json]               Validate machine configuration and report posture/locks
   get <key> [--json]              Read an approved top-level key (or environments.<knob>)

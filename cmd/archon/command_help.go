@@ -20,6 +20,10 @@ type commandSpec struct {
 }
 
 var commandRegistry = []commandSpec{
+	{"guide", "[--topic <name>] [--format compact|json]", "Print the agent operating guide.", "", func(c cli, a []string) int { return c.runAgentAPI("guide", a) }},
+	{"schema", "[--format compact|json]", "Print the agent query schema.", "", func(c cli, a []string) int { return c.runAgentAPI("schema", a) }},
+	{"q", "<dsl> [--format compact|json]", "Run a read-only agent query.", "", func(c cli, a []string) int { return c.runAgentAPI("q", a) }},
+	{"m", "<dsl> [--format compact|json] [--dry-run] [--confirm]", "Run a guarded agent mutation.", "", func(c cli, a []string) int { return c.runAgentAPI("m", a) }},
 	{"bootstrap", "[--skills-root <dir>] [--default-agents <ids>] [--preferred-locale <locale>] [--force] [--if-missing] [--non-interactive]", "Create the machine configuration and default directories.", "", cli.cmdBootstrap},
 	{"init", "[path]", "Create Skillfile.json and the managed .gitignore block in the project directory.", "", cli.cmdInit},
 	{"add", "<name> [--git <url>] [--branch <ref>] [--tag <ref>] [--revision <ref>] [--source <dir>] [--project <path>]", "Add or replace a skill declaration, then install it.", "", cli.cmdAdd},

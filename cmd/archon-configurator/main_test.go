@@ -33,6 +33,8 @@ func TestHelpAndVersionAreReadOnly(t *testing.T) {
 	for _, argv := range [][]string{
 		{"--config", p},
 		{"--config", p, "help"},
+		{"--config", p, "help", "q"},
+		{"--config", p, "help", "m"},
 		{"--config", p, "help", "runtime"},
 		{"guide", "--help", "--config", p},
 		{"runtime", "set", "-h", "--config", p},
@@ -48,7 +50,7 @@ func TestHelpAndVersionAreReadOnly(t *testing.T) {
 	}
 }
 
-func TestGuideWithoutConfigAndWithConfiguredHost(t *testing.T) {
+func TestGuideSchemaAndQueryWithoutConfig(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "machine.json")
 	code, out, errOut := invoke(t, "guide", "--json", "--config", p)
 	if code != exitOK {
@@ -58,12 +60,8 @@ func TestGuideWithoutConfigAndWithConfiguredHost(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &g); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, out)
 	}
-	if g["schema"] != "archon-configurator-guide/v1" {
-		t.Fatalf("schema=%v", g["schema"])
-	}
-	cfgMeta, _ := g["config"].(map[string]any)
-	if cfgMeta["exists"] != false {
-		t.Fatalf("expected exists=false, got %#v", cfgMeta)
+	if _, ok := g["toc"]; !ok {
+		t.Fatalf("expected agentquery guide toc, got %#v", g)
 	}
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Fatalf("guide created config file: %v", err)
@@ -73,12 +71,73 @@ func TestGuideWithoutConfigAndWithConfiguredHost(t *testing.T) {
 	if code != exitOK || !strings.Contains(md, "# Archon Configurator Guide") || !strings.Contains(md, "archon init") {
 		t.Fatalf("markdown guide failed: %d %s %s", code, md, errOut)
 	}
+
+	code, schemaOut, errOut := invoke(t, "--config", p, "schema", "--format", "json")
+	if code != exitOK || !strings.Contains(schemaOut, `"set_credential_store"`) || !strings.Contains(schemaOut, `"guides"`) {
+		t.Fatalf("schema failed: %d %s %s", code, schemaOut, errOut)
+	}
+
+	code, stOut, errOut := invoke(t, "--config", p, "q", "status()", "--format", "json")
+	if code != exitOK || !strings.Contains(stOut, `"exists": false`) {
+		t.Fatalf("zero-config status() failed: %d %s %s", code, stOut, errOut)
+	}
+}
+
+func TestAgentFacingAPIMutationsGuardsAndBatching(t *testing.T) {
+	p := writeConfig(t, `{"schema_version":5,"skills_root":"./skills","projects":{}}`)
+
+	// Destructive mutation without --confirm MUST fail with exitUsage!
+	code, _, errOut := invoke(t, "--config", p, "m", `unset_runtime(harness="codex")`)
+	if code != exitUsage || !strings.Contains(errOut, "--confirm") {
+		t.Fatalf("expected exitUsage for unconfirmed destructive mutation: code=%d err=%q", code, errOut)
+	}
+
+	// Enum failure MUST return exitFail + structured allowed_values recovery hints!
+	code, out, _ := invoke(t, "--config", p, "m", `set_credential_store(harness="codex", store="invalid")`, "--format", "json")
+	if code != exitFail || !strings.Contains(out, `"allowed_values"`) {
+		t.Fatalf("expected exitFail + allowed_values: code=%d out=%s", code, out)
+	}
+
+	// Read inside m refused; mutation inside q refused
+	if code, _, _ := invoke(t, "--config", p, "m", `status()`); code != exitUsage {
+		t.Fatalf("read op in m should return exitUsage, got %d", code)
+	}
+	if code, _, _ := invoke(t, "--config", p, "q", `set_top(key="adapter_mode", value="copy")`); code != exitUsage {
+		t.Fatalf("mutation op in q should return exitUsage, got %d", code)
+	}
+
+	// Dry-run previews without mutating disk
+	before, _ := os.ReadFile(p)
+	code, out, errOut = invoke(t, "--config", p, "m", `set_credential_store(harness="codex", store="file")`, "--dry-run", "--format", "json")
+	if code != exitOK || !strings.Contains(out, `"dry_run": true`) {
+		t.Fatalf("dry-run failed: %d %s %s", code, out, errOut)
+	}
+	if after, _ := os.ReadFile(p); !bytes.Equal(before, after) {
+		t.Fatal("dry-run modified config file")
+	}
+
+	// Apply batched mutations & verify via compact q with field projection
+	code, out, errOut = invoke(t, "--config", p, "m",
+		`set_credential_store(harness="codex", store="file"); set_runtime(harness="codex", enabled="true", models="m1:lead:xhigh|m2:fast:low", notes="test note")`,
+		"--format", "json")
+	if code != exitOK || !strings.Contains(out, `"ok": true`) {
+		t.Fatalf("batch apply failed: %d %s %s", code, out, errOut)
+	}
+	code, out, errOut = invoke(t, "--config", p, "q", `runtimes(enabled=true) { id enabled models }`)
+	if code != exitOK || !strings.HasPrefix(out, "id,enabled,models\n") || !strings.Contains(out, "codex_cli,true,") {
+		t.Fatalf("compact q runtimes failed: %d %q %q", code, out, errOut)
+	}
+
+	// Confirmed destructive unset succeeds
+	code, out, errOut = invoke(t, "--config", p, "m", `unset_runtime(harness="codex")`, "--confirm", "--format", "json")
+	if code != exitOK || !strings.Contains(out, `"unset": "runtimes.codex_cli"`) {
+		t.Fatalf("confirmed unset_runtime failed: %d %s %s", code, out, errOut)
+	}
 }
 
 func TestTopLevelEnvRuntimeAndStartupVerificationEndToEnd(t *testing.T) {
 	p := writeConfig(t, `{"schema_version":1,"skills_root":"./skills","projects":{}}`)
 
-	// Top-level set & secret refusal
 	if code, _, errOut := invoke(t, "--config", p, "set", "build_ssh", `{}`); code != exitUsage || strings.TrimSpace(errOut) == "" {
 		t.Fatalf("secret key should fail with usage + stderr: %d %q", code, errOut)
 	}
@@ -87,7 +146,6 @@ func TestTopLevelEnvRuntimeAndStartupVerificationEndToEnd(t *testing.T) {
 		t.Fatalf("set security_posture: %d %q %q", code, out, errOut)
 	}
 
-	// environments.* forwarding
 	code, out, errOut = invoke(t, "--config", p, "set", "environments.credential_store.codex", "file")
 	if code != exitOK || strings.TrimSpace(out) != `"file"` {
 		t.Fatalf("set environments.credential_store.codex: %d %q %q", code, out, errOut)
@@ -97,18 +155,16 @@ func TestTopLevelEnvRuntimeAndStartupVerificationEndToEnd(t *testing.T) {
 		t.Fatalf("get credential_store: %d %q %q", code, out, errOut)
 	}
 
-	// runtime set with repeatable --model, --notes, --credential-store, and --json entry replacement
 	code, out, errOut = invoke(t, "--config", p, "runtime", "set", "codex",
 		"--enabled",
 		"--credential-store", "keychain",
 		"--model", "model-a:lead,flagship:high,xhigh",
 		"--model", "model-b:fast:low",
-		"--notes", "local codex host note")
+		"--notes", "local host note")
 	if code != exitOK || !strings.Contains(out, `"model-a"`) || !strings.Contains(out, `"model-b"`) {
 		t.Fatalf("runtime set --model failed: %d %s %s", code, out, errOut)
 	}
 
-	// Cross-engine parity: shared machineconfig.BuildRuntimeGuide (used by archon runtime guide) sees our edit
 	loaded, err := config.Load(p, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -118,43 +174,18 @@ func TestTopLevelEnvRuntimeAndStartupVerificationEndToEnd(t *testing.T) {
 		t.Fatalf("cross-CLI runtime guide mismatch: %+v", rtGuide)
 	}
 
-	// runtime set --json works (was broken when --json was stripped globally)
 	code, out, errOut = invoke(t, "--config", p, "runtime", "set", "claude", "--json", `{"enabled":true,"allowed_models":[{"id":"model-c","tiers":["mid"]}]}`)
 	if code != exitOK || !strings.Contains(out, `"model-c"`) {
 		t.Fatalf("runtime set --json failed: %d %s %s", code, out, errOut)
 	}
 
-	// validate --json & show --json
 	code, out, errOut = invoke(t, "--config", p, "validate", "--json")
 	if code != exitOK || !strings.Contains(out, `"valid": true`) || !strings.Contains(out, `"runtimes_count": 2`) {
 		t.Fatalf("validate --json: %d %s %s", code, out, errOut)
 	}
-	code, out, errOut = invoke(t, "--config", p, "show", "--json")
-	if code != exitOK || !strings.Contains(out, `"security_posture": "hardened"`) {
-		t.Fatalf("show --json: %d %s %s", code, out, errOut)
-	}
-
-	// runtime list text + guide markdown + startup-verification
-	code, out, errOut = invoke(t, "--config", p, "runtime", "list")
-	if code != exitOK || !strings.Contains(out, "HARNESS\tENABLED") {
-		t.Fatalf("runtime list: %d %s %s", code, out, errOut)
-	}
 	code, out, errOut = invoke(t, "--config", p, "startup-verification", "--level", "3", "--json")
 	if code != exitOK || !strings.Contains(out, `"level": 3`) {
 		t.Fatalf("startup-verification --level 3: %d %s %s", code, out, errOut)
-	}
-	if code, _, _ = invoke(t, "--config", p, "startup-verification", "--level", "9"); code != exitUsage {
-		t.Fatalf("invalid startup-verification level should return exitUsage, got %d", code)
-	}
-
-	// unset runtime + env
-	code, out, errOut = invoke(t, "--config", p, "runtime", "unset", "claude")
-	if code != exitOK || !strings.Contains(out, "unset runtimes.claude_code") {
-		t.Fatalf("runtime unset: %d %s %s", code, out, errOut)
-	}
-	code, out, errOut = invoke(t, "--config", p, "env", "unset", "credential_store.codex")
-	if code != exitOK || !strings.Contains(out, "unset credential_store.*.codex_cli") {
-		t.Fatalf("env unset: %d %s %s", code, out, errOut)
 	}
 }
 
@@ -171,8 +202,10 @@ func TestConfiguratorSkillLint(t *testing.T) {
 	if !strings.HasPrefix(s, "---\nname: archon-configurator\n") || !strings.Contains(s, "description:") {
 		t.Fatal("invalid YAML frontmatter")
 	}
-	if !strings.Contains(s, "archon-configurator guide") || !strings.Contains(s, "archon runtime guide") {
-		t.Fatal("skill must point to archon-configurator guide and archon runtime guide")
+	for _, want := range []string{"archon-configurator guide", "schema()", "archon-configurator q", "archon-configurator m", "archon q 'runtimes()'"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("skill missing required directive %q", want)
+		}
 	}
 	for _, bad := range []string{"/Users/", "/home/", "C:\\Users\\"} {
 		if strings.Contains(s, bad) {

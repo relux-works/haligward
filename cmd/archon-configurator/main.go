@@ -67,8 +67,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 
-	if args[0] == "guide" {
-		return cmdGuide(cfgPath, args[1:], stdout, stderr)
+	if args[0] == "guide" || args[0] == "schema" || args[0] == "q" || args[0] == "m" {
+		return runAgentCommand(args[0], cfgPath, args[1:], stdout, stderr)
 	}
 
 	cfg, err := config.Load(cfgPath, nil)
@@ -97,33 +97,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	default:
 		return usageErr(stderr, fmt.Sprintf("unknown command %q", args[0]))
 	}
-}
-
-func cmdGuide(cfgPath string, args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("guide", stderr)
-	jsonOut := fs.Bool("json", false, "emit JSON")
-	pos, err := parseInterspersed(fs, args)
-	if err != nil || len(pos) > 0 {
-		return usageErr(stderr, "guide [--json]")
-	}
-	var cfg *config.Config
-	if _, statErr := os.Stat(cfgPath); statErr == nil {
-		loaded, loadErr := config.Load(cfgPath, nil)
-		if loadErr != nil {
-			_, _ = fmt.Fprintln(stderr, "archon-configurator:", loadErr)
-			return exitFail
-		}
-		cfg = loaded
-	} else if !os.IsNotExist(statErr) {
-		_, _ = fmt.Fprintln(stderr, "archon-configurator:", statErr)
-		return exitFail
-	}
-	payload := machineconfig.BuildConfiguratorGuide(cfg, cfgPath, nil)
-	if *jsonOut {
-		return printJSON(stdout, stderr, payload)
-	}
-	_, _ = fmt.Fprint(stdout, machineconfig.FormatConfiguratorGuideMarkdown(payload))
-	return exitOK
 }
 
 func cmdShow(cfg *config.Config, cfgPath string, args []string, stdout, stderr io.Writer) int {

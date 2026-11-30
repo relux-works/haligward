@@ -15,6 +15,17 @@ The configurator shares machine configuration and runtime operations with
 `archon runtime guide`; it is read-only and checks binary availability
 without running discovered programs.
 
+## Agent-facing query API
+
+Both `archon` and `archon-configurator` expose `guide`, `schema`, `q`, and
+`m`. Start with `guide`, discover operations with `q 'schema()'`, then use
+`q 'operation(...)'` for read-only queries. The DSL supports semicolon
+batches and field projections. Use `m 'mutation(...)' --dry-run` to preview
+edits; destructive mutations require `--confirm` to apply. `--format compact`
+is the default and `--format json` returns structured output. Everyday agents
+can use `archon q 'runtimes()'`; machine administration uses
+`archon-configurator`.
+
 ## Host runtime registry
 
 The machine-owned `runtimes` object records which registered harnesses are

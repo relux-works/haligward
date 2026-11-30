@@ -69,6 +69,10 @@ Usage:
   curator <command> [arguments]
 
 Commands:
+  guide [--topic <name>]   agent operating guide
+  schema                   agent API schema
+  q <dsl>                  read-only agent query
+  m <dsl>                  guarded agent mutation
   bootstrap [flags]         create the machine configuration
   init [path]              create Skillfile.json and the managed gitignore block
   add <name> ...           add or replace a skill declaration, then install

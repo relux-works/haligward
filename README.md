@@ -4,6 +4,15 @@ Curator is an agent environment manager (AEM). The software manages what an AI c
 
 Curator implements the open [Curator Specification](https://github.com/relux-works/curator-spec). The specification defines skill packages, project manifests, installation semantics, and audit registry interactions; sections are cited across this repository as `Spec §N.M`.
 
+## Agent-facing CLI API
+
+`archon` and `archon-configurator` provide `guide`, `schema`, `q`, and `m`.
+Use `guide` and `q 'schema()'` to discover the API, `q '<operation(...)>'`
+for read-only queries, and `m '<mutation(...)>' --dry-run` to preview changes.
+Destructive edits require `--confirm`. Everyday host discovery is available
+through `archon q 'runtimes()'`; machine administration uses
+`archon-configurator`.
+
 ## Status
 
 Version v0.1 development is complete: all twelve phases in [docs/implementation-plan.md](docs/implementation-plan.md) are done. Continuous integration validates schemas and conformance vectors from `curator-spec` on macOS, Linux, and Windows. Work tracking lives in Axiloom.

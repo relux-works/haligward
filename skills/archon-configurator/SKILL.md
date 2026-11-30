@@ -5,25 +5,23 @@ description: Inspect and safely manage the local Archon machine configuration.
 
 # Archon Configurator
 
-For machine administration, start with `archon-configurator guide` or
-`archon-configurator guide --json`. The live guide describes the current
-machine state, accepted schema and vocabularies, lock information, and
-available mutation commands.
+Start machine administration with `archon-configurator guide`. Use
+`--format json` for structured guide data; `--json` remains an alias.
 
-Use `archon-configurator show --json` for the effective non-secret machine
-configuration, and `archon-configurator validate --json` before diagnosing
-configuration failures. The configurator supports top-level keys,
-environment knobs, runtime entries, and startup verification.
+Discover the API with `archon-configurator q 'schema()'`. The schema lists
+operations, parameters, fields, presets, vocabularies, and mutation safety.
+Use `archon-configurator q '<operation>(...)'` for read-only queries. Queries
+support batches separated by semicolons and field projections such as
+`runtimes() { id enabled binary }`.
 
-Use `archon-configurator get`, `set`, and `unset` for approved
-top-level machine keys. Prefix environment keys with `environments.`, or
-use `archon-configurator env show|set|unset` directly. The live guide
-provides the supported key names and value forms.
+Use `archon-configurator m '<mutation>(...)'` for machine edits. Preview with
+`--dry-run`; destructive changes require `--confirm` to apply. Check the
+result and `ok` field before continuing. The query interface never performs
+mutations, and the mutation interface never performs reads.
 
-Use `archon-configurator runtime` to manage machine runtime entries. For
-everyday read-only host discovery, use `archon runtime guide`; it reports
-registered adapters, available binaries, configured models, and tier routing.
+Legacy `show`, `validate`, `get`, `set`, `unset`, `env`, `runtime`, and
+`startup-verification` commands remain available. Respect system-locked keys.
+Secret build credential sections are not exposed through the agent API.
 
-Respect system-locked keys. A refusal identifies the controlling system
-configuration; request the policy change from the system administrator.
-Never copy credentials or secret values into configuration reports.
+For everyday read-only host discovery, use `archon q 'runtimes()'` or
+`archon guide`. Machine administration belongs to `archon-configurator`.
