@@ -19,7 +19,7 @@ import (
 const (
 	ExecModeSudo   = "sudo"
 	ExecModeAsUser = "asuser"
-	safeSeatPATH   = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	safeSeatPATH   = "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 )
 
 // ExecSpec describes one command invocation executed directly by a Runner.

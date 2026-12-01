@@ -20,8 +20,9 @@ const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, and cred
 
 Usage:
   haligward-seat init --user <name> [--home /Users/<name>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
-  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-isolation-check] [--json]   (alias: provision)
-  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--apply] [--json]            (alias: destroy)
+  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
+  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--apply] [--json]                              (alias: destroy)
   haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--dry-run] [--json]
   haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
@@ -44,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInit(args[1:], stdout, stderr)
 	case "create", "provision":
 		return runProvision(args[1:], stdout, stderr)
+	case "sync-bins":
+		return runSyncBins(args[1:], stdout, stderr)
 	case "delete", "destroy":
 		return runDestroy(args[1:], stdout, stderr)
 	case "plan":
@@ -143,16 +146,18 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, group, fullName string
-	var hidden, apply, skipIso, jsonOut bool
+	var configPath, user, home, group, fullName, sharedBinDir string
+	var hidden, apply, skipSync, skipIso, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "shifted home directory")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
 	fs.StringVar(&fullName, "full-name", "", "account display name")
+	fs.StringVar(&sharedBinDir, "shared-bin-dir", seatprobe.SharedBinDir, "shared read-only binary staging directory")
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window")
 	fs.BoolVar(&apply, "apply", false, "apply OS changes (dry-run by default; requires sudo/root)")
+	fs.BoolVar(&skipSync, "skip-sync-bins", false, "skip shared binary staging into /opt/haligward/bin")
 	fs.BoolVar(&skipIso, "skip-isolation-check", false, "skip automatic post-create check-isolation")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 30*time.Second, "per-command timeout")
@@ -171,7 +176,9 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 	rep, err := seatprobe.Provision(context.Background(), seatprobe.ProvisionOptions{
 		Config:             cfg,
 		Apply:              apply,
+		SkipSyncBins:       skipSync,
 		SkipIsolationCheck: skipIso,
+		SharedBinDir:       sharedBinDir,
 		Timeout:            timeout,
 	})
 	if err != nil {
@@ -199,6 +206,62 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 	if !rep.OK {
 		return 1
 	}
+	return 0
+}
+
+func runSyncBins(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("sync-bins", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, harnessesCSV, destDir string
+	var apply, jsonOut bool
+	fs.StringVar(&configPath, "config", "", "optional path to seat.json config")
+	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to config or registered Step-0 matrix)")
+	fs.StringVar(&destDir, "dest", seatprobe.SharedBinDir, "shared read-only binary staging directory")
+	fs.BoolVar(&apply, "apply", false, "copy binaries into shared staging dir (dry-run by default; requires sudo/root)")
+	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: sync-bins accepts flags only")
+		return 2
+	}
+	var harnesses []string
+	if strings.TrimSpace(configPath) != "" {
+		loaded, err := seatprobe.LoadSeatConfig(strings.TrimSpace(configPath))
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 2
+		}
+		harnesses = loaded.Harnesses
+	}
+	if strings.TrimSpace(harnessesCSV) != "" {
+		harnesses = splitCSV(harnessesCSV)
+	}
+	rep, err := seatprobe.SyncBins(seatprobe.SyncBinsOptions{
+		Harnesses: harnesses,
+		DestDir:   destDir,
+		Apply:     apply,
+	})
+	if err != nil {
+		if len(rep.Items) > 0 {
+			if jsonOut {
+				_ = writeJSON(stdout, stderr, rep)
+			} else {
+				_, _ = fmt.Fprint(stdout, seatprobe.RenderSyncBinsReport(rep))
+			}
+			return 1
+		}
+		_, _ = fmt.Fprintln(stderr, err)
+		if apply {
+			return 1
+		}
+		return 2
+	}
+	if jsonOut {
+		return writeJSON(stdout, stderr, rep)
+	}
+	_, _ = fmt.Fprint(stdout, seatprobe.RenderSyncBinsReport(rep))
 	return 0
 }
 

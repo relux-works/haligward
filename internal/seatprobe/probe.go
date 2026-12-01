@@ -277,7 +277,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			if opBin := opLookPath(t.Binary); isUnderDir(opBin, operatorHome) {
 				hr.Status = StatusInaccessibleOpBinary
 				hr.OperatorBinaryPath = opBin
-				hr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); install shared CLIs in /usr/local/bin or /opt/homebrew/bin, or into %s/.local/bin", opBin, seatHome)
+				hr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); run: sudo haligward-seat sync-bins --apply (stages into %s)", opBin, SharedBinDir)
 			} else {
 				hr.Status = "missing"
 			}
@@ -465,9 +465,23 @@ func isUnderDir(path, root string) bool {
 	if path == "" || root == "" {
 		return false
 	}
-	cleanPath := filepath.Clean(path)
-	cleanRoot := filepath.Clean(root)
-	return cleanPath == cleanRoot || strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator))
+	hasPrefix := func(p, r string) bool {
+		cp := filepath.Clean(p)
+		cr := filepath.Clean(r)
+		return cp == cr || strings.HasPrefix(cp, cr+string(filepath.Separator))
+	}
+	if hasPrefix(path, root) {
+		return true
+	}
+	realPath := path
+	if rp, err := filepath.EvalSymlinks(path); err == nil {
+		realPath = rp
+	}
+	realRoot := root
+	if rr, err := filepath.EvalSymlinks(root); err == nil {
+		realRoot = rr
+	}
+	return hasPrefix(realPath, realRoot)
 }
 
 func firstLine(s string) string {
@@ -554,7 +568,7 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 	}
 	if len(pathNotes) > 0 {
 		b.WriteString("\n## PATH Accessibility Notes\n\n")
-		b.WriteString("Shared CLI binaries MUST be installed in `/usr/local/bin` or `/opt/homebrew/bin` (or inside the seat's own `~/.local/bin`), NOT the operator's `0700` `~/.local/bin`:\n\n")
+		b.WriteString("Shared CLI binaries MUST live in `/opt/haligward/bin`, `/opt/homebrew/bin`, or `/usr/local/bin` (NOT the operator's `0700` `~/.local/bin`). Stage them in one command with `sudo haligward-seat sync-bins --apply`:\n\n")
 		for _, note := range pathNotes {
 			b.WriteString(note + "\n")
 		}

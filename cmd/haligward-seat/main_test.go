@@ -30,9 +30,23 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 		if code := run([]string{sub, "--config", cfgPath}, &out, &errBuf); code != 0 {
 			t.Fatalf("%s dry-run exit=%d stderr=%s", sub, code, errBuf.String())
 		}
-		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") {
+		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") || !strings.Contains(out.String(), "sync_bins") || !strings.Contains(out.String(), "write_zshenv") {
 			t.Fatalf("unexpected %s dry-run output:\n%s", sub, out.String())
 		}
+	}
+
+	// 2b. sync-bins --config (dry-run by default) --json.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"sync-bins", "--config", cfgPath, "--json"}, &out, &errBuf); code != 0 {
+		t.Fatalf("sync-bins dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	var syncRep seatprobe.SyncBinsReport
+	if err := json.Unmarshal(out.Bytes(), &syncRep); err != nil {
+		t.Fatalf("sync-bins dry-run invalid JSON: %v\n%s", err, out.String())
+	}
+	if syncRep.Applied || syncRep.DestDir != seatprobe.SharedBinDir || len(syncRep.Items) != 5 {
+		t.Fatalf("unexpected sync-bins report: %+v", syncRep)
 	}
 
 	// 3. delete (primary) + destroy (alias) --config (dry-run by default; warns about missing marker).

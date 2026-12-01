@@ -175,13 +175,24 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 		},
 	}
 
+	sharedDir := t.TempDir()
+	opBin := filepath.Join(t.TempDir(), "op-bin")
+	_ = os.MkdirAll(opBin, 0o755)
+	for _, bin := range []string{"codex", "claude", "agy", "haligward", "haligward-sanctuary"} {
+		_ = os.WriteFile(filepath.Join(opBin, bin), []byte("#!/bin/sh\necho "+bin+"\n"), 0o755)
+	}
+	opLook := func(bin string) string { return filepath.Join(opBin, bin) }
+
 	rep, err := seatprobe.Provision(context.Background(), seatprobe.ProvisionOptions{
-		Config:      cfg,
-		Apply:       true,
-		Runner:      applyRunner,
-		Safety:      safety,
-		GetEUID:     func() int { return 0 },
-		OperatorUID: 501,
+		Config:           cfg,
+		Apply:            true,
+		SharedBinDir:     sharedDir,
+		SharedSystemDirs: []string{filepath.Join(t.TempDir(), "empty-sys")},
+		Runner:           applyRunner,
+		Safety:           safety,
+		GetEUID:          func() int { return 0 },
+		OperatorUID:      501,
+		OperatorLookPath: opLook,
 		StatHome: func(string) seatprobe.HomeMeta {
 			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505}
 		},
@@ -190,8 +201,13 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Provision --apply err = %v", err)
 	}
-	if !rep.Applied || !rep.OK || rep.Isolation == nil || !rep.Isolation.Passed {
-		t.Fatalf("expected successful provision with passing isolation, got %+v", rep)
+	if !rep.Applied || !rep.OK || rep.Isolation == nil || !rep.Isolation.Passed || rep.SyncBins == nil || !rep.SyncBins.OK {
+		t.Fatalf("expected successful provision with passing sync-bins & isolation, got %+v", rep)
+	}
+	// Verify .zshenv was created with /opt/haligward/bin on PATH.
+	zshenvRaw, zerr := os.ReadFile(filepath.Join(seatHome, ".zshenv"))
+	if zerr != nil || !strings.Contains(string(zshenvRaw), "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin") {
+		t.Fatalf("expected seat .zshenv with /opt/haligward/bin PATH, err=%v content=%q", zerr, string(zshenvRaw))
 	}
 	// Verify valid marker written on disk.
 	marker, merr := seatprobe.VerifySeatMarker("fleettest", seatHome)
@@ -219,14 +235,17 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 		}
 	}
 
-	// 4. Idempotent second --apply skips group & user creation cleanly.
+	// 4. Idempotent second --apply skips group & user creation cleanly and reports up_to_date binaries.
 	rep2, err := seatprobe.Provision(context.Background(), seatprobe.ProvisionOptions{
-		Config:      cfg,
-		Apply:       true,
-		Runner:      applyRunner,
-		Safety:      safety,
-		GetEUID:     func() int { return 0 },
-		OperatorUID: 501,
+		Config:           cfg,
+		Apply:            true,
+		SharedBinDir:     sharedDir,
+		SharedSystemDirs: []string{filepath.Join(t.TempDir(), "empty-sys")},
+		Runner:           applyRunner,
+		Safety:           safety,
+		GetEUID:          func() int { return 0 },
+		OperatorUID:      501,
+		OperatorLookPath: opLook,
 		StatHome: func(string) seatprobe.HomeMeta {
 			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505}
 		},

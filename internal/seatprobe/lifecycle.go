@@ -20,11 +20,14 @@ type LifecycleStep struct {
 	Detail  string   `json:"detail,omitempty"`
 }
 
-// ProvisionOptions configures `haligward-seat provision`.
+// ProvisionOptions configures `haligward-seat create` (alias `provision`).
 type ProvisionOptions struct {
 	Config             SeatConfig
 	Apply              bool
+	SkipSyncBins       bool
 	SkipIsolationCheck bool
+	SharedBinDir       string
+	SharedSystemDirs   []string
 	Timeout            time.Duration
 	Runner             Runner
 	Safety             *SafetyContext
@@ -33,11 +36,12 @@ type ProvisionOptions struct {
 	MkdirHome          func(path string) error
 	StatHome           func(string) HomeMeta
 	PathExists         func(string) bool
+	OperatorLookPath   func(binary string) string
 	OperatorUID        int
 }
 
 // ProvisionReport records dry-run or applied provisioning results plus
-// post-provision isolation verification.
+// shared binary staging and post-provision isolation verification.
 type ProvisionReport struct {
 	Applied    bool             `json:"applied"`
 	OK         bool             `json:"ok"`
@@ -46,6 +50,7 @@ type ProvisionReport struct {
 	Group      string           `json:"group,omitempty"`
 	MarkerPath string           `json:"marker_path"`
 	Steps      []LifecycleStep  `json:"steps"`
+	SyncBins   *SyncBinsReport  `json:"sync_bins,omitempty"`
 	Isolation  *IsolationReport `json:"isolation,omitempty"`
 	Error      string           `json:"error,omitempty"`
 }
@@ -143,6 +148,11 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 				Detail:  fmt.Sprintf("mkdir -p %s && chown -R %s:staff %s && chmod 0700 %s", cfg.Home, cfg.User, cfg.Home, cfg.Home),
 			},
 			LifecycleStep{
+				Name:   "write_zshenv",
+				Status: "planned",
+				Detail: fmt.Sprintf("upsert %s/.zshenv (0644, owned by %s:staff) adding %s:/opt/homebrew/bin:/usr/local/bin to PATH", cfg.Home, cfg.User, SharedBinDir),
+			},
+			LifecycleStep{
 				Name:   "write_seat_marker",
 				Status: "planned",
 				Detail: fmt.Sprintf("write %s (0644, root-owned)", markerPath),
@@ -159,6 +169,25 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 					Name:    "add_operator_to_group",
 					Status:  "planned",
 					Command: []string{"dseditgroup", "-o", "edit", "-a", operatorMember, "-t", "user", cfg.Group},
+				})
+			}
+		}
+		if !opts.SkipSyncBins {
+			syncRep, serr := SyncBins(SyncBinsOptions{
+				Harnesses:        cfg.Harnesses,
+				DestDir:          opts.SharedBinDir,
+				SharedSystemDirs: opts.SharedSystemDirs,
+				OperatorHome:     sctx.OperatorHome,
+				Apply:            false,
+				GetEUID:          euidFn,
+				OperatorLookPath: opts.OperatorLookPath,
+			})
+			if serr == nil {
+				rep.SyncBins = &syncRep
+				rep.Steps = append(rep.Steps, LifecycleStep{
+					Name:   "sync_bins",
+					Status: "planned",
+					Detail: fmt.Sprintf("stage operator binaries into %s (%d binaries inspected)", syncRep.DestDir, len(syncRep.Items)),
 				})
 			}
 		}
@@ -258,13 +287,21 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 		}
 	}
 
-	// 4. Create & lock down shifted 0700 home directory.
+	// 4. Create & lock down shifted 0700 home directory + seat .zshenv PATH.
 	if err := mkdirHome(cfg.Home); err != nil {
 		rep.OK = false
 		rep.Error = fmt.Sprintf("ensure_home_0700 mkdir failed: %v", err)
 		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_home_0700", Status: "failed", Detail: err.Error()})
 		return rep, err
 	}
+	zshenvPath, zerr := UpsertSeatZshenv(cfg.Home)
+	if zerr != nil {
+		rep.OK = false
+		rep.Error = fmt.Sprintf("write_zshenv failed: %v", zerr)
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "write_zshenv", Status: "failed", Detail: zerr.Error()})
+		return rep, zerr
+	}
+	rep.Steps = append(rep.Steps, LifecycleStep{Name: "write_zshenv", Status: "applied", Detail: zshenvPath})
 	if err := runCmd("chown_home", "chown", "-R", cfg.User+":staff", cfg.Home); err != nil {
 		return rep, err
 	}
@@ -299,6 +336,31 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 				return rep, err
 			}
 		}
+	}
+
+	// 6b. Stage shared binaries into /opt/haligward/bin (idempotent SHA-256 skip).
+	if !opts.SkipSyncBins {
+		syncRep, serr := SyncBins(SyncBinsOptions{
+			Harnesses:        cfg.Harnesses,
+			DestDir:          opts.SharedBinDir,
+			SharedSystemDirs: opts.SharedSystemDirs,
+			OperatorHome:     sctx.OperatorHome,
+			Apply:            true,
+			GetEUID:          euidFn,
+			OperatorLookPath: opts.OperatorLookPath,
+		})
+		rep.SyncBins = &syncRep
+		if serr != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("sync_bins failed: %v", serr)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "sync_bins", Status: "failed", Detail: serr.Error()})
+			return rep, serr
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{
+			Name:   "sync_bins",
+			Status: "applied",
+			Detail: fmt.Sprintf("synced %d binaries into %s", len(syncRep.Items), syncRep.DestDir),
+		})
 	}
 
 	// 7. Automatically run CheckIsolation to verify the live OS boundary.
@@ -555,6 +617,10 @@ func RenderProvisionReport(rep ProvisionReport) string {
 		} else {
 			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, s.Detail)
 		}
+	}
+	if rep.SyncBins != nil {
+		b.WriteByte('\n')
+		b.WriteString(RenderSyncBinsReport(*rep.SyncBins))
 	}
 	if rep.Isolation != nil {
 		b.WriteByte('\n')
