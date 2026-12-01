@@ -23,31 +23,35 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 		t.Fatalf("loaded config err=%v cfg=%+v", err, loaded)
 	}
 
-	// 2. provision --config (dry-run by default).
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"provision", "--config", cfgPath}, &out, &errBuf); code != 0 {
-		t.Fatalf("provision dry-run exit=%d stderr=%s", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") {
-		t.Fatalf("unexpected provision dry-run output:\n%s", out.String())
-	}
-
-	// 3. destroy --config (dry-run by default; warns about missing marker).
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"destroy", "--config", cfgPath}, &out, &errBuf); code != 0 {
-		t.Fatalf("destroy dry-run exit=%d stderr=%s", code, errBuf.String())
-	}
-	if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "HARD-REFUSE") {
-		t.Fatalf("unexpected destroy dry-run output:\n%s", out.String())
+	// 2. create (primary) + provision (alias) --config (dry-run by default).
+	for _, sub := range []string{"create", "provision"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{sub, "--config", cfgPath}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s dry-run exit=%d stderr=%s", sub, code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") {
+			t.Fatalf("unexpected %s dry-run output:\n%s", sub, out.String())
+		}
 	}
 
-	// 4. destroy --config --apply refuses cleanly without marker.
+	// 3. delete (primary) + destroy (alias) --config (dry-run by default; warns about missing marker).
+	for _, sub := range []string{"delete", "destroy"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{sub, "--config", cfgPath}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s dry-run exit=%d stderr=%s", sub, code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "HARD-REFUSE") {
+			t.Fatalf("unexpected %s dry-run output:\n%s", sub, out.String())
+		}
+	}
+
+	// 4. delete --config --apply refuses cleanly without marker.
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"destroy", "--config", cfgPath, "--apply"}, &out, &errBuf); code != 1 {
-		t.Fatalf("expected destroy --apply without marker to exit 1, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	if code := run([]string{"delete", "--config", cfgPath, "--apply"}, &out, &errBuf); code != 1 {
+		t.Fatalf("expected delete --apply without marker to exit 1, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
 	}
 
 	// 5. plan --config + flag override.

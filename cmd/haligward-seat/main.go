@@ -19,8 +19,8 @@ const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, and cred
 
 Usage:
   haligward-seat init --user <name> [--home /Users/<name>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
-  haligward-seat provision (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-isolation-check] [--json]
-  haligward-seat destroy (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--apply] [--json]
+  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--apply] [--json]            (alias: destroy)
   haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--dry-run] [--json]
   haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
@@ -41,9 +41,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "init":
 		return runInit(args[1:], stdout, stderr)
-	case "provision":
+	case "create", "provision":
 		return runProvision(args[1:], stdout, stderr)
-	case "destroy":
+	case "delete", "destroy":
 		return runDestroy(args[1:], stdout, stderr)
 	case "plan":
 		return runPlan(args[1:], stdout, stderr)
@@ -140,7 +140,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 }
 
 func runProvision(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
+	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, group, fullName string
 	var hidden, apply, skipIso, jsonOut bool
@@ -152,14 +152,14 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&fullName, "full-name", "", "account display name")
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window")
 	fs.BoolVar(&apply, "apply", false, "apply OS changes (dry-run by default; requires sudo/root)")
-	fs.BoolVar(&skipIso, "skip-isolation-check", false, "skip automatic post-provision check-isolation")
+	fs.BoolVar(&skipIso, "skip-isolation-check", false, "skip automatic post-create check-isolation")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 30*time.Second, "per-command timeout")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "haligward-seat: provision accepts flags only")
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: create accepts flags only")
 		return 2
 	}
 	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, group, fullName, hidden, "")
@@ -202,7 +202,7 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 }
 
 func runDestroy(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("destroy", flag.ContinueOnError)
+	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, group string
 	var apply, removeGroup, jsonOut bool
@@ -219,7 +219,7 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "haligward-seat: destroy accepts flags only")
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: delete accepts flags only")
 		return 2
 	}
 	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, group, "", true, "")

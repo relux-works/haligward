@@ -174,7 +174,7 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 
 	// --apply requires root privileges.
 	if euidFn() != 0 {
-		return rep, errors.New("seatprobe: provision --apply requires root (run via sudo haligward-seat provision ... --apply)")
+		return rep, errors.New("seatprobe: create --apply requires root (run via sudo haligward-seat create ... --apply)")
 	}
 
 	// Safety guard: refuse to hijack an existing home directory belonging to a
@@ -436,7 +436,7 @@ func Destroy(ctx context.Context, opts DestroyOptions) (DestroyReport, error) {
 		euidFn = os.Geteuid
 	}
 	if euidFn() != 0 {
-		return rep, errors.New("seatprobe: destroy --apply requires root (run via sudo haligward-seat destroy ... --apply)")
+		return rep, errors.New("seatprobe: delete --apply requires root (run via sudo haligward-seat delete ... --apply)")
 	}
 
 	runner := opts.Runner
@@ -547,7 +547,7 @@ func RenderProvisionReport(rep ProvisionReport) string {
 			mode = "APPLIED FAILED"
 		}
 	}
-	fmt.Fprintf(&b, "Haligward Seat Provision: %s (user=%s home=%s group=%s)\n", mode, rep.User, rep.Home, rep.Group)
+	fmt.Fprintf(&b, "Haligward Seat Create: %s (user=%s home=%s group=%s)\n", mode, rep.User, rep.Home, rep.Group)
 	for _, s := range rep.Steps {
 		if len(s.Command) > 0 {
 			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, strings.Join(s.Command, " "))
@@ -571,14 +571,14 @@ func RenderDestroyReport(rep DestroyReport) string {
 	mode := "DRY-RUN (pass --apply under sudo to execute)"
 	if rep.Applied {
 		if rep.OK {
-			mode = "DESTROYED OK"
+			mode = "DELETED OK"
 		} else {
-			mode = "DESTROY REFUSED/FAILED"
+			mode = "DELETE REFUSED/FAILED"
 		}
 	}
-	fmt.Fprintf(&b, "Haligward Seat Destroy: %s (user=%s home=%s marker_present=%v)\n", mode, rep.User, rep.Home, rep.MarkerPresent)
+	fmt.Fprintf(&b, "Haligward Seat Delete: %s (user=%s home=%s marker_present=%v)\n", mode, rep.User, rep.Home, rep.MarkerPresent)
 	if !rep.MarkerPresent && rep.MarkerError != "" {
-		fmt.Fprintf(&b, "  [GUARD] %s (destroy --apply will HARD-REFUSE until a valid marker exists)\n", rep.MarkerError)
+		fmt.Fprintf(&b, "  [GUARD] %s (delete --apply will HARD-REFUSE until a valid marker exists)\n", rep.MarkerError)
 	}
 	for _, s := range rep.Steps {
 		if len(s.Command) > 0 {
