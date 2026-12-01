@@ -529,3 +529,52 @@ func testLegitimateLayouts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCmdHaligwardMirrorBoundary(t *testing.T) {
+	t.Run("identical-mirror-deduplicates", func(t *testing.T) {
+		root := t.TempDir()
+		body := "package main\nfunc selected(id string) bool { return id == \"claude_code\" }\n"
+		plant(t, root, "cmd/curator/entry.go", body)
+		plant(t, root, "cmd/haligward/entry.go", body)
+		findings := scan(t, root)
+		if len(findings) != 1 || findings[0].Path != "cmd/curator/entry.go" {
+			t.Fatalf("identical mirror findings = %v, want single cmd/curator/entry.go finding", findings)
+		}
+	})
+	t.Run("divergent-mirror-refused", func(t *testing.T) {
+		root := t.TempDir()
+		plant(t, root, "cmd/curator/entry.go", "package main\nfunc ok(a, b string) bool { return a == b }\n")
+		plant(t, root, "cmd/haligward/entry.go", "package main\nfunc selected(id string) bool { return id == \"claude_code\" }\n")
+		findings := scan(t, root)
+		requireFinding(t, findings, "cmd/haligward/entry.go", 2)
+	})
+	t.Run("extra-haligward-file-refused", func(t *testing.T) {
+		root := t.TempDir()
+		plant(t, root, "cmd/haligward/extra.go", "package main\nfunc selected(id string) bool { return id == \"codex_cli\" }\n")
+		findings := scan(t, root)
+		requireFinding(t, findings, "cmd/haligward/extra.go", 2)
+	})
+	t.Run("repo-cmd-haligward-matches-cmd-curator", func(t *testing.T) {
+		root := filepath.Join("..", "..")
+		entries, err := os.ReadDir(filepath.Join(root, "cmd", "haligward"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+				continue
+			}
+			hBytes, err := os.ReadFile(filepath.Join(root, "cmd", "haligward", entry.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cBytes, err := os.ReadFile(filepath.Join(root, "cmd", "curator", entry.Name()))
+			if err != nil {
+				t.Fatalf("cmd/haligward/%s has no matching cmd/curator file: %v", entry.Name(), err)
+			}
+			if string(hBytes) != string(cBytes) {
+				t.Fatalf("cmd/haligward/%s diverged from cmd/curator/%s", entry.Name(), entry.Name())
+			}
+		}
+	})
+}

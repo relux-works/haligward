@@ -2,6 +2,7 @@
 package harnessboundary
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -162,6 +163,17 @@ func isDeclaredSkillSubmoduleLink(root, path string) bool {
 func adapterPath(path string) bool { return strings.HasPrefix(path, "internal/harness/") }
 func exemptBranchPath(path string) bool {
 	return adapterPath(path) || strings.HasPrefix(path, "internal/harnessapi/") || strings.HasPrefix(path, "internal/harnessregistry/")
+}
+
+// isIdenticalCmdHaligwardMirror reports whether s is a byte-for-byte mirror of
+// the corresponding cmd/curator production source. Divergent or extra files in
+// cmd/haligward are never exempt and are scanned in full.
+func isIdenticalCmdHaligwardMirror(s source, byPath map[string]source) bool {
+	if !strings.HasPrefix(s.path, "cmd/haligward/") {
+		return false
+	}
+	canonical, ok := byPath["cmd/curator/"+strings.TrimPrefix(s.path, "cmd/haligward/")]
+	return ok && bytes.Equal(s.bytes, canonical.bytes)
 }
 
 type source struct {
@@ -343,9 +355,13 @@ func ScanBranches(root string, vocabulary map[string][]string) ([]Finding, error
 		}
 		sources = append(sources, s)
 	}
+	byPath := make(map[string]source, len(sources))
+	for _, s := range sources {
+		byPath[s.path] = s
+	}
 	constants := newConstantIndex(sources)
 	for sourceIndex, s := range sources {
-		if exemptBranchPath(s.path) {
+		if exemptBranchPath(s.path) || isIdenticalCmdHaligwardMirror(s, byPath) {
 			continue
 		}
 		seen := map[string]bool{}

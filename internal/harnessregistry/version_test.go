@@ -168,9 +168,17 @@ func (s adapterSpy) Drift(c harnessapi.Context, v harnessapi.Snapshot) (harnessa
 }
 
 func TestManagedHomeFlag(t *testing.T) {
+	if got := CanonicalID("agy"); got != "antigravity" {
+		t.Fatalf("CanonicalID(%q) = %q, want antigravity", "agy", got)
+	}
+	if got := CanonicalID("kimi"); got != "kimi_code" {
+		t.Fatalf("CanonicalID(%q) = %q, want kimi_code", "kimi", got)
+	}
 	for id, want := range map[harnessapi.ID]string{
 		"antigravity": "--gemini_dir",
 		"agy":         "--gemini_dir",
+		"kimi_code":   "",
+		"kimi":        "",
 		"codex_cli":   "",
 		"claude_code": "",
 	} {
