@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"sort"
@@ -14,22 +15,29 @@ import (
 	"github.com/relux-works/haligward/internal/harnessregistry"
 )
 
-const ProbeReportSchemaVersion = "seat-probe-report/v1"
+const (
+	ProbeReportSchemaVersion   = "seat-probe-report/v1"
+	StatusInaccessibleOpBinary = "inaccessible_operator_bin"
+)
 
 // ProbeOptions configures Step-0 credential & headless execution probes under
 // an unprivileged seat account.
 type ProbeOptions struct {
-	User            string
-	SeatHome        string
-	Harnesses       []string
-	OutDir          string
-	ExecMode        string
-	InteractiveSudo bool
-	DryRun          bool
-	SkipCall        bool
-	Timeout         time.Duration
-	Runner          Runner
-	LookupUID       func(string) (string, error)
+	User             string
+	ConfigPath       string
+	SeatHome         string
+	OperatorHome     string
+	Harnesses        []string
+	OutDir           string
+	ExecMode         string
+	InteractiveSudo  bool
+	DryRun           bool
+	SkipCall         bool
+	Timeout          time.Duration
+	Runner           Runner
+	LookupUser       func(string) UserAccount
+	LookupUID        func(string) (string, error)
+	OperatorLookPath func(binary string) string
 }
 
 // CommandProbe captures one redacted sub-probe execution.
@@ -43,30 +51,34 @@ type CommandProbe struct {
 // HarnessProbeReport captures observed isolation, auth, and Keychain/GUI block
 // evidence for one agent CLI harness.
 type HarnessProbeReport struct {
-	Name              string            `json:"name"`
-	EnvID             string            `json:"env_id"`
-	Status            string            `json:"status"` // ok | blocked | unauthenticated | missing | dry-run | error
-	BinaryPath        string            `json:"binary_path,omitempty"`
-	Version           string            `json:"version,omitempty"`
-	IsolatedHome      string            `json:"isolated_home"`
-	AppDataDir        string            `json:"app_data_dir,omitempty"`
-	IsolatedEnv       map[string]string `json:"isolated_env"`
-	CredentialStorage string            `json:"credential_storage"`
-	FoundCredFiles    []string          `json:"found_credential_files,omitempty"`
-	KeychainBlocks    []string          `json:"keychain_blocks,omitempty"`
-	AuthProbe         *CommandProbe     `json:"auth_probe,omitempty"`
-	CallProbe         *CommandProbe     `json:"call_probe,omitempty"`
-	TotalLatencyMS    int64             `json:"total_latency_ms"`
+	Name               string            `json:"name"`
+	EnvID              string            `json:"env_id"`
+	Status             string            `json:"status"` // ok | blocked | unauthenticated | inaccessible_operator_bin | missing | dry-run | error
+	BinaryPath         string            `json:"binary_path,omitempty"`
+	OperatorBinaryPath string            `json:"operator_binary_path,omitempty"`
+	Note               string            `json:"note,omitempty"`
+	Version            string            `json:"version,omitempty"`
+	IsolatedHome       string            `json:"isolated_home"`
+	AppDataDir         string            `json:"app_data_dir,omitempty"`
+	IsolatedEnv        map[string]string `json:"isolated_env"`
+	CredentialStorage  string            `json:"credential_storage"`
+	FoundCredFiles     []string          `json:"found_credential_files,omitempty"`
+	KeychainBlocks     []string          `json:"keychain_blocks,omitempty"`
+	AuthProbe          *CommandProbe     `json:"auth_probe,omitempty"`
+	CallProbe          *CommandProbe     `json:"call_probe,omitempty"`
+	TotalLatencyMS     int64             `json:"total_latency_ms"`
 }
 
 // DevToolProbeReport captures git/gh/glab availability and auth status under
 // the seat UID.
 type DevToolProbeReport struct {
-	Tool       string        `json:"tool"`
-	Status     string        `json:"status"` // ok | unauthenticated | missing | dry-run
-	BinaryPath string        `json:"binary_path,omitempty"`
-	Version    string        `json:"version,omitempty"`
-	AuthProbe  *CommandProbe `json:"auth_probe,omitempty"`
+	Tool               string        `json:"tool"`
+	Status             string        `json:"status"` // ok | unauthenticated | inaccessible_operator_bin | missing | dry-run
+	BinaryPath         string        `json:"binary_path,omitempty"`
+	OperatorBinaryPath string        `json:"operator_binary_path,omitempty"`
+	Note               string        `json:"note,omitempty"`
+	Version            string        `json:"version,omitempty"`
+	AuthProbe          *CommandProbe `json:"auth_probe,omitempty"`
 }
 
 // ProbeReport is the redacted structured artifact written to report.json.
@@ -102,15 +114,47 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 	if err != nil {
 		return ProbeReport{}, err
 	}
+
+	lookupUser := opts.LookupUser
+	if lookupUser == nil {
+		lookupUser = defaultLookupUser
+	}
+	var seatAcct UserAccount
+	if !opts.DryRun {
+		seatAcct = lookupUser(opts.User)
+		if !seatAcct.Exists {
+			return ProbeReport{}, seatUserNotFoundError(opts.User, opts.ConfigPath)
+		}
+		if seatAcct.UID < MinSeatUID {
+			return ProbeReport{}, fmt.Errorf("seatprobe: refusing system account %q with uid %d (< %d)", opts.User, seatAcct.UID, MinSeatUID)
+		}
+	}
+
 	seatHome := strings.TrimSpace(opts.SeatHome)
 	if seatHome == "" {
-		if u, uerr := user.Lookup(opts.User); uerr == nil && u.HomeDir != "" {
+		if seatAcct.Exists && seatAcct.HomeDir != "" {
+			seatHome = seatAcct.HomeDir
+		} else if u, uerr := user.Lookup(opts.User); uerr == nil && u.HomeDir != "" {
 			seatHome = u.HomeDir
 		} else {
 			seatHome = filepath.Join("/Users", opts.User)
 		}
 	}
 	seatHome = filepath.Clean(seatHome)
+
+	operatorHome := strings.TrimSpace(opts.OperatorHome)
+	if operatorHome == "" {
+		operatorHome = defaultSafetyContext().OperatorHome
+	}
+	if operatorHome != "" {
+		operatorHome = filepath.Clean(operatorHome)
+	}
+	opLookPath := opts.OperatorLookPath
+	if opLookPath == nil {
+		opLookPath = func(binary string) string {
+			return findOperatorBinary(binary, operatorHome)
+		}
+	}
 
 	var seatUID string
 	if mode == ExecModeAsUser {
@@ -230,7 +274,13 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		// 1. Resolve binary path under seat UID.
 		_, whichRes, _ := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `command -v "$1"`, "_", t.Binary})
 		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
-			hr.Status = "missing"
+			if opBin := opLookPath(t.Binary); isUnderDir(opBin, operatorHome) {
+				hr.Status = StatusInaccessibleOpBinary
+				hr.OperatorBinaryPath = opBin
+				hr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); install shared CLIs in /usr/local/bin or /opt/homebrew/bin, or into %s/.local/bin", opBin, seatHome)
+			} else {
+				hr.Status = "missing"
+			}
 			hr.CredentialStorage = "unauthenticated"
 			hr.TotalLatencyMS = time.Since(start).Milliseconds()
 			rep.Harnesses = append(rep.Harnesses, hr)
@@ -331,7 +381,13 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		}
 		_, whichRes, _ := runAsSeat(nil, "/bin/sh", []string{"-c", `command -v "$1"`, "_", ds.tool})
 		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
-			dr.Status = "missing"
+			if opBin := opLookPath(ds.tool); isUnderDir(opBin, operatorHome) {
+				dr.Status = StatusInaccessibleOpBinary
+				dr.OperatorBinaryPath = opBin
+				dr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); install in /usr/local/bin or /opt/homebrew/bin", opBin)
+			} else {
+				dr.Status = "missing"
+			}
 			rep.DevTools = append(rep.DevTools, dr)
 			continue
 		}
@@ -390,6 +446,28 @@ func resolveTargets(requested []string) ([]harnessregistry.SeatProbeTarget, erro
 		return harnessregistry.DefaultSeatProbeTargets(), nil
 	}
 	return out, nil
+}
+
+func findOperatorBinary(binary, operatorHome string) string {
+	if operatorHome != "" {
+		cand := filepath.Join(operatorHome, ".local", "bin", binary)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
+	}
+	if p, err := exec.LookPath(binary); err == nil {
+		return p
+	}
+	return ""
+}
+
+func isUnderDir(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	cleanPath := filepath.Clean(path)
+	cleanRoot := filepath.Clean(root)
+	return cleanPath == cleanRoot || strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator))
 }
 
 func firstLine(s string) string {
@@ -461,6 +539,25 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 			exitStr = fmt.Sprintf("%d", d.AuthProbe.ExitCode)
 		}
 		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s |\n", d.Tool, d.Status, ver, exitStr)
+	}
+
+	var pathNotes []string
+	for _, h := range rep.Harnesses {
+		if h.Status == StatusInaccessibleOpBinary && h.Note != "" {
+			pathNotes = append(pathNotes, fmt.Sprintf("- `%s`: %s", h.Name, h.Note))
+		}
+	}
+	for _, d := range rep.DevTools {
+		if d.Status == StatusInaccessibleOpBinary && d.Note != "" {
+			pathNotes = append(pathNotes, fmt.Sprintf("- `%s`: %s", d.Tool, d.Note))
+		}
+	}
+	if len(pathNotes) > 0 {
+		b.WriteString("\n## PATH Accessibility Notes\n\n")
+		b.WriteString("Shared CLI binaries MUST be installed in `/usr/local/bin` or `/opt/homebrew/bin` (or inside the seat's own `~/.local/bin`), NOT the operator's `0700` `~/.local/bin`:\n\n")
+		for _, note := range pathNotes {
+			b.WriteString(note + "\n")
+		}
 	}
 	return b.String()
 }

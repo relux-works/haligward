@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -323,6 +324,7 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 	}
 	rep, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
 		User:            cfg.User,
+		ConfigPath:      configPath,
 		SeatHome:        cfg.Home,
 		OperatorHome:    operatorHome,
 		InteractiveSudo: interactiveSudo,
@@ -330,6 +332,9 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		if errors.Is(err, seatprobe.ErrSeatUserNotFound) {
+			return 1
+		}
 		return 2
 	}
 	if jsonOut {
@@ -376,6 +381,7 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	}
 	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
 		User:            cfg.User,
+		ConfigPath:      configPath,
 		SeatHome:        cfg.Home,
 		Harnesses:       cfg.Harnesses,
 		OutDir:          outDir,
@@ -387,6 +393,9 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
+		if errors.Is(err, seatprobe.ErrSeatUserNotFound) {
+			return 1
+		}
 		return 2
 	}
 	if jsonOut {

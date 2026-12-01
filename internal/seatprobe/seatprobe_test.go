@@ -3,6 +3,7 @@ package seatprobe_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +79,9 @@ func TestCheckIsolationPassAndBreachDetection(t *testing.T) {
 		OperatorHome: "/Users/operator",
 		OperatorUID:  501,
 		Runner:       passRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 502, HomeDir: "/Users/fleettest"}
+		},
 		StatHome: func(string) seatprobe.HomeMeta {
 			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 502}
 		},
@@ -109,6 +113,9 @@ func TestCheckIsolationPassAndBreachDetection(t *testing.T) {
 		OperatorHome: "/Users/operator",
 		OperatorUID:  501,
 		Runner:       breachRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 502, HomeDir: "/Users/fleettest"}
+		},
 		StatHome: func(string) seatprobe.HomeMeta {
 			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o755, UID: 502}
 		},
@@ -239,6 +246,9 @@ func TestRunProbeDryRunAndArtifactsWithRedaction(t *testing.T) {
 		SeatHome: "/Users/fleettest",
 		OutDir:   outDir,
 		Runner:   mockRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 502, HomeDir: "/Users/fleettest"}
+		},
 	})
 	if err != nil {
 		t.Fatalf("RunProbe mock err = %v", err)
@@ -275,5 +285,88 @@ func TestRunProbeDryRunAndArtifactsWithRedaction(t *testing.T) {
 	}
 	if !strings.Contains(string(rawMD), "| `claude` | `blocked` |") {
 		t.Fatalf("SUMMARY.md missing expected claude blocked row:\n%s", rawMD)
+	}
+}
+
+func TestFailClosedMissingUserAndInaccessibleOperatorBin(t *testing.T) {
+	noSuchUser := func(name string) seatprobe.UserAccount {
+		return seatprobe.UserAccount{Exists: false, Username: name}
+	}
+	zeroRunner := &fakeRunner{}
+	outDir := filepath.Join(t.TempDir(), "must-not-be-created")
+
+	// 1. Live probe fails closed immediately when seat user does not exist.
+	_, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+		User:       "fleettest",
+		ConfigPath: "seat.json",
+		OutDir:     outDir,
+		Runner:     zeroRunner,
+		LookupUser: noSuchUser,
+	})
+	if !errors.Is(err, seatprobe.ErrSeatUserNotFound) || !strings.Contains(err.Error(), "sudo haligward-seat create --config seat.json --apply") {
+		t.Fatalf("expected ErrSeatUserNotFound with create hint, got %v", err)
+	}
+	if len(zeroRunner.calls) != 0 {
+		t.Fatalf("expected zero subprocess calls for non-existent user, got %d", len(zeroRunner.calls))
+	}
+	if _, statErr := os.Stat(outDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no artifacts created on missing-user preflight failure")
+	}
+
+	// 2. check-isolation also fails closed immediately when seat user does not exist.
+	_, err = seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
+		User:       "fleettest",
+		Runner:     zeroRunner,
+		LookupUser: noSuchUser,
+	})
+	if !errors.Is(err, seatprobe.ErrSeatUserNotFound) {
+		t.Fatalf("expected check-isolation ErrSeatUserNotFound, got %v", err)
+	}
+	if len(zeroRunner.calls) != 0 {
+		t.Fatalf("expected zero subprocess calls in check-isolation for non-existent user, got %d", len(zeroRunner.calls))
+	}
+
+	// 3. Detect inaccessible_operator_bin when CLI lives only in operator's 0700 ~/.local/bin.
+	inaccOut := t.TempDir()
+	missingInSeatRunner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			return seatprobe.ExecResult{ExitCode: 1}
+		},
+	}
+	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+		User:         "fleettest",
+		SeatHome:     "/Users/fleettest",
+		OperatorHome: "/Users/operator",
+		OutDir:       inaccOut,
+		Runner:       missingInSeatRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 502, HomeDir: "/Users/fleettest"}
+		},
+		OperatorLookPath: func(bin string) string {
+			if bin == "claude" || bin == "agy" {
+				return "/Users/operator/.local/bin/" + bin
+			}
+			return ""
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunProbe inaccessible_operator_bin err = %v", err)
+	}
+	if rep.Harnesses[0].Status != "missing" {
+		t.Fatalf("expected codex status=missing, got %q", rep.Harnesses[0].Status)
+	}
+	if rep.Harnesses[1].Status != seatprobe.StatusInaccessibleOpBinary || rep.Harnesses[1].OperatorBinaryPath != "/Users/operator/.local/bin/claude" {
+		t.Fatalf("expected claude status=inaccessible_operator_bin, got %+v", rep.Harnesses[1])
+	}
+	if rep.Harnesses[2].Status != seatprobe.StatusInaccessibleOpBinary || rep.Harnesses[2].OperatorBinaryPath != "/Users/operator/.local/bin/agy" {
+		t.Fatalf("expected agy status=inaccessible_operator_bin, got %+v", rep.Harnesses[2])
+	}
+	summaryBytes, err := os.ReadFile(filepath.Join(inaccOut, "SUMMARY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := string(summaryBytes)
+	if !strings.Contains(summary, "## PATH Accessibility Notes") || !strings.Contains(summary, "/usr/local/bin") {
+		t.Fatalf("expected PATH Accessibility Notes in SUMMARY.md:\n%s", summary)
 	}
 }

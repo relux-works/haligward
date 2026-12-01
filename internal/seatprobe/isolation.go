@@ -122,12 +122,14 @@ type HomeMeta struct {
 // CheckIsolationOptions configures read-only OS-isolation verification.
 type CheckIsolationOptions struct {
 	User            string
+	ConfigPath      string
 	SeatHome        string
 	OperatorHome    string
 	OperatorUID     int
 	InteractiveSudo bool
 	Timeout         time.Duration
 	Runner          Runner
+	LookupUser      func(string) UserAccount
 	StatHome        func(string) HomeMeta
 	PathExists      func(string) bool
 }
@@ -159,6 +161,17 @@ type IsolationReport struct {
 func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationReport, error) {
 	if err := ValidateUserName(opts.User); err != nil {
 		return IsolationReport{}, err
+	}
+	lookupUser := opts.LookupUser
+	if lookupUser == nil {
+		lookupUser = defaultLookupUser
+	}
+	acct := lookupUser(opts.User)
+	if !acct.Exists {
+		return IsolationReport{}, seatUserNotFoundError(opts.User, opts.ConfigPath)
+	}
+	if acct.UID < MinSeatUID {
+		return IsolationReport{}, fmt.Errorf("seatprobe: refusing system account %q with uid %d (< %d)", opts.User, acct.UID, MinSeatUID)
 	}
 	if ctx == nil {
 		ctx = context.Background()

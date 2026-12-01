@@ -310,6 +310,7 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 			OperatorUID:  opts.OperatorUID,
 			Timeout:      timeout,
 			Runner:       runner,
+			LookupUser:   sctx.LookupUser,
 			StatHome:     opts.StatHome,
 			PathExists:   opts.PathExists,
 		})

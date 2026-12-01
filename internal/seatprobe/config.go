@@ -23,6 +23,17 @@ const (
 	MinSeatUID              = 500
 )
 
+// ErrSeatUserNotFound reports that the target seat OS account does not exist yet.
+var ErrSeatUserNotFound = errors.New("seat_user_not_found")
+
+func seatUserNotFoundError(seatUser, configHint string) error {
+	hint := fmt.Sprintf("sudo haligward-seat create --user %s --apply", seatUser)
+	if strings.TrimSpace(configHint) != "" {
+		hint = fmt.Sprintf("sudo haligward-seat create --config %s --apply", strings.TrimSpace(configHint))
+	}
+	return fmt.Errorf("%w: seat user %q does not exist; run: %s", ErrSeatUserNotFound, seatUser, hint)
+}
+
 var (
 	// Strict unprivileged seat username: 2-32 lowercase chars starting with [a-z].
 	validSeatUserRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
