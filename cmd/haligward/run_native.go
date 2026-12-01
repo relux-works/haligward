@@ -13,22 +13,39 @@ import (
 
 	"github.com/relux-works/haligward-pantheon/pkg/agentic"
 	"github.com/relux-works/haligward-pantheon/pkg/interactiverun"
+	"github.com/relux-works/haligward-pantheon/pkg/launchspec"
 	"github.com/relux-works/haligward/internal/config"
 	"github.com/relux-works/haligward/internal/envprofile"
 	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/seatstore"
 )
 
-const nativeRunUsage = "curator: run <env-id> [--profile <name>] [--repair] [--model <id>] [--effort|--reasoning <level>] [--permissions <native|yolo>] [--continue|--resume <id>] [--dry-run [--json]] [--] [args...]"
+const nativeRunUsage = "curator: run <env-id> [--seat <name>] [--profile <name>] [--repair] [--model <id>] [--effort|--reasoning <level>] [--permissions <native|yolo>] [--continue|--resume <id>|--new] [--backend <native|tmux>] [--cwd <dir>] [--supervisor <id>] [--tag <tag>] [--once|--no-save] [--dry-run [--json]] [--] [args...]"
 
 type nativeRunOptions struct {
 	envID           string
+	seat            string
 	profile         string
+	profileSet      bool
 	repair          bool
 	model           string
+	modelSet        bool
 	effort          string
+	effortSet       bool
 	permissions     string
+	permSet         bool
 	continueSession bool
 	resumeID        string
+	resumeNew       bool
+	backend         string
+	backendSet      bool
+	cwd             string
+	cwdSet          bool
+	supervisor      string
+	supSet          bool
+	tags            []string
+	tagsSet         bool
+	once            bool
 	dryRun          bool
 	jsonOutput      bool
 	nativeArgs      []string
@@ -79,6 +96,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --profile requires a value"
 			}
 			opts.profile = val
+			opts.profileSet = true
 			continue
 		case strings.HasPrefix(arg, "--profile="):
 			val := strings.TrimPrefix(arg, "--profile=")
@@ -86,6 +104,91 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --profile requires a value"
 			}
 			opts.profile = val
+			opts.profileSet = true
+			continue
+		case arg == "--seat":
+			val, ok := consumeValue("--seat", &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return opts, "curator: run: --seat requires a non-empty seat name"
+			}
+			opts.seat = strings.TrimSpace(val)
+			continue
+		case strings.HasPrefix(arg, "--seat="):
+			val := strings.TrimSpace(strings.TrimPrefix(arg, "--seat="))
+			if val == "" {
+				return opts, "curator: run: --seat requires a non-empty seat name"
+			}
+			opts.seat = val
+			continue
+		case arg == "--once" || arg == "--no-save":
+			opts.once = true
+			continue
+		case arg == "--backend":
+			val, ok := consumeValue("--backend", &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return opts, "curator: run: --backend requires native or tmux"
+			}
+			opts.backend = strings.TrimSpace(val)
+			opts.backendSet = true
+			continue
+		case strings.HasPrefix(arg, "--backend="):
+			val := strings.TrimSpace(strings.TrimPrefix(arg, "--backend="))
+			if val == "" {
+				return opts, "curator: run: --backend requires native or tmux"
+			}
+			opts.backend = val
+			opts.backendSet = true
+			continue
+		case arg == "--cwd":
+			val, ok := consumeValue("--cwd", &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return opts, "curator: run: --cwd requires a path"
+			}
+			opts.cwd = strings.TrimSpace(val)
+			opts.cwdSet = true
+			continue
+		case strings.HasPrefix(arg, "--cwd="):
+			val := strings.TrimSpace(strings.TrimPrefix(arg, "--cwd="))
+			if val == "" {
+				return opts, "curator: run: --cwd requires a path"
+			}
+			opts.cwd = val
+			opts.cwdSet = true
+			continue
+		case arg == "--supervisor":
+			val, ok := consumeValue("--supervisor", &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return opts, "curator: run: --supervisor requires a value"
+			}
+			opts.supervisor = strings.TrimSpace(val)
+			opts.supSet = true
+			continue
+		case strings.HasPrefix(arg, "--supervisor="):
+			val := strings.TrimSpace(strings.TrimPrefix(arg, "--supervisor="))
+			if val == "" {
+				return opts, "curator: run: --supervisor requires a value"
+			}
+			opts.supervisor = val
+			opts.supSet = true
+			continue
+		case arg == "--tag":
+			val, ok := consumeValue("--tag", &i)
+			if !ok || strings.TrimSpace(val) == "" {
+				return opts, "curator: run: --tag requires a value"
+			}
+			opts.tags = append(opts.tags, strings.TrimSpace(val))
+			opts.tagsSet = true
+			continue
+		case strings.HasPrefix(arg, "--tag="):
+			val := strings.TrimSpace(strings.TrimPrefix(arg, "--tag="))
+			if val == "" {
+				return opts, "curator: run: --tag requires a value"
+			}
+			opts.tags = append(opts.tags, val)
+			opts.tagsSet = true
+			continue
+		case arg == "--new":
+			opts.resumeNew = true
 			continue
 		case arg == "--repair":
 			opts.repair = true
@@ -96,6 +199,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --model requires a non-empty value"
 			}
 			opts.model = strings.TrimSpace(val)
+			opts.modelSet = true
 			continue
 		case strings.HasPrefix(arg, "--model="):
 			val := strings.TrimSpace(strings.TrimPrefix(arg, "--model="))
@@ -103,6 +207,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --model requires a non-empty value"
 			}
 			opts.model = val
+			opts.modelSet = true
 			continue
 		case arg == "--effort":
 			val, ok := consumeValue("--effort", &i)
@@ -142,6 +247,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --permissions requires native or yolo"
 			}
 			opts.permissions = strings.TrimSpace(val)
+			opts.permSet = true
 			continue
 		case strings.HasPrefix(arg, "--permissions="):
 			val := strings.TrimSpace(strings.TrimPrefix(arg, "--permissions="))
@@ -149,6 +255,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 				return opts, "curator: run: --permissions requires native or yolo"
 			}
 			opts.permissions = val
+			opts.permSet = true
 			continue
 		case arg == "--continue":
 			opts.continueSession = true
@@ -192,16 +299,39 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 	}
 	if seenEffort {
 		opts.effort = effortVal
+		opts.effortSet = true
 	} else if seenReason {
 		opts.effort = reasonVal
+		opts.effortSet = true
 	}
 	if opts.permissions != "" {
 		if _, err := agentic.PermissionMode(opts.permissions).Resolve(); err != nil {
 			return opts, fmt.Sprintf("curator: run: invalid --permissions %q (want native or yolo)", opts.permissions)
 		}
 	}
-	if opts.continueSession && opts.resumeID != "" {
-		return opts, "curator: run: cannot combine --continue and --resume"
+	if opts.backendSet {
+		b := strings.ToLower(opts.backend)
+		if b != launchspec.BackendNative && b != launchspec.BackendTmux {
+			return opts, fmt.Sprintf("curator: run: invalid --backend %q (want native or tmux)", opts.backend)
+		}
+	}
+	if opts.seat != "" {
+		if err := launchspec.ValidateSeatName(opts.seat); err != nil {
+			return opts, fmt.Sprintf("curator: run: %v", err)
+		}
+	}
+	resumeChoices := 0
+	if opts.continueSession {
+		resumeChoices++
+	}
+	if opts.resumeID != "" {
+		resumeChoices++
+	}
+	if opts.resumeNew {
+		resumeChoices++
+	}
+	if resumeChoices > 1 {
+		return opts, "curator: run: cannot combine --continue, --resume, and --new"
 	}
 	if opts.jsonOutput && !opts.dryRun {
 		return opts, "curator: run: --json requires --dry-run"
@@ -211,12 +341,20 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 
 // cmdNativeRun resolves the target environment in-process and plans/launches
 // the agent via Pantheon when no external curator-run provider binary is
-// installed.
+// installed. When --seat is specified (or a saved launch.json already exists
+// for the seat), sticky overrides are persisted unless --once/--no-save is set.
 func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 	opts, usageErr := parseNativeRunArgs(args)
 	if usageErr != "" {
 		_, _ = fmt.Fprintln(c.stderr, usageErr)
 		return exitUsage
+	}
+	if opts.seat != "" {
+		return c.cmdNativeRunSeat(cfg, home, opts)
+	}
+	if existing, err := seatstore.LoadSpec(home, opts.envID); err == nil && existing.Seat == opts.envID {
+		opts.seat = opts.envID
+		return c.cmdNativeRunSeat(cfg, home, opts)
 	}
 	adapter, err := envregistry.ByID(opts.envID)
 	if err != nil {
@@ -484,4 +622,97 @@ func mergeFragmentEnv(base []string, frag *agentic.CuratorContext) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+func (c cli) cmdNativeRunSeat(cfg *config.Config, home string, opts nativeRunOptions) int {
+	cwd := opts.cwd
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			_, _ = fmt.Fprintln(c.stderr, "curator:", err)
+			return exitFail
+		}
+	}
+	existed := true
+	base, err := seatstore.LoadSpec(home, opts.seat)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			_, _ = fmt.Fprintln(c.stderr, "curator: run:", err)
+			return exitFail
+		}
+		existed = false
+		base = launchspec.LaunchSpec{
+			Version:     launchspec.CurrentVersion,
+			Seat:        opts.seat,
+			Environment: opts.profile,
+			Harness:     opts.envID,
+			Cwd:         cwd,
+		}
+	}
+	var ov launchspec.Overrides
+	if opts.profileSet {
+		ov.Environment = &opts.profile
+	}
+	if opts.envID != "" {
+		h := opts.envID
+		ov.Harness = &h
+	}
+	if opts.modelSet {
+		ov.Model = &opts.model
+	}
+	if opts.effortSet {
+		ov.Effort = &opts.effort
+	}
+	if opts.permSet {
+		ov.Permissions = &opts.permissions
+	}
+	if opts.cwdSet {
+		ov.Cwd = &opts.cwd
+	}
+	if opts.supSet {
+		ov.Supervisor = &opts.supervisor
+	}
+	if opts.backendSet {
+		ov.Backend = &opts.backend
+	}
+	if opts.tagsSet {
+		ov.Tags = opts.tags
+		ov.SetTags = true
+	}
+	if opts.continueSession {
+		r := launchspec.ResumeLast
+		ov.Resume = &r
+	} else if opts.resumeNew {
+		r := launchspec.ResumeNew
+		ov.Resume = &r
+	} else if opts.resumeID != "" {
+		ov.Resume = &opts.resumeID
+	}
+
+	spec, changed := launchspec.ApplyOverrides(base, ov)
+	if err := spec.Validate(); err != nil {
+		_, _ = fmt.Fprintln(c.stderr, "curator: run:", err)
+		return exitUsage
+	}
+
+	modeLabel := "up"
+	if opts.dryRun {
+		modeLabel = "dry-run"
+	} else if opts.once {
+		modeLabel = "once"
+	} else if !existed || changed {
+		if err := seatstore.SaveSpec(home, spec); err != nil {
+			_, _ = fmt.Fprintln(c.stderr, "curator: run: saving launch.json:", err)
+			return exitFail
+		}
+		modeLabel = "saved"
+	}
+
+	rt, err := seatstore.LoadRuntime(home, opts.seat)
+	if err != nil {
+		_, _ = fmt.Fprintln(c.stderr, "curator: run: reading runtime.json:", err)
+		return exitFail
+	}
+	return c.executeSeatLaunch(cfg, home, spec, rt, opts.nativeArgs, opts.repair, opts.dryRun, opts.jsonOutput, modeLabel)
 }

@@ -89,7 +89,9 @@ Commands:
   profile <subcommand>     install | list | use | update | remove | sync | compose (see profile install -h)
   env <subcommand>         resolve | status | config | migrate | unmanage (see env resolve -h)
   runtime <subcommand>     guide | list | set | enable | disable | unset
-  run <env-id> ...         umbrella dispatch to curator-run (see §11)
+  run <env-id> ...         launch an environment via Pantheon or curator-run
+  up <seat> ...            launch a declarative seat from seats/<seat>/launch.json
+  doctor [flags]           audit installed CLIs for version-window and flag/schema drift
   hybrid <subcommand>      add | remove | list | status
   audit [target] [flags]   run audit, pin trust, or publish a signed record
   gc                       remove unreferenced runtime entries
