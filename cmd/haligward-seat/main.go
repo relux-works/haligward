@@ -13,16 +13,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/relux-works/haligward/internal/seatplugins"
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
 
-const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, and credential probe CLI
+const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins, and credential probe CLI
 
 Usage:
   haligward-seat init --user <name> [--home /Users/<name>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
-  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat verify (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
-  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--apply] [--json]                              (alias: destroy)
+  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
   haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--dry-run] [--json]
   haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
@@ -45,6 +47,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInit(args[1:], stdout, stderr)
 	case "create", "provision":
 		return runProvision(args[1:], stdout, stderr)
+	case "verify":
+		return runVerify(args[1:], stdout, stderr)
 	case "sync-bins":
 		return runSyncBins(args[1:], stdout, stderr)
 	case "delete", "destroy":
@@ -143,11 +147,27 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+type createCLIReport struct {
+	seatprobe.ProvisionReport
+	Plugins []seatplugins.PluginReport `json:"plugins,omitempty"`
+}
+
+type deleteCLIReport struct {
+	seatprobe.DestroyReport
+	Plugins []seatplugins.PluginReport `json:"plugins,omitempty"`
+}
+
+type verifyCLIReport struct {
+	OK        bool                       `json:"ok"`
+	Isolation seatprobe.IsolationReport  `json:"isolation"`
+	Plugins   []seatplugins.PluginReport `json:"plugins,omitempty"`
+}
+
 func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, group, fullName, sharedBinDir string
-	var hidden, apply, skipSync, skipIso, jsonOut bool
+	var hidden, apply, skipSync, skipPlugins, skipIso, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
@@ -158,6 +178,7 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window")
 	fs.BoolVar(&apply, "apply", false, "apply OS changes (dry-run by default; requires sudo/root)")
 	fs.BoolVar(&skipSync, "skip-sync-bins", false, "skip shared binary staging into /opt/haligward/bin")
+	fs.BoolVar(&skipPlugins, "skip-plugins", false, "skip configured SeatPlugins provisioning")
 	fs.BoolVar(&skipIso, "skip-isolation-check", false, "skip automatic post-create check-isolation")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 30*time.Second, "per-command timeout")
@@ -173,7 +194,8 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
-	rep, err := seatprobe.Provision(context.Background(), seatprobe.ProvisionOptions{
+	ctx := context.Background()
+	rep, err := seatprobe.Provision(ctx, seatprobe.ProvisionOptions{
 		Config:             cfg,
 		Apply:              apply,
 		SkipSyncBins:       skipSync,
@@ -181,10 +203,11 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		SharedBinDir:       sharedBinDir,
 		Timeout:            timeout,
 	})
+	outRep := createCLIReport{ProvisionReport: rep}
 	if err != nil {
 		if len(rep.Steps) > 0 {
 			if jsonOut {
-				_ = writeJSON(stdout, stderr, rep)
+				_ = writeJSON(stdout, stderr, outRep)
 			} else {
 				_, _ = fmt.Fprint(stdout, seatprobe.RenderProvisionReport(rep))
 			}
@@ -196,14 +219,93 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	if !skipPlugins && rep.OK {
+		plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{Timeout: timeout})
+		plugReps, perr := seatplugins.ProvisionAll(ctx, cfg, apply, plugins)
+		outRep.Plugins = plugReps
+		if perr != nil {
+			outRep.OK = false
+			outRep.Error = perr.Error()
+		}
+	}
 	if jsonOut {
-		if code := writeJSON(stdout, stderr, rep); code != 0 {
+		if code := writeJSON(stdout, stderr, outRep); code != 0 {
 			return code
 		}
 	} else {
 		_, _ = fmt.Fprint(stdout, seatprobe.RenderProvisionReport(rep))
+		if len(outRep.Plugins) > 0 {
+			_, _ = fmt.Fprint(stdout, "\n"+seatplugins.RenderPluginReports(outRep.Plugins))
+		}
 	}
-	if !rep.OK {
+	if !outRep.OK {
+		return 1
+	}
+	return 0
+}
+
+func runVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, user, home, operatorHome string
+	var interactiveSudo, jsonOut bool
+	var timeout time.Duration
+	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&home, "home", "", "expected seat home directory")
+	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
+	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "allow interactive sudo password prompts instead of sudo -n")
+	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
+	fs.DurationVar(&timeout, "timeout", 25*time.Second, "per-check timeout")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: verify accepts flags only")
+		return 2
+	}
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, "")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	ctx := context.Background()
+	isoRep, err := seatprobe.CheckIsolation(ctx, seatprobe.CheckIsolationOptions{
+		User:            cfg.User,
+		ConfigPath:      configPath,
+		SeatHome:        cfg.Home,
+		OperatorHome:    operatorHome,
+		InteractiveSudo: interactiveSudo,
+		Timeout:         timeout,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		if errors.Is(err, seatprobe.ErrSeatUserNotFound) {
+			return 1
+		}
+		return 2
+	}
+	plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{
+		Timeout:         timeout,
+		InteractiveSudo: interactiveSudo,
+	})
+	plugReps, plugsOK := seatplugins.VerifyAll(ctx, cfg, plugins)
+	outRep := verifyCLIReport{
+		OK:        isoRep.Passed && plugsOK,
+		Isolation: isoRep,
+		Plugins:   plugReps,
+	}
+	if jsonOut {
+		if code := writeJSON(stdout, stderr, outRep); code != 0 {
+			return code
+		}
+	} else {
+		_, _ = fmt.Fprint(stdout, seatprobe.RenderIsolationReport(isoRep))
+		if len(plugReps) > 0 {
+			_, _ = fmt.Fprint(stdout, "\n"+seatplugins.RenderPluginReports(plugReps))
+		}
+	}
+	if !outRep.OK {
 		return 1
 	}
 	return 0
@@ -269,7 +371,7 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, group string
-	var apply, removeGroup, jsonOut bool
+	var apply, removeGroup, skipPlugins, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
@@ -277,6 +379,7 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
 	fs.BoolVar(&apply, "apply", false, "apply deletion (dry-run by default; requires sudo/root and valid seat marker)")
 	fs.BoolVar(&removeGroup, "remove-group", false, "also delete the shared IPC group")
+	fs.BoolVar(&skipPlugins, "skip-plugins", false, "skip revoking registered SeatPlugin Deploy Keys before deletion")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 30*time.Second, "per-command timeout")
 	if err := fs.Parse(args); err != nil {
@@ -291,16 +394,55 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
-	rep, err := seatprobe.Destroy(context.Background(), seatprobe.DestroyOptions{
+	ctx := context.Background()
+	plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{Timeout: timeout})
+
+	// Safety ordering: on --apply, verify marker + root BEFORE revoking any
+	// remote plugin keys so refused deletes on non-seat accounts are 100% no-ops.
+	var plugReps []seatplugins.PluginReport
+	if !skipPlugins && apply {
+		if _, merr := seatprobe.VerifySeatMarker(cfg.User, cfg.Home); merr == nil && os.Geteuid() == 0 {
+			var perr error
+			plugReps, perr = seatplugins.RevokeAll(ctx, cfg, true, plugins)
+			if perr != nil {
+				outRep := deleteCLIReport{
+					DestroyReport: seatprobe.DestroyReport{
+						Applied:       true,
+						OK:            false,
+						User:          cfg.User,
+						Home:          cfg.Home,
+						Group:         cfg.Group,
+						MarkerPath:    seatprobe.MarkerPath(cfg.Home),
+						MarkerPresent: true,
+						Error:         "plugin revoke failed (aborting seat deletion so state is preserved): " + perr.Error(),
+					},
+					Plugins: plugReps,
+				}
+				if jsonOut {
+					_ = writeJSON(stdout, stderr, outRep)
+				} else {
+					_, _ = fmt.Fprint(stdout, seatplugins.RenderPluginReports(plugReps))
+					_, _ = fmt.Fprintln(stderr, outRep.Error)
+				}
+				return 1
+			}
+		}
+	}
+
+	rep, err := seatprobe.Destroy(ctx, seatprobe.DestroyOptions{
 		Config:      cfg,
 		Apply:       apply,
 		RemoveGroup: removeGroup,
 		Timeout:     timeout,
 	})
+	if !skipPlugins && !apply && err == nil {
+		plugReps, _ = seatplugins.RevokeAll(ctx, cfg, false, plugins)
+	}
+	outRep := deleteCLIReport{DestroyReport: rep, Plugins: plugReps}
 	if err != nil {
 		if rep.User != "" {
 			if jsonOut {
-				_ = writeJSON(stdout, stderr, rep)
+				_ = writeJSON(stdout, stderr, outRep)
 			} else {
 				_, _ = fmt.Fprint(stdout, seatprobe.RenderDestroyReport(rep))
 			}
@@ -310,10 +452,13 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if jsonOut {
-		if code := writeJSON(stdout, stderr, rep); code != 0 {
+		if code := writeJSON(stdout, stderr, outRep); code != 0 {
 			return code
 		}
 	} else {
+		if len(plugReps) > 0 {
+			_, _ = fmt.Fprint(stdout, seatplugins.RenderPluginReports(plugReps)+"\n")
+		}
 		_, _ = fmt.Fprint(stdout, seatprobe.RenderDestroyReport(rep))
 	}
 	if !rep.OK {

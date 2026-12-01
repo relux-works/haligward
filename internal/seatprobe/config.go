@@ -73,15 +73,42 @@ var (
 	}
 )
 
+// Access levels for git-host SeatPlugins.
+const (
+	PluginAccessReadOnly  = "read_only"
+	PluginAccessReadWrite = "read_write"
+)
+
+var (
+	validHostRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}[a-zA-Z0-9]$`)
+	validRepoRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)+$`)
+)
+
+// GitHostPluginConfig configures a scoped Deploy Key git-host plugin (github or gitlab).
+type GitHostPluginConfig struct {
+	Host     string   `json:"host,omitempty"`
+	Repos    []string `json:"repos"`
+	Access   string   `json:"access,omitempty"`
+	CloneDir string   `json:"clone_dir,omitempty"`
+	Clone    bool     `json:"clone,omitempty"`
+}
+
+// SeatPluginsConfig declares optional pluggable seat integrations.
+type SeatPluginsConfig struct {
+	GitHub *GitHostPluginConfig `json:"github,omitempty"`
+	GitLab *GitHostPluginConfig `json:"gitlab,omitempty"`
+}
+
 // SeatConfig is the declarative seat definition stored in seat.json.
 type SeatConfig struct {
-	Version   string   `json:"version"`
-	User      string   `json:"user"`
-	FullName  string   `json:"full_name,omitempty"`
-	Home      string   `json:"home"`
-	Group     string   `json:"group,omitempty"`
-	Hidden    bool     `json:"hidden"`
-	Harnesses []string `json:"harnesses,omitempty"`
+	Version   string             `json:"version"`
+	User      string             `json:"user"`
+	FullName  string             `json:"full_name,omitempty"`
+	Home      string             `json:"home"`
+	Group     string             `json:"group,omitempty"`
+	Hidden    bool               `json:"hidden"`
+	Harnesses []string           `json:"harnesses,omitempty"`
+	Plugins   *SeatPluginsConfig `json:"plugins,omitempty"`
 }
 
 // SeatMarker is written into <home>/.haligward-seat.json by provision --apply
@@ -196,6 +223,31 @@ func (c SeatConfig) WithDefaults() SeatConfig {
 	if len(c.Harnesses) == 0 {
 		c.Harnesses = DefaultHarnessNames()
 	}
+	if c.Plugins != nil {
+		if c.Plugins.GitHub != nil {
+			gh := *c.Plugins.GitHub
+			if strings.TrimSpace(gh.Host) == "" {
+				gh.Host = "github.com"
+			}
+			if strings.TrimSpace(gh.Access) == "" {
+				gh.Access = PluginAccessReadOnly
+			}
+			if strings.TrimSpace(gh.CloneDir) == "" {
+				gh.CloneDir = "src/github"
+			}
+			c.Plugins.GitHub = &gh
+		}
+		if c.Plugins.GitLab != nil {
+			gl := *c.Plugins.GitLab
+			if strings.TrimSpace(gl.Access) == "" {
+				gl.Access = PluginAccessReadOnly
+			}
+			if strings.TrimSpace(gl.CloneDir) == "" {
+				gl.CloneDir = "src/gitlab"
+			}
+			c.Plugins.GitLab = &gl
+		}
+	}
 	return c
 }
 
@@ -266,6 +318,45 @@ func (c SeatConfig) Validate(sctx SafetyContext) error {
 	if len(c.Harnesses) > 0 {
 		if _, err := resolveTargets(c.Harnesses); err != nil {
 			return err
+		}
+	}
+	if c.Plugins != nil {
+		if c.Plugins.GitHub != nil {
+			if err := validateGitHostPlugin("github", *c.Plugins.GitHub); err != nil {
+				return err
+			}
+		}
+		if c.Plugins.GitLab != nil {
+			if err := validateGitHostPlugin("gitlab", *c.Plugins.GitLab); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateGitHostPlugin(name string, cfg GitHostPluginConfig) error {
+	host := strings.TrimSpace(cfg.Host)
+	if host == "" || !validHostRe.MatchString(host) || strings.Contains(host, "..") {
+		return fmt.Errorf("seatprobe: plugins.%s.host %q is invalid", name, cfg.Host)
+	}
+	access := strings.TrimSpace(cfg.Access)
+	if access != "" && access != PluginAccessReadOnly && access != PluginAccessReadWrite {
+		return fmt.Errorf("seatprobe: plugins.%s.access %q must be %q or %q", name, cfg.Access, PluginAccessReadOnly, PluginAccessReadWrite)
+	}
+	if len(cfg.Repos) == 0 {
+		return fmt.Errorf("seatprobe: plugins.%s.repos must declare at least one repo", name)
+	}
+	for _, r := range cfg.Repos {
+		trimmed := strings.TrimSpace(r)
+		if !validRepoRe.MatchString(trimmed) || strings.Contains(trimmed, "..") {
+			return fmt.Errorf("seatprobe: plugins.%s invalid repo %q", name, r)
+		}
+	}
+	if cd := strings.TrimSpace(cfg.CloneDir); cd != "" {
+		clean := filepath.Clean(cd)
+		if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) || strings.ContainsAny(cd, " \t\r\n'\"`$;&|") {
+			return fmt.Errorf("seatprobe: plugins.%s.clone_dir %q must be a safe relative path", name, cfg.CloneDir)
 		}
 	}
 	return nil

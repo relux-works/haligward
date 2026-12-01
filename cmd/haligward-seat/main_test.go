@@ -106,4 +106,43 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	if code := run([]string{"bogus"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 for unknown command, got %d", code)
 	}
+
+	// 8. Plugins config dry-run on create & delete, plus fail-closed verify on missing seat user.
+	plugCfgPath := filepath.Join(t.TempDir(), "seat-plugins.json")
+	plugCfg := seatprobe.SeatConfig{
+		Version: seatprobe.SeatConfigSchemaVersion,
+		User:    "nonexistseat",
+		Home:    "/Users/nonexistseat",
+		Plugins: &seatprobe.SeatPluginsConfig{
+			GitHub: &seatprobe.GitHostPluginConfig{Repos: []string{"example-org/sample-repo"}, Clone: true},
+			GitLab: &seatprobe.GitHostPluginConfig{Host: "git.example.test", Repos: []string{"corp-a/sub/repo"}},
+		},
+	}.WithDefaults()
+	if err := seatprobe.SaveSeatConfig(plugCfgPath, plugCfg, true); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"create", "--config", plugCfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("create with plugins dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Seat Plugin [github]") || !strings.Contains(out.String(), "Seat Plugin [gitlab]") || !strings.Contains(out.String(), "corp-a%2Fsub%2Frepo") {
+		t.Fatalf("expected github + gitlab plugin plans in create dry-run:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"delete", "--config", plugCfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("delete with plugins dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "deploy-key delete") || !strings.Contains(out.String(), "DELETE") {
+		t.Fatalf("expected github + gitlab revoke plans in delete dry-run:\n%s", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"verify", "--config", plugCfgPath}, &out, &errBuf); code != 1 {
+		t.Fatalf("expected verify on nonexistent seat to fail closed (exit 1), got %d", code)
+	}
 }
