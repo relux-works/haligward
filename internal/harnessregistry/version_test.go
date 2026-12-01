@@ -166,3 +166,16 @@ func (s adapterSpy) Drift(c harnessapi.Context, v harnessapi.Snapshot) (harnessa
 	*s.operations++
 	return s.UnportedOperations.Drift(c, v)
 }
+
+func TestManagedHomeFlag(t *testing.T) {
+	for id, want := range map[harnessapi.ID]string{
+		"antigravity": "--gemini_dir",
+		"agy":         "--gemini_dir",
+		"codex_cli":   "",
+		"claude_code": "",
+	} {
+		if got := ManagedHomeFlag(id); got != want {
+			t.Fatalf("ManagedHomeFlag(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

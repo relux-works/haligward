@@ -134,7 +134,11 @@ func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 	var childArgs []string
 	if frag != nil {
 		if frag.Home != nil && frag.Home.Transport == agentic.CuratorHomeTransportFlag && frag.Home.Path != "" {
-			childArgs = append(childArgs, "--user-data-dir", frag.Home.Path)
+			if adapter.HomeFlag == "" {
+				_, _ = fmt.Fprintf(c.stderr, "curator: adapter %s uses flag home transport without a registered home flag\n", adapter.ID)
+				return exitFail
+			}
+			childArgs = append(childArgs, adapter.HomeFlag, frag.Home.Path)
 		}
 		if frag.SystemPrompt != nil && frag.SystemPrompt.Path != "" {
 			for _, ch := range frag.SystemPrompt.Channels {

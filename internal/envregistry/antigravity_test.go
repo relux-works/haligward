@@ -10,6 +10,9 @@ func TestAntigravityAdapterContract(t *testing.T) {
 	if !adapter.IsFlagHome() || adapter.EffectiveHomeTransport() != HomeTransportFlag {
 		t.Fatalf("antigravity home transport = %q, want flag", adapter.EffectiveHomeTransport())
 	}
+	if adapter.HomeFlag != "--gemini_dir" {
+		t.Fatalf("antigravity home flag = %q, want --gemini_dir", adapter.HomeFlag)
+	}
 	if !adapter.ManagedOnly || adapter.NativeDefaultDir != ".gemini" || !adapter.NativeHomeIgnoresEnv || adapter.ForbiddenHomeBasename != ".gemini" {
 		t.Fatalf("unexpected antigravity managed-only/native settings: %+v", adapter)
 	}

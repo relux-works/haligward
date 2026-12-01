@@ -21,6 +21,7 @@ func adapterFromManagedSpec(spec harnessapi.ManagedHomeSpec) Adapter {
 	adapter := Adapter{
 		ID:                                spec.ID,
 		HomeTransport:                     spec.HomeTransport,
+		HomeFlag:                          harnessregistry.ManagedHomeFlag(harnessapi.ID(spec.ID)),
 		EnvVar:                            spec.EnvVar,
 		ManagedOnly:                       spec.ManagedOnly,
 		NativeDefaultDir:                  spec.NativeDefaultDir,

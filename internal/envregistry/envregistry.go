@@ -240,6 +240,7 @@ type Adapter struct {
 	// Generic managed-home traits supplied by adapter-owned specifications
 	// (CIP-0033). Existing legacy adapters leave these zero-valued.
 	HomeTransport                     string
+	HomeFlag                          string
 	ManagedOnly                       bool
 	NativeDefaultDir                  string
 	NativeHomeIgnoresEnv              bool

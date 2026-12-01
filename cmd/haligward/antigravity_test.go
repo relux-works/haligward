@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -66,5 +67,47 @@ func TestAntigravityCLIResolveAliasAndFormatBoundaries(t *testing.T) {
 		if !strings.Contains(fErr, envregistry.DiagFlagHomeUnsupported) {
 			t.Fatalf("--format %s stderr = %q, want %s", format, fErr, envregistry.DiagFlagHomeUnsupported)
 		}
+	}
+}
+
+func TestAntigravityNativeRunPassesGeminiDirFlag(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell stub for agy")
+	}
+	source, home := profileHome(t)
+	writeNativeCredentials(t)
+	pkg := t.TempDir()
+	writeContextPackage(t, pkg, "acme", "1.0.0", "hello\n")
+	if code, _, stderr := runProfile(t, source, "profile", "install", pkg); code != exitOK {
+		t.Fatalf("install stderr:\n%s", stderr)
+	}
+	setEnvTestCurrent(t, source, "acme")
+
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 1.5.21; exit 0; fi\nprintf 'ARG=%s\\n' \"$@\"\nprintf 'FORCE_FILE=%s\\n' \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	wantForceFile := "true"
+	if runtime.GOOS == "darwin" {
+		wantForceFile = ""
+	}
+	wantHome := filepath.Join(home, "environments", "acme", envregistry.Antigravity)
+	for _, operand := range []string{envregistry.Antigravity, "agy"} {
+		t.Run(operand, func(t *testing.T) {
+			code, stdout, stderr := runProfile(t, source, "run", operand, "--profile", "acme", "--", "conversations", "list")
+			if code != exitOK {
+				t.Fatalf("run %s = %d\nstderr:\n%s", operand, code, stderr)
+			}
+			if strings.Contains(stdout, "--user-data-dir") {
+				t.Fatalf("run %s passed forbidden --user-data-dir:\n%s", operand, stdout)
+			}
+			want := "ARG=--gemini_dir\nARG=" + wantHome + "\nARG=conversations\nARG=list\nFORCE_FILE=" + wantForceFile + "\n"
+			if stdout != want {
+				t.Fatalf("run %s stdout:\n%s\nwant:\n%s", operand, stdout, want)
+			}
+		})
 	}
 }
