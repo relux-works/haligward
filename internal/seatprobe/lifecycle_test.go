@@ -204,6 +204,20 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 	if !rep.Applied || !rep.OK || rep.Isolation == nil || !rep.Isolation.Passed || rep.SyncBins == nil || !rep.SyncBins.OK {
 		t.Fatalf("expected successful provision with passing sync-bins & isolation, got %+v", rep)
 	}
+	// Verify 0700 isolated harness directories were created during create --apply.
+	for _, rel := range []string{
+		".haligward-seat",
+		filepath.Join(".haligward-seat", "codex"),
+		filepath.Join(".haligward-seat", "claude"),
+		filepath.Join(".haligward-seat", "agy"),
+		filepath.Join(".haligward-seat", "agy-app-data"),
+	} {
+		dirPath := filepath.Join(seatHome, rel)
+		info, serr := os.Stat(dirPath)
+		if serr != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Fatalf("expected 0700 harness dir %s, err=%v info=%v", dirPath, serr, info)
+		}
+	}
 	// Verify .zshenv was created with /opt/haligward/bin on PATH.
 	zshenvRaw, zerr := os.ReadFile(filepath.Join(seatHome, ".zshenv"))
 	if zerr != nil || !strings.Contains(string(zshenvRaw), "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin") {

@@ -33,6 +33,7 @@ type ProbeOptions struct {
 	InteractiveSudo  bool
 	DryRun           bool
 	SkipCall         bool
+	ForceUnauthProbe bool
 	Timeout          time.Duration
 	Runner           Runner
 	LookupUser       func(string) UserAccount
@@ -226,8 +227,15 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 	for _, t := range targets {
 		start := time.Now()
 		isoHome := filepath.Join(seatHome, ".haligward-seat", t.Name)
-		isoEnv := map[string]string{"HOME": seatHome}
-		var extraEnv []string
+		isoEnv := map[string]string{
+			"HOME":       seatHome,
+			"BROWSER":    "/usr/bin/false",
+			"NO_BROWSER": "1",
+		}
+		extraEnv := []string{
+			"BROWSER=/usr/bin/false",
+			"NO_BROWSER=1",
+		}
 		if t.HomeEnvVar != "" {
 			isoEnv[t.HomeEnvVar] = isoHome
 			extraEnv = append(extraEnv, t.HomeEnvVar+"="+isoHome)
@@ -288,6 +296,14 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		}
 		hr.BinaryPath = strings.TrimSpace(whichRes.Stdout)
 
+		// 1b. Pre-create 0700 isolated harness directories as the seat user so
+		// CLIs expecting an existing config/home directory never fail with ENOENT.
+		dirsToEnsure := []string{filepath.Dir(isoHome), isoHome}
+		if appDataDir != "" {
+			dirsToEnsure = append(dirsToEnsure, appDataDir)
+		}
+		_ = ensureSeatDirsAsUser(runAsSeat, dirsToEnsure...)
+
 		// 2. Version check.
 		_, verRes, _ := runAsSeat(extraEnv, hr.BinaryPath, t.VersionArgs)
 		if verRes.ExitCode == 0 {
@@ -311,6 +327,21 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			}
 		}
 		hr.FoundCredFiles = foundFiles
+
+		// 3b. Guard against headless OAuth browser popups when no credential
+		// file exists in the isolated seat home yet.
+		if t.BrowserPopupOnUnauth && len(foundFiles) == 0 && !opts.ForceUnauthProbe {
+			hr.Status = "unauthenticated"
+			hr.CredentialStorage = "unauthenticated"
+			loginCmd := fmt.Sprintf("haligward-seat login --user %s --harness %s", opts.User, t.Name)
+			if strings.TrimSpace(opts.ConfigPath) != "" {
+				loginCmd = fmt.Sprintf("haligward-seat login --config %s --harness %s", strings.TrimSpace(opts.ConfigPath), t.Name)
+			}
+			hr.Note = fmt.Sprintf("no OAuth credential file found in isolated seat home; skipped auth/call probe to avoid browser popup — run: %s (or pass --force-unauth-probe)", loginCmd)
+			hr.TotalLatencyMS = time.Since(start).Milliseconds()
+			rep.Harnesses = append(rep.Harnesses, hr)
+			continue
+		}
 
 		// 4. Auth/status probe.
 		authSpec, authRes, _ := runAsSeat(extraEnv, hr.BinaryPath, authArgs)
@@ -418,6 +449,40 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// SeatHarnessDirs returns the per-seat 0700 isolated harness directory paths
+// (<seatHome>/.haligward-seat/<name> and any companion app-data directory) for
+// the requested harnesses (defaulting to the registered Step-0 matrix).
+func SeatHarnessDirs(seatHome string, harnesses []string) ([]string, error) {
+	targets, err := resolveTargets(harnesses)
+	if err != nil {
+		return nil, err
+	}
+	root := filepath.Join(filepath.Clean(seatHome), ".haligward-seat")
+	dirs := []string{root}
+	for _, t := range targets {
+		dirs = append(dirs, filepath.Join(root, t.Name))
+		if t.AppDataEnvVar != "" {
+			dirs = append(dirs, filepath.Join(root, t.Name+"-app-data"))
+		}
+	}
+	return dirs, nil
+}
+
+func ensureSeatDirsAsUser(run func(extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error), dirs ...string) ExecResult {
+	var clean []string
+	for _, d := range dirs {
+		if t := strings.TrimSpace(d); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	if len(clean) == 0 {
+		return ExecResult{ExitCode: 0}
+	}
+	shArgs := append([]string{"-c", `for d in "$@"; do mkdir -p "$d" && chmod 0700 "$d" || exit 1; done`, "_"}, clean...)
+	_, res, _ := run(nil, "/bin/sh", shArgs)
+	return res
 }
 
 func resolveTargets(requested []string) ([]harnessregistry.SeatProbeTarget, error) {
@@ -556,9 +621,15 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 	}
 
 	var pathNotes []string
+	var harnessNotes []string
 	for _, h := range rep.Harnesses {
-		if h.Status == StatusInaccessibleOpBinary && h.Note != "" {
+		if h.Note == "" {
+			continue
+		}
+		if h.Status == StatusInaccessibleOpBinary {
 			pathNotes = append(pathNotes, fmt.Sprintf("- `%s`: %s", h.Name, h.Note))
+		} else {
+			harnessNotes = append(harnessNotes, fmt.Sprintf("- `%s`: %s", h.Name, h.Note))
 		}
 	}
 	for _, d := range rep.DevTools {
@@ -570,6 +641,12 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 		b.WriteString("\n## PATH Accessibility Notes\n\n")
 		b.WriteString("Shared CLI binaries MUST live in `/opt/haligward/bin`, `/opt/homebrew/bin`, or `/usr/local/bin` (NOT the operator's `0700` `~/.local/bin`). Stage them in one command with `sudo haligward-seat sync-bins --apply`:\n\n")
 		for _, note := range pathNotes {
+			b.WriteString(note + "\n")
+		}
+	}
+	if len(harnessNotes) > 0 {
+		b.WriteString("\n## Harness Notes\n\n")
+		for _, note := range harnessNotes {
 			b.WriteString(note + "\n")
 		}
 	}

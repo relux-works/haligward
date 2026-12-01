@@ -26,7 +26,8 @@ Usage:
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
   haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
   haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
-  haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--dry-run] [--json]
+  haligward-seat login (--config seat.json | --user <name>) --harness <name> [--home <path>] [--exec-mode sudo|asuser] [--interactive-sudo] [--dry-run] [--json]
+  haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--force-unauth-probe] [--dry-run] [--json]
   haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
 `
 
@@ -57,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPlan(args[1:], stdout, stderr)
 	case "check-isolation":
 		return runCheckIsolation(args[1:], stdout, stderr)
+	case "login":
+		return runLogin(args[1:], stdout, stderr)
 	case "probe":
 		return runProbe(args[1:], stdout, stderr)
 	default:
@@ -558,11 +561,67 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runLogin(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, user, home, harness, execMode string
+	var interactiveSudo, dryRun, jsonOut bool
+	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&home, "home", "", "expected seat home directory")
+	fs.StringVar(&harness, "harness", "", "registered harness name to authenticate (required)")
+	fs.StringVar(&execMode, "exec-mode", seatprobe.ExecModeSudo, "execution wrapper: sudo or asuser")
+	fs.BoolVar(&interactiveSudo, "interactive-sudo", true, "allow interactive sudo password prompts (set false for sudo -n)")
+	fs.BoolVar(&dryRun, "dry-run", false, "print planned interactive login command without executing")
+	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON plan (with --dry-run)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: login accepts flags only")
+		return 2
+	}
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, "")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	plan, code, err := seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		User:            cfg.User,
+		ConfigPath:      configPath,
+		SeatHome:        cfg.Home,
+		Harness:         harness,
+		ExecMode:        execMode,
+		InteractiveSudo: interactiveSudo,
+		DryRun:          dryRun,
+		Stdin:           os.Stdin,
+		Stdout:          stdout,
+		Stderr:          stderr,
+	})
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		if code != 0 {
+			return code
+		}
+		if errors.Is(err, seatprobe.ErrSeatUserNotFound) {
+			return 1
+		}
+		return 2
+	}
+	if dryRun {
+		if jsonOut {
+			return writeJSON(stdout, stderr, plan)
+		}
+		_, _ = fmt.Fprint(stdout, seatprobe.RenderLoginPlan(plan))
+	}
+	return code
+}
+
 func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, harnessesCSV, outDir, execMode string
-	var interactiveSudo, dryRun, skipCall, jsonOut bool
+	var interactiveSudo, dryRun, skipCall, forceUnauth, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
@@ -572,6 +631,7 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&execMode, "exec-mode", seatprobe.ExecModeSudo, "execution wrapper: sudo or asuser")
 	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "allow interactive sudo password prompts instead of sudo -n")
 	fs.BoolVar(&skipCall, "skip-call", false, "skip minimal headless call probe after auth/status probe")
+	fs.BoolVar(&forceUnauth, "force-unauth-probe", false, "run auth/call probes even for browser-popup harnesses without local OAuth files")
 	fs.BoolVar(&dryRun, "dry-run", false, "print planned commands and isolated env without executing")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 25*time.Second, "per-command probe timeout")
@@ -588,16 +648,17 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
-		User:            cfg.User,
-		ConfigPath:      configPath,
-		SeatHome:        cfg.Home,
-		Harnesses:       cfg.Harnesses,
-		OutDir:          outDir,
-		ExecMode:        execMode,
-		InteractiveSudo: interactiveSudo,
-		DryRun:          dryRun,
-		SkipCall:        skipCall,
-		Timeout:         timeout,
+		User:             cfg.User,
+		ConfigPath:       configPath,
+		SeatHome:         cfg.Home,
+		Harnesses:        cfg.Harnesses,
+		OutDir:           outDir,
+		ExecMode:         execMode,
+		InteractiveSudo:  interactiveSudo,
+		DryRun:           dryRun,
+		SkipCall:         skipCall,
+		ForceUnauthProbe: forceUnauth,
+		Timeout:          timeout,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)

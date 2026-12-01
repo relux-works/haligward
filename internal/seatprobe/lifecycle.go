@@ -140,12 +140,21 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 				Command: []string{"dscl", ".", "-create", "/Users/" + cfg.User, "IsHidden", "1"},
 			})
 		}
+		harnessDirs, hdErr := SeatHarnessDirs(cfg.Home, cfg.Harnesses)
+		if hdErr != nil {
+			return ProvisionReport{}, hdErr
+		}
 		rep.Steps = append(rep.Steps,
 			LifecycleStep{
 				Name:    "ensure_home_0700",
 				Status:  "planned",
 				Command: []string{"chmod", "0700", cfg.Home},
 				Detail:  fmt.Sprintf("mkdir -p %s && chown -R %s:staff %s && chmod 0700 %s", cfg.Home, cfg.User, cfg.Home, cfg.Home),
+			},
+			LifecycleStep{
+				Name:   "ensure_harness_dirs",
+				Status: "planned",
+				Detail: fmt.Sprintf("mkdir -p (0700, owned by %s:staff): %s", cfg.User, strings.Join(harnessDirs, ", ")),
 			},
 			LifecycleStep{
 				Name:   "write_zshenv",
@@ -287,13 +296,39 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 		}
 	}
 
-	// 4. Create & lock down shifted 0700 home directory + seat .zshenv PATH.
+	// 4. Create & lock down shifted 0700 home directory, 0700 isolated harness dirs, and seat .zshenv PATH.
 	if err := mkdirHome(cfg.Home); err != nil {
 		rep.OK = false
 		rep.Error = fmt.Sprintf("ensure_home_0700 mkdir failed: %v", err)
 		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_home_0700", Status: "failed", Detail: err.Error()})
 		return rep, err
 	}
+	harnessDirs, hdErr := SeatHarnessDirs(cfg.Home, cfg.Harnesses)
+	if hdErr != nil {
+		rep.OK = false
+		rep.Error = fmt.Sprintf("ensure_harness_dirs failed: %v", hdErr)
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_harness_dirs", Status: "failed", Detail: hdErr.Error()})
+		return rep, hdErr
+	}
+	for _, dir := range harnessDirs {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("ensure_harness_dirs mkdir %s failed: %v", dir, err)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_harness_dirs", Status: "failed", Detail: err.Error()})
+			return rep, err
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("ensure_harness_dirs chmod %s failed: %v", dir, err)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_harness_dirs", Status: "failed", Detail: err.Error()})
+			return rep, err
+		}
+	}
+	rep.Steps = append(rep.Steps, LifecycleStep{
+		Name:   "ensure_harness_dirs",
+		Status: "applied",
+		Detail: strings.Join(harnessDirs, ", "),
+	})
 	zshenvPath, zerr := UpsertSeatZshenv(cfg.Home)
 	if zerr != nil {
 		rep.OK = false

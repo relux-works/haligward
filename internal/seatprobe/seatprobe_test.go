@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -368,5 +369,243 @@ func TestFailClosedMissingUserAndInaccessibleOperatorBin(t *testing.T) {
 	summary := string(summaryBytes)
 	if !strings.Contains(summary, "## PATH Accessibility Notes") || !strings.Contains(summary, "/usr/local/bin") {
 		t.Fatalf("expected PATH Accessibility Notes in SUMMARY.md:\n%s", summary)
+	}
+}
+
+func TestBuildUserExecSpecShiftsCWDIntoSeatHome(t *testing.T) {
+	spec, err := seatprobe.BuildUserExecSpec(
+		seatprobe.ExecModeSudo,
+		"fleettest",
+		"",
+		"/Users/fleettest",
+		[]string{"CODEX_HOME=/Users/fleettest/.haligward-seat/codex"},
+		"/opt/homebrew/bin/codex",
+		[]string{"login", "status"},
+		false,
+	)
+	if err != nil {
+		t.Fatalf("BuildUserExecSpec err = %v", err)
+	}
+	if spec.Binary != "sudo" {
+		t.Fatalf("Binary = %q, want sudo", spec.Binary)
+	}
+	joined := strings.Join(spec.Args, " ")
+	for _, want := range []string{
+		`-n -u fleettest -- /bin/sh -c cd "$1" 2>/dev/null || cd /tmp; shift; exec /usr/bin/env -i "$@" _ /Users/fleettest HOME=/Users/fleettest`,
+		"CODEX_HOME=/Users/fleettest/.haligward-seat/codex",
+		"/opt/homebrew/bin/codex login status",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("BuildUserExecSpec missing %q in %q", want, joined)
+		}
+	}
+
+	// Interactive sudo omits -n, and asuser prefixes launchctl asuser <uid>.
+	asUserSpec, err := seatprobe.BuildUserExecSpec(seatprobe.ExecModeAsUser, "fleettest", "505", "/Users/fleettest", nil, "codex", []string{"--version"}, true)
+	if err != nil {
+		t.Fatalf("BuildUserExecSpec asuser err = %v", err)
+	}
+	if asUserSpec.Binary != "launchctl" || len(asUserSpec.Args) < 4 || asUserSpec.Args[0] != "asuser" || asUserSpec.Args[1] != "505" || asUserSpec.Args[2] != "sudo" || asUserSpec.Args[3] != "-u" {
+		t.Fatalf("unexpected asuser interactive spec: %+v", asUserSpec)
+	}
+}
+
+func TestProbePrecreatesHarnessDirsAndGuardsBrowserPopup(t *testing.T) {
+	runProbeCase := func(t *testing.T, hasAgyToken bool, forceUnauth bool) (seatprobe.ProbeReport, []seatprobe.ExecSpec, string) {
+		t.Helper()
+		outDir := t.TempDir()
+		runner := &fakeRunner{
+			fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+				joined := strings.Join(spec.Args, " ")
+				switch {
+				case strings.Contains(joined, `command -v "$1"`):
+					bin := spec.Args[len(spec.Args)-1]
+					return seatprobe.ExecResult{ExitCode: 0, Stdout: "/opt/haligward/bin/" + bin + "\n"}
+				case strings.Contains(joined, `mkdir -p "$d" && chmod 0700 "$d"`):
+					return seatprobe.ExecResult{ExitCode: 0}
+				case strings.HasSuffix(joined, " --version"):
+					return seatprobe.ExecResult{ExitCode: 0, Stdout: "2.0.0\n"}
+				case strings.Contains(joined, `test -s "$1"`):
+					if hasAgyToken && strings.Contains(joined, "antigravity-oauth-token") {
+						return seatprobe.ExecResult{ExitCode: 0}
+					}
+					return seatprobe.ExecResult{ExitCode: 1}
+				case strings.Contains(joined, "/opt/haligward/bin/agy"):
+					if hasAgyToken {
+						return seatprobe.ExecResult{ExitCode: 0, Stdout: "OK\n"}
+					}
+					return seatprobe.ExecResult{ExitCode: 1, Stderr: "not logged in"}
+				default:
+					return seatprobe.ExecResult{ExitCode: 0, Stdout: "OK\n"}
+				}
+			},
+		}
+		rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+			User:             "fleettest",
+			ConfigPath:       "seat.json",
+			SeatHome:         "/Users/fleettest",
+			Harnesses:        []string{"agy"},
+			OutDir:           outDir,
+			ForceUnauthProbe: forceUnauth,
+			Runner:           runner,
+			LookupUser: func(name string) seatprobe.UserAccount {
+				return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+			},
+		})
+		if err != nil {
+			t.Fatalf("RunProbe err = %v", err)
+		}
+		summaryBytes, err := os.ReadFile(filepath.Join(outDir, "SUMMARY.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep, runner.calls, string(summaryBytes)
+	}
+
+	// 1. Default unauthenticated agy skips auth/call to avoid browser popup, pre-creates dirs, sets BROWSER=/usr/bin/false.
+	rep, calls, summary := runProbeCase(t, false, false)
+	hr := rep.Harnesses[0]
+	if hr.Status != "unauthenticated" || hr.CredentialStorage != "unauthenticated" || hr.AuthProbe != nil || hr.CallProbe != nil {
+		t.Fatalf("expected skipped unauthenticated agy probe, got %+v", hr)
+	}
+	if !strings.Contains(hr.Note, "haligward-seat login --config seat.json --harness agy") || !strings.Contains(summary, "## Harness Notes") {
+		t.Fatalf("expected actionable login hint in note & SUMMARY.md; note=%q summary:\n%s", hr.Note, summary)
+	}
+	if hr.IsolatedEnv["BROWSER"] != "/usr/bin/false" || hr.IsolatedEnv["NO_BROWSER"] != "1" {
+		t.Fatalf("expected anti-popup env vars, got %+v", hr.IsolatedEnv)
+	}
+	sawMkdir := false
+	for _, c := range calls {
+		joined := strings.Join(c.Args, " ")
+		if strings.Contains(joined, `mkdir -p "$d" && chmod 0700 "$d"`) && strings.Contains(joined, "/Users/fleettest/.haligward-seat/agy-app-data") {
+			sawMkdir = true
+		}
+		if strings.Contains(joined, "/opt/haligward/bin/agy") && (strings.Contains(joined, "models") || strings.Contains(joined, "-p")) {
+			t.Fatalf("unauthenticated agy auth/call must not run without token or --force-unauth-probe: %v", c.Args)
+		}
+	}
+	if !sawMkdir {
+		t.Fatalf("expected probe to pre-create 0700 harness dirs as seat user")
+	}
+
+	// 2. When OAuth credential file exists, agy auth & call probes execute normally.
+	authRep, _, _ := runProbeCase(t, true, false)
+	if authRep.Harnesses[0].Status != "ok" || authRep.Harnesses[0].AuthProbe == nil || authRep.Harnesses[0].CallProbe == nil {
+		t.Fatalf("expected authenticated agy probe to run auth+call, got %+v", authRep.Harnesses[0])
+	}
+
+	// 3. When ForceUnauthProbe=true, agy probes run even without token file.
+	forcedRep, _, _ := runProbeCase(t, false, true)
+	if forcedRep.Harnesses[0].AuthProbe == nil || forcedRep.Harnesses[0].CallProbe == nil {
+		t.Fatalf("expected --force-unauth-probe to execute auth+call, got %+v", forcedRep.Harnesses[0])
+	}
+}
+
+func TestRunLoginHarnessesDryRunLiveAndFailClosed(t *testing.T) {
+	// 1. Dry-run for codex, claude, agy executes zero commands and builds exact isolated argv.
+	cases := []struct {
+		harness  string
+		wantEnv  string
+		wantArgs []string
+	}{
+		{"codex", "CODEX_HOME=/Users/fleettest/.haligward-seat/codex", []string{"codex", "login", "--device-auth"}},
+		{"claude", "CLAUDE_CONFIG_DIR=/Users/fleettest/.haligward-seat/claude", []string{"claude", "auth", "login"}},
+		{"agy", "ANTIGRAVITY_APP_DATA_DIR=/Users/fleettest/.haligward-seat/agy-app-data", []string{"agy", "--gemini_dir", "/Users/fleettest/.haligward-seat/agy"}},
+	}
+	for _, tc := range cases {
+		t.Run("dry-run-"+tc.harness, func(t *testing.T) {
+			runner := &fakeRunner{}
+			plan, code, err := seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+				User:            "fleettest",
+				SeatHome:        "/Users/fleettest",
+				Harness:         tc.harness,
+				InteractiveSudo: true,
+				DryRun:          true,
+				Term:            "xterm-256color",
+				Runner:          runner,
+			})
+			if err != nil || code != 0 {
+				t.Fatalf("RunLogin dry-run err=%v code=%d", err, code)
+			}
+			if len(runner.calls) != 0 {
+				t.Fatalf("dry-run must execute zero prep commands, got %d", len(runner.calls))
+			}
+			joined := strings.Join(plan.Command, " ")
+			if !strings.Contains(joined, tc.wantEnv) || !strings.Contains(joined, "TERM=xterm-256color") || !strings.Contains(joined, strings.Join(tc.wantArgs, " ")) {
+				t.Fatalf("unexpected login command for %s: %s", tc.harness, joined)
+			}
+			if strings.Contains(joined, "BROWSER=/usr/bin/false") {
+				t.Fatalf("interactive login must not disable BROWSER: %s", joined)
+			}
+			if !strings.Contains(joined, `cd "$1" 2>/dev/null || cd /tmp`) {
+				t.Fatalf("login command must shift cwd to seatHome: %s", joined)
+			}
+		})
+	}
+
+	// 2. Live login resolves binary, pre-creates 0700 dirs, invokes ExecInteractive, propagates exit code.
+	prepRunner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			joined := strings.Join(spec.Args, " ")
+			if strings.Contains(joined, `command -v "$1"`) {
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "/opt/haligward/bin/codex\n"}
+			}
+			return seatprobe.ExecResult{ExitCode: 0}
+		},
+	}
+	var interactiveSpec seatprobe.ExecSpec
+	plan, code, err := seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		User:            "fleettest",
+		SeatHome:        "/Users/fleettest",
+		Harness:         "codex",
+		InteractiveSudo: false,
+		Term:            "xterm-256color",
+		Runner:          prepRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+		ExecInteractive: func(_ context.Context, spec seatprobe.ExecSpec, _ io.Reader, _, _ io.Writer) (int, error) {
+			interactiveSpec = spec
+			return 130, nil
+		},
+	})
+	if err != nil || code != 130 {
+		t.Fatalf("expected live login exit=130 err=nil, got code=%d err=%v", code, err)
+	}
+	if plan.BinaryPath != "/opt/haligward/bin/codex" || len(prepRunner.calls) != 2 {
+		t.Fatalf("expected 2 prep calls (command -v + mkdir 0700), got %d plan=%+v", len(prepRunner.calls), plan)
+	}
+	if interactiveSpec.Binary != "sudo" || !strings.Contains(strings.Join(interactiveSpec.Args, " "), "/opt/haligward/bin/codex login --device-auth") {
+		t.Fatalf("unexpected interactive exec spec: %+v", interactiveSpec)
+	}
+
+	// 3. Fail-closed when seat user does not exist.
+	zeroRunner := &fakeRunner{}
+	_, code, err = seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		User:       "missingseat",
+		ConfigPath: "seat.json",
+		Harness:    "claude",
+		Runner:     zeroRunner,
+		LookupUser: func(name string) seatprobe.UserAccount { return seatprobe.UserAccount{Exists: false, Username: name} },
+	})
+	if !errors.Is(err, seatprobe.ErrSeatUserNotFound) || code != 1 || len(zeroRunner.calls) != 0 {
+		t.Fatalf("expected ErrSeatUserNotFound exit=1 0 calls, got err=%v code=%d calls=%d", err, code, len(zeroRunner.calls))
+	}
+
+	// 4. Clear sync-bins error when binary lives only in operator's 0700 home.
+	missingBinRunner := &fakeRunner{fn: func(seatprobe.ExecSpec) seatprobe.ExecResult { return seatprobe.ExecResult{ExitCode: 1} }}
+	_, code, err = seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		User:         "fleettest",
+		SeatHome:     "/Users/fleettest",
+		OperatorHome: "/Users/operator",
+		Harness:      "claude",
+		Runner:       missingBinRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+		OperatorLookPath: func(bin string) string { return "/Users/operator/.local/bin/" + bin },
+	})
+	if err == nil || code != 1 || !strings.Contains(err.Error(), "sync-bins --apply") {
+		t.Fatalf("expected sync-bins hint error, got err=%v code=%d", err, code)
 	}
 }

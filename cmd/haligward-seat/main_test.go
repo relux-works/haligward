@@ -30,7 +30,7 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 		if code := run([]string{sub, "--config", cfgPath}, &out, &errBuf); code != 0 {
 			t.Fatalf("%s dry-run exit=%d stderr=%s", sub, code, errBuf.String())
 		}
-		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") || !strings.Contains(out.String(), "sync_bins") || !strings.Contains(out.String(), "write_zshenv") {
+		if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") || !strings.Contains(out.String(), "ensure_harness_dirs") || !strings.Contains(out.String(), "sync_bins") || !strings.Contains(out.String(), "write_zshenv") {
 			t.Fatalf("unexpected %s dry-run output:\n%s", sub, out.String())
 		}
 	}
@@ -144,5 +144,43 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	errBuf.Reset()
 	if code := run([]string{"verify", "--config", plugCfgPath}, &out, &errBuf); code != 1 {
 		t.Fatalf("expected verify on nonexistent seat to fail closed (exit 1), got %d", code)
+	}
+
+	// 9. login subcommand: dry-run JSON/text for all 3 harnesses + validation + fail-closed missing seat.
+	for _, tc := range []struct {
+		harness  string
+		wantText string
+	}{
+		{"codex", "login --device-auth"},
+		{"claude", "auth login"},
+		{"agy", "--gemini_dir /Users/fleettest/.haligward-seat/agy"},
+	} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"login", "--config", cfgPath, "--harness", tc.harness, "--dry-run"}, &out, &errBuf); code != 0 {
+			t.Fatalf("login --dry-run %s exit=%d stderr=%s", tc.harness, code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), tc.wantText) || !strings.Contains(out.String(), "DRY-RUN") {
+			t.Fatalf("unexpected login dry-run output for %s:\n%s", tc.harness, out.String())
+		}
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"login", "--config", cfgPath, "--harness", "codex", "--dry-run", "--json"}, &out, &errBuf); code != 0 {
+		t.Fatalf("login --dry-run --json exit=%d stderr=%s", code, errBuf.String())
+	}
+	var loginPlan seatprobe.LoginPlan
+	if err := json.Unmarshal(out.Bytes(), &loginPlan); err != nil || !loginPlan.DryRun || loginPlan.Harness != "codex" {
+		t.Fatalf("invalid login JSON plan: err=%v plan=%+v raw=%s", err, loginPlan, out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"login", "--config", cfgPath}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected login without --harness to exit 2, got %d", code)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"login", "--config", plugCfgPath, "--harness", "codex"}, &out, &errBuf); code != 1 {
+		t.Fatalf("expected live login on nonexistent seat to fail closed (exit 1), got %d (err=%s)", code, errBuf.String())
 	}
 }

@@ -70,30 +70,36 @@ func (OSRunner) Run(ctx context.Context, spec ExecSpec) ExecResult {
 }
 
 // BuildUserExecSpec wraps binary+args inside an isolated env -i invocation as
-// targetUser using either sudo or macOS launchctl asuser.
+// targetUser with cwd shifted into seatHome (so the seat never inherits the
+// operator's 0700 working directory) using either sudo or macOS launchctl asuser.
 func BuildUserExecSpec(mode, targetUser, targetUID, seatHome string, extraEnv []string, binary string, args []string, interactiveSudo bool) (ExecSpec, error) {
 	if err := ValidateUserName(targetUser); err != nil {
 		return ExecSpec{}, err
 	}
 	seatPath := filepath.Join(seatHome, ".local", "bin") + ":" + safeSeatPATH
-	envArgs := []string{
-		"env", "-i",
+	// macOS /usr/bin/env does not support -C; shift cwd cleanly via POSIX /bin/sh
+	// positional arguments (zero string interpolation) before exec /usr/bin/env -i.
+	shArgs := []string{
+		"/bin/sh", "-c",
+		`cd "$1" 2>/dev/null || cd /tmp; shift; exec /usr/bin/env -i "$@"`,
+		"_",
+		seatHome,
 		"HOME=" + seatHome,
 		"USER=" + targetUser,
 		"LOGNAME=" + targetUser,
 		"PATH=" + seatPath,
 		"TMPDIR=/tmp",
 	}
-	envArgs = append(envArgs, extraEnv...)
-	envArgs = append(envArgs, binary)
-	envArgs = append(envArgs, args...)
+	shArgs = append(shArgs, extraEnv...)
+	shArgs = append(shArgs, binary)
+	shArgs = append(shArgs, args...)
 
 	sudoArgs := []string{}
 	if !interactiveSudo {
 		sudoArgs = append(sudoArgs, "-n")
 	}
 	sudoArgs = append(sudoArgs, "-u", targetUser, "--")
-	sudoArgs = append(sudoArgs, envArgs...)
+	sudoArgs = append(sudoArgs, shArgs...)
 
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", ExecModeSudo:
@@ -245,12 +251,12 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		rep.Checks = append(rep.Checks, c)
 	}
 
-	// 1. Probe UID and shifted $HOME running as target user.
+	// 1. Probe UID and shifted $HOME running as target user (with cwd shifted out of operator's 0700 dir).
 	idArgs := []string{}
 	if !opts.InteractiveSudo {
 		idArgs = append(idArgs, "-n")
 	}
-	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/bin/sh", "-c", `printf "%s\n%s\n" "$(id -u)" "$HOME"`)
+	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/bin/sh", "-c", `cd /tmp && printf "%s\n%s\n" "$(id -u)" "$HOME"`)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	idRes := runner.Run(cctx, ExecSpec{Binary: "sudo", Args: idArgs})
 	cancel()
