@@ -103,7 +103,7 @@ var commandRegistry = []commandSpec{
 	{"runtime enable", "<harness>", "Enable a harness in the machine runtime registry.", envAliasUsage + "\n", nil},
 	{"runtime disable", "<harness>", "Disable a harness in the machine runtime registry.", envAliasUsage + "\n", nil},
 	{"runtime unset", "<harness>", "Remove a harness entry from the machine runtime registry.", envAliasUsage + "\n", nil},
-	{"run", "<env-id> [arguments] [-- <passthrough arguments>]", "Dispatch to the installed curator-run provider; arguments after -- are passed unchanged.", envAliasUsage + "\n", func(c cli, args []string) int { return c.runProvider(append([]string{"run"}, args...)) }},
+	{"run", "<env-id> [--profile <name>] [--repair] [--model <id>] [--effort|--reasoning <level>] [--permissions <native|yolo>] [--continue|--resume <id>] [--dry-run [--json]] [-- <passthrough arguments>]", "Launch an environment via Pantheon (or an installed curator-run provider); arguments after -- are passed unchanged.", envAliasUsage + "\n", func(c cli, args []string) int { return c.runProvider(append([]string{"run"}, args...)) }},
 	{"hybrid", "<add|remove|list|status> [arguments]", "Manage hybrid-scope skill declarations.", "", cli.cmdHybrid},
 	{"hybrid add", "<name> [--git <url>] [--branch <ref>|--tag <ref>|--revision <ref>] --target <target>|--targets <targets>", "Add a hybrid skill declaration.", "", nil},
 	{"hybrid remove", "<name>", "Remove a hybrid skill declaration.", "", nil},

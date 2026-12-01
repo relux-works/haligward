@@ -36,8 +36,8 @@ github.com/pelletier/go-toml/v2 v2.4.3 h1:GTRvJQutkOSftxIFD5xw9aepkYNuPWmVJpffdD
 github.com/pelletier/go-toml/v2 v2.4.3/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=
 github.com/relux-works/curator-network-profiles v0.2.0 h1:Y9A1rn7TGClTAvdi49SrIxfqzO0p+PzUAW6UErivLcs=
 github.com/relux-works/curator-network-profiles v0.2.0/go.mod h1:KlPpVwgH45EtLFWodP1ofqWc+amLHGuftUVoZ1rsWhg=
-github.com/relux-works/haligward-pantheon v0.8.1-0.20261201122736-b7a63ea7ca11 h1:T3KeEOfv/NwiGjL2MclAehkkppIc4ZjIwc9MymsG/Zk=
-github.com/relux-works/haligward-pantheon v0.8.1-0.20261201122736-b7a63ea7ca11/go.mod h1:87SxVDUI5lc5OBzubcPqgSbs89miNXRNo4CmvyehCC4=
+github.com/relux-works/haligward-pantheon v0.8.1-0.20261201125753-9e1bffb6b484 h1:MciPIcN3JQuE3evvUAA0xaBNgDep/V2f4Ev1ekjzQgQ=
+github.com/relux-works/haligward-pantheon v0.8.1-0.20261201125753-9e1bffb6b484/go.mod h1:87SxVDUI5lc5OBzubcPqgSbs89miNXRNo4CmvyehCC4=
 github.com/relux-works/skill-go-testing-tools/tuitestkit v0.1.1 h1:T3iD+MHLRxHp9Oj2BJfuBudZFVzbVgxh8Cv1P6xUw1U=
 github.com/relux-works/skill-go-testing-tools/tuitestkit v0.1.1/go.mod h1:eskmRagIK80UL3welr4n8HITS/BAZz4lyT4LoBESN+8=
 github.com/rivo/uniseg v0.2.0/go.mod h1:J6wj4VEh+S6ZtnVlnTBMWIodfgj8LQOQFoIToxlJtxc=
