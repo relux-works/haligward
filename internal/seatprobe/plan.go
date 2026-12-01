@@ -14,17 +14,18 @@ const DefaultIPCGroup = "haligward-ipc"
 
 var validPOSIXIdent = regexp.MustCompile(`^[a-z_][a-z0-9._-]{0,31}$`)
 
-// ValidateUserName enforces a strict unprivileged POSIX/macOS short username.
+// ValidateUserName enforces the strict unprivileged seat username contract
+// (^[a-z][a-z0-9_-]{1,31}$) and hard-refuses reserved system accounts.
 func ValidateUserName(name string) error {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return errors.New("seatprobe: --user is required")
 	}
-	if trimmed == "root" || trimmed == "wheel" || trimmed == "admin" {
-		return fmt.Errorf("seatprobe: privileged user %q is forbidden for seat experiments", trimmed)
+	if reservedSeatUsers[strings.ToLower(trimmed)] {
+		return fmt.Errorf("seatprobe: reserved/system user %q is forbidden for seat experiments", trimmed)
 	}
-	if !validPOSIXIdent.MatchString(trimmed) {
-		return fmt.Errorf("seatprobe: invalid user name %q (want lowercase POSIX identifier)", trimmed)
+	if !validSeatUserRe.MatchString(trimmed) {
+		return fmt.Errorf("seatprobe: invalid user name %q (must match ^[a-z][a-z0-9_-]{1,31}$)", trimmed)
 	}
 	return nil
 }

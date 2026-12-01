@@ -1,0 +1,594 @@
+package seatprobe
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// LifecycleStep describes one planned or executed provisioning/teardown step.
+type LifecycleStep struct {
+	Name    string   `json:"name"`
+	Status  string   `json:"status"` // planned | applied | skipped | failed
+	Command []string `json:"command,omitempty"`
+	Detail  string   `json:"detail,omitempty"`
+}
+
+// ProvisionOptions configures `haligward-seat provision`.
+type ProvisionOptions struct {
+	Config             SeatConfig
+	Apply              bool
+	SkipIsolationCheck bool
+	Timeout            time.Duration
+	Runner             Runner
+	Safety             *SafetyContext
+	GetEUID            func() int
+	WriteMarker        func(path string, marker SeatMarker) error
+	MkdirHome          func(path string) error
+	StatHome           func(string) HomeMeta
+	PathExists         func(string) bool
+	OperatorUID        int
+}
+
+// ProvisionReport records dry-run or applied provisioning results plus
+// post-provision isolation verification.
+type ProvisionReport struct {
+	Applied    bool             `json:"applied"`
+	OK         bool             `json:"ok"`
+	User       string           `json:"user"`
+	Home       string           `json:"home"`
+	Group      string           `json:"group,omitempty"`
+	MarkerPath string           `json:"marker_path"`
+	Steps      []LifecycleStep  `json:"steps"`
+	Isolation  *IsolationReport `json:"isolation,omitempty"`
+	Error      string           `json:"error,omitempty"`
+}
+
+// Provision dry-runs (default) or idempotently applies unprivileged macOS seat
+// user creation, 0700 shifted home, root-owned .haligward-seat.json marker,
+// IPC group membership, and automatic post-provision CheckIsolation.
+func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg := opts.Config.WithDefaults()
+	sctx := defaultSafetyContext()
+	if opts.Safety != nil {
+		sctx = *opts.Safety
+	}
+	if err := cfg.Validate(sctx); err != nil {
+		return ProvisionReport{}, err
+	}
+	acct, err := ValidateSafety(cfg.User, cfg.Home, sctx)
+	if err != nil {
+		return ProvisionReport{}, err
+	}
+
+	euidFn := opts.GetEUID
+	if euidFn == nil {
+		euidFn = os.Geteuid
+	}
+	runner := opts.Runner
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	mkdirHome := opts.MkdirHome
+	if mkdirHome == nil {
+		mkdirHome = func(p string) error { return os.MkdirAll(p, 0o700) }
+	}
+	writeMarker := opts.WriteMarker
+	if writeMarker == nil {
+		writeMarker = writeSeatMarkerFile
+	}
+
+	markerPath := MarkerPath(cfg.Home)
+	rep := ProvisionReport{
+		Applied:    opts.Apply,
+		OK:         true,
+		User:       cfg.User,
+		Home:       cfg.Home,
+		Group:      cfg.Group,
+		MarkerPath: markerPath,
+		Steps:      []LifecycleStep{},
+	}
+
+	operatorMember := strings.TrimSpace(sctx.SudoUser)
+	if operatorMember == "" && sctx.CurrentUser != "" && sctx.CurrentUser != "root" {
+		operatorMember = sctx.CurrentUser
+	}
+
+	if !opts.Apply {
+		if cfg.Group != "" {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "ensure_group",
+				Status:  "planned",
+				Command: []string{"dseditgroup", "-o", "create", cfg.Group},
+				Detail:  "create shared IPC group if absent",
+			})
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{
+			Name:    "ensure_user",
+			Status:  "planned",
+			Command: []string{"sysadminctl", "-addUser", cfg.User, "-fullName", cfg.FullName, "-home", cfg.Home, "-shell", "/bin/zsh", "-password", "<ephemeral-locked>"},
+			Detail:  "create unprivileged user non-interactively with discarded random password",
+		})
+		rep.Steps = append(rep.Steps, LifecycleStep{
+			Name:    "lock_password",
+			Status:  "planned",
+			Command: []string{"dscl", ".", "-create", "/Users/" + cfg.User, "Password", "*"},
+			Detail:  "lock interactive password login while keeping sudo -u / launchctl asuser functional",
+		})
+		if cfg.Hidden {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "hide_user",
+				Status:  "planned",
+				Command: []string{"dscl", ".", "-create", "/Users/" + cfg.User, "IsHidden", "1"},
+			})
+		}
+		rep.Steps = append(rep.Steps,
+			LifecycleStep{
+				Name:    "ensure_home_0700",
+				Status:  "planned",
+				Command: []string{"chmod", "0700", cfg.Home},
+				Detail:  fmt.Sprintf("mkdir -p %s && chown -R %s:staff %s && chmod 0700 %s", cfg.Home, cfg.User, cfg.Home, cfg.Home),
+			},
+			LifecycleStep{
+				Name:   "write_seat_marker",
+				Status: "planned",
+				Detail: fmt.Sprintf("write %s (0644, root-owned)", markerPath),
+			},
+		)
+		if cfg.Group != "" {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "add_seat_to_group",
+				Status:  "planned",
+				Command: []string{"dseditgroup", "-o", "edit", "-a", cfg.User, "-t", "user", cfg.Group},
+			})
+			if operatorMember != "" {
+				rep.Steps = append(rep.Steps, LifecycleStep{
+					Name:    "add_operator_to_group",
+					Status:  "planned",
+					Command: []string{"dseditgroup", "-o", "edit", "-a", operatorMember, "-t", "user", cfg.Group},
+				})
+			}
+		}
+		if !opts.SkipIsolationCheck {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:   "check_isolation",
+				Status: "planned",
+				Detail: "run CheckIsolation verifying distinct UID, 0700 shifted HOME, and operator EACCES",
+			})
+		}
+		return rep, nil
+	}
+
+	// --apply requires root privileges.
+	if euidFn() != 0 {
+		return rep, errors.New("seatprobe: provision --apply requires root (run via sudo haligward-seat provision ... --apply)")
+	}
+
+	// Safety guard: refuse to hijack an existing home directory belonging to a
+	// non-seat account (no valid matching .haligward-seat.json marker).
+	if acct.Exists {
+		if _, statErr := os.Stat(cfg.Home); statErr == nil {
+			if _, merr := VerifySeatMarker(cfg.User, cfg.Home); merr != nil {
+				return rep, fmt.Errorf("seatprobe: refusing to adopt existing user %q with home %s lacking valid seat marker: %w", cfg.User, cfg.Home, merr)
+			}
+		}
+	}
+
+	runCmd := func(name string, binary string, args ...string) error {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		res := runner.Run(cctx, ExecSpec{Binary: binary, Args: args})
+		cancel()
+		if res.ExitCode != 0 {
+			detail := TruncateExcerpt(res.Stderr+res.Stdout, 300)
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    name,
+				Status:  "failed",
+				Command: append([]string{binary}, args...),
+				Detail:  fmt.Sprintf("exit=%d %s", res.ExitCode, detail),
+			})
+			rep.OK = false
+			rep.Error = fmt.Sprintf("%s failed (exit=%d): %s", name, res.ExitCode, detail)
+			return errors.New(rep.Error)
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{
+			Name:    name,
+			Status:  "applied",
+			Command: append([]string{binary}, args...),
+		})
+		return nil
+	}
+
+	// 1. Idempotently ensure group exists.
+	if cfg.Group != "" {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		grpCheck := runner.Run(cctx, ExecSpec{Binary: "dseditgroup", Args: []string{"-o", "read", cfg.Group}})
+		cancel()
+		if grpCheck.ExitCode == 0 {
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_group", Status: "skipped", Detail: fmt.Sprintf("group %s already exists", cfg.Group)})
+		} else if err := runCmd("ensure_group", "dseditgroup", "-o", "create", cfg.Group); err != nil {
+			return rep, err
+		}
+	}
+
+	// 2. Idempotently ensure unprivileged seat user exists (non-interactive password, then locked).
+	if acct.Exists {
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_user", Status: "skipped", Detail: fmt.Sprintf("user %s already exists (uid=%d)", cfg.User, acct.UID)})
+	} else {
+		ephemeral, rerr := randomHexSecret(32)
+		if rerr != nil {
+			return rep, fmt.Errorf("seatprobe: generating ephemeral password: %w", rerr)
+		}
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		addRes := runner.Run(cctx, ExecSpec{
+			Binary: "sysadminctl",
+			Args:   []string{"-addUser", cfg.User, "-fullName", cfg.FullName, "-home", cfg.Home, "-shell", "/bin/zsh", "-password", ephemeral},
+		})
+		cancel()
+		displayCmd := []string{"sysadminctl", "-addUser", cfg.User, "-fullName", cfg.FullName, "-home", cfg.Home, "-shell", "/bin/zsh", "-password", "<ephemeral-locked>"}
+		if addRes.ExitCode != 0 {
+			detail := TruncateExcerpt(addRes.Stderr+addRes.Stdout, 300)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_user", Status: "failed", Command: displayCmd, Detail: fmt.Sprintf("exit=%d %s", addRes.ExitCode, detail)})
+			rep.OK = false
+			rep.Error = fmt.Sprintf("ensure_user failed (exit=%d): %s", addRes.ExitCode, detail)
+			return rep, errors.New(rep.Error)
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_user", Status: "applied", Command: displayCmd})
+		if err := runCmd("lock_password", "dscl", ".", "-create", "/Users/"+cfg.User, "Password", "*"); err != nil {
+			return rep, err
+		}
+	}
+
+	// 3. Hide account from macOS login window if configured.
+	if cfg.Hidden {
+		if err := runCmd("hide_user", "dscl", ".", "-create", "/Users/"+cfg.User, "IsHidden", "1"); err != nil {
+			return rep, err
+		}
+	}
+
+	// 4. Create & lock down shifted 0700 home directory.
+	if err := mkdirHome(cfg.Home); err != nil {
+		rep.OK = false
+		rep.Error = fmt.Sprintf("ensure_home_0700 mkdir failed: %v", err)
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_home_0700", Status: "failed", Detail: err.Error()})
+		return rep, err
+	}
+	if err := runCmd("chown_home", "chown", "-R", cfg.User+":staff", cfg.Home); err != nil {
+		return rep, err
+	}
+	if err := runCmd("chmod_home_0700", "chmod", "0700", cfg.Home); err != nil {
+		return rep, err
+	}
+
+	// 5. Write Haligward seat marker (.haligward-seat.json, 0644, root-owned).
+	marker := SeatMarker{
+		Version:   SeatMarkerSchemaVersion,
+		User:      cfg.User,
+		Home:      cfg.Home,
+		Group:     cfg.Group,
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedBy: operatorMember,
+	}
+	if err := writeMarker(markerPath, marker); err != nil {
+		rep.OK = false
+		rep.Error = fmt.Sprintf("write_seat_marker failed: %v", err)
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "write_seat_marker", Status: "failed", Detail: err.Error()})
+		return rep, err
+	}
+	rep.Steps = append(rep.Steps, LifecycleStep{Name: "write_seat_marker", Status: "applied", Detail: markerPath})
+
+	// 6. Add seat user & operator to shared IPC group.
+	if cfg.Group != "" {
+		if err := runCmd("add_seat_to_group", "dseditgroup", "-o", "edit", "-a", cfg.User, "-t", "user", cfg.Group); err != nil {
+			return rep, err
+		}
+		if operatorMember != "" {
+			if err := runCmd("add_operator_to_group", "dseditgroup", "-o", "edit", "-a", operatorMember, "-t", "user", cfg.Group); err != nil {
+				return rep, err
+			}
+		}
+	}
+
+	// 7. Automatically run CheckIsolation to verify the live OS boundary.
+	if !opts.SkipIsolationCheck {
+		isoRep, isoErr := CheckIsolation(ctx, CheckIsolationOptions{
+			User:         cfg.User,
+			SeatHome:     cfg.Home,
+			OperatorHome: sctx.OperatorHome,
+			OperatorUID:  opts.OperatorUID,
+			Timeout:      timeout,
+			Runner:       runner,
+			StatHome:     opts.StatHome,
+			PathExists:   opts.PathExists,
+		})
+		if isoErr != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("check_isolation error: %v", isoErr)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "check_isolation", Status: "failed", Detail: isoErr.Error()})
+			return rep, isoErr
+		}
+		rep.Isolation = &isoRep
+		if !isoRep.Passed {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("post-provision isolation check failed with %d error(s)", isoRep.ErrorCount)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "check_isolation", Status: "failed", Detail: rep.Error})
+		} else {
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "check_isolation", Status: "applied", Detail: "isolation verified PASS"})
+		}
+	}
+
+	return rep, nil
+}
+
+// DestroyOptions configures `haligward-seat destroy`.
+type DestroyOptions struct {
+	Config      SeatConfig
+	Apply       bool
+	RemoveGroup bool
+	Timeout     time.Duration
+	Runner      Runner
+	Safety      *SafetyContext
+	GetEUID     func() int
+	RemoveHome  func(path string) error
+}
+
+// DestroyReport records dry-run or applied teardown results and marker checks.
+type DestroyReport struct {
+	Applied       bool            `json:"applied"`
+	OK            bool            `json:"ok"`
+	User          string          `json:"user"`
+	Home          string          `json:"home"`
+	Group         string          `json:"group,omitempty"`
+	MarkerPath    string          `json:"marker_path"`
+	MarkerPresent bool            `json:"marker_present"`
+	MarkerError   string          `json:"marker_error,omitempty"`
+	Steps         []LifecycleStep `json:"steps"`
+	Error         string          `json:"error,omitempty"`
+}
+
+// Destroy dry-runs (default) or cleanly removes a Haligward-provisioned seat
+// user and home directory ONLY after strict safety and marker guards pass.
+func Destroy(ctx context.Context, opts DestroyOptions) (DestroyReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cfg := opts.Config.WithDefaults()
+	sctx := defaultSafetyContext()
+	if opts.Safety != nil {
+		sctx = *opts.Safety
+	}
+	acct, err := ValidateSafety(cfg.User, cfg.Home, sctx)
+	if err != nil {
+		return DestroyReport{}, err
+	}
+	if err := ValidateGroupName(cfg.Group); err != nil {
+		return DestroyReport{}, err
+	}
+
+	markerPath := MarkerPath(cfg.Home)
+	_, markerErr := VerifySeatMarker(cfg.User, cfg.Home)
+
+	rep := DestroyReport{
+		Applied:       opts.Apply,
+		OK:            true,
+		User:          cfg.User,
+		Home:          cfg.Home,
+		Group:         cfg.Group,
+		MarkerPath:    markerPath,
+		MarkerPresent: markerErr == nil,
+		Steps:         []LifecycleStep{},
+	}
+	if markerErr != nil {
+		rep.MarkerError = markerErr.Error()
+	}
+
+	if !opts.Apply {
+		if cfg.Group != "" {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "remove_from_group",
+				Status:  "planned",
+				Command: []string{"dseditgroup", "-o", "edit", "-d", cfg.User, "-t", "user", cfg.Group},
+			})
+		}
+		rep.Steps = append(rep.Steps,
+			LifecycleStep{
+				Name:    "delete_user",
+				Status:  "planned",
+				Command: []string{"sysadminctl", "-deleteUser", cfg.User},
+			},
+			LifecycleStep{
+				Name:    "remove_home",
+				Status:  "planned",
+				Command: []string{"rm", "-rf", cfg.Home},
+			},
+		)
+		if opts.RemoveGroup && cfg.Group != "" {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "delete_group",
+				Status:  "planned",
+				Command: []string{"dseditgroup", "-o", "delete", cfg.Group},
+			})
+		}
+		return rep, nil
+	}
+
+	// HARD-REFUSE destroy --apply unless the Haligward seat marker is valid!
+	if markerErr != nil {
+		rep.OK = false
+		rep.Error = markerErr.Error()
+		return rep, markerErr
+	}
+
+	euidFn := opts.GetEUID
+	if euidFn == nil {
+		euidFn = os.Geteuid
+	}
+	if euidFn() != 0 {
+		return rep, errors.New("seatprobe: destroy --apply requires root (run via sudo haligward-seat destroy ... --apply)")
+	}
+
+	runner := opts.Runner
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	removeHome := opts.RemoveHome
+	if removeHome == nil {
+		removeHome = os.RemoveAll
+	}
+
+	// 1. Best-effort remove seat user from group.
+	if cfg.Group != "" {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		res := runner.Run(cctx, ExecSpec{Binary: "dseditgroup", Args: []string{"-o", "edit", "-d", cfg.User, "-t", "user", cfg.Group}})
+		cancel()
+		status := "applied"
+		if res.ExitCode != 0 {
+			status = "skipped"
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{
+			Name:    "remove_from_group",
+			Status:  status,
+			Command: []string{"dseditgroup", "-o", "edit", "-d", cfg.User, "-t", "user", cfg.Group},
+		})
+	}
+
+	// 2. Delete macOS account if present.
+	if acct.Exists {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		res := runner.Run(cctx, ExecSpec{Binary: "sysadminctl", Args: []string{"-deleteUser", cfg.User}})
+		cancel()
+		if res.ExitCode != 0 {
+			detail := TruncateExcerpt(res.Stderr+res.Stdout, 300)
+			rep.OK = false
+			rep.Error = fmt.Sprintf("delete_user failed (exit=%d): %s", res.ExitCode, detail)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "delete_user", Status: "failed", Command: []string{"sysadminctl", "-deleteUser", cfg.User}, Detail: rep.Error})
+			return rep, errors.New(rep.Error)
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "delete_user", Status: "applied", Command: []string{"sysadminctl", "-deleteUser", cfg.User}})
+	} else {
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "delete_user", Status: "skipped", Detail: fmt.Sprintf("user %s already absent", cfg.User)})
+	}
+
+	// 3. Remove seat home directory (marker already verified).
+	if err := removeHome(cfg.Home); err != nil {
+		rep.OK = false
+		rep.Error = fmt.Sprintf("remove_home failed: %v", err)
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "remove_home", Status: "failed", Detail: err.Error()})
+		return rep, err
+	}
+	rep.Steps = append(rep.Steps, LifecycleStep{Name: "remove_home", Status: "applied", Detail: cfg.Home})
+
+	// 4. Optional group deletion.
+	if opts.RemoveGroup && cfg.Group != "" {
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		res := runner.Run(cctx, ExecSpec{Binary: "dseditgroup", Args: []string{"-o", "delete", cfg.Group}})
+		cancel()
+		if res.ExitCode != 0 {
+			detail := TruncateExcerpt(res.Stderr+res.Stdout, 300)
+			rep.OK = false
+			rep.Error = fmt.Sprintf("delete_group failed (exit=%d): %s", res.ExitCode, detail)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "delete_group", Status: "failed", Detail: rep.Error})
+			return rep, errors.New(rep.Error)
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "delete_group", Status: "applied", Command: []string{"dseditgroup", "-o", "delete", cfg.Group}})
+	}
+
+	return rep, nil
+}
+
+func randomHexSecret(numBytes int) (string, error) {
+	b := make([]byte, numBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func writeSeatMarkerFile(path string, marker SeatMarker) error {
+	raw, err := json.MarshalIndent(marker, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 {
+		_ = os.Chown(tmp, 0, 0)
+	}
+	return os.Rename(tmp, path)
+}
+
+// RenderProvisionReport formats ProvisionReport cleanly for operators.
+func RenderProvisionReport(rep ProvisionReport) string {
+	var b strings.Builder
+	mode := "DRY-RUN (pass --apply under sudo to execute)"
+	if rep.Applied {
+		if rep.OK {
+			mode = "APPLIED OK"
+		} else {
+			mode = "APPLIED FAILED"
+		}
+	}
+	fmt.Fprintf(&b, "Haligward Seat Provision: %s (user=%s home=%s group=%s)\n", mode, rep.User, rep.Home, rep.Group)
+	for _, s := range rep.Steps {
+		if len(s.Command) > 0 {
+			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, strings.Join(s.Command, " "))
+		} else {
+			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, s.Detail)
+		}
+	}
+	if rep.Isolation != nil {
+		b.WriteByte('\n')
+		b.WriteString(RenderIsolationReport(*rep.Isolation))
+	}
+	if rep.Error != "" {
+		fmt.Fprintf(&b, "ERROR: %s\n", rep.Error)
+	}
+	return b.String()
+}
+
+// RenderDestroyReport formats DestroyReport cleanly for operators.
+func RenderDestroyReport(rep DestroyReport) string {
+	var b strings.Builder
+	mode := "DRY-RUN (pass --apply under sudo to execute)"
+	if rep.Applied {
+		if rep.OK {
+			mode = "DESTROYED OK"
+		} else {
+			mode = "DESTROY REFUSED/FAILED"
+		}
+	}
+	fmt.Fprintf(&b, "Haligward Seat Destroy: %s (user=%s home=%s marker_present=%v)\n", mode, rep.User, rep.Home, rep.MarkerPresent)
+	if !rep.MarkerPresent && rep.MarkerError != "" {
+		fmt.Fprintf(&b, "  [GUARD] %s (destroy --apply will HARD-REFUSE until a valid marker exists)\n", rep.MarkerError)
+	}
+	for _, s := range rep.Steps {
+		if len(s.Command) > 0 {
+			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, strings.Join(s.Command, " "))
+		} else {
+			fmt.Fprintf(&b, "  [%s] %s: %s\n", strings.ToUpper(s.Status), s.Name, s.Detail)
+		}
+	}
+	if rep.Error != "" {
+		fmt.Fprintf(&b, "ERROR: %s\n", rep.Error)
+	}
+	return b.String()
+}

@@ -172,10 +172,24 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		timeout = 10 * time.Second
 	}
 	opUID := opts.OperatorUID
+	opHome := strings.TrimSpace(opts.OperatorHome)
+	if (opUID <= 0 || opHome == "") && os.Geteuid() == 0 {
+		if sudoUser := strings.TrimSpace(os.Getenv("SUDO_USER")); sudoUser != "" {
+			if su, uerr := user.Lookup(sudoUser); uerr == nil {
+				if opUID <= 0 {
+					if parsed, perr := strconv.Atoi(su.Uid); perr == nil {
+						opUID = parsed
+					}
+				}
+				if opHome == "" {
+					opHome = su.HomeDir
+				}
+			}
+		}
+	}
 	if opUID <= 0 {
 		opUID = os.Getuid()
 	}
-	opHome := strings.TrimSpace(opts.OperatorHome)
 	if opHome == "" {
 		if h, err := os.UserHomeDir(); err == nil {
 			opHome = h

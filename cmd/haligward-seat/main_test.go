@@ -3,39 +3,87 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
 
-func TestCLIPlanAndProbeDryRun(t *testing.T) {
+func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "seat.json")
 	var out, errBuf bytes.Buffer
-	if code := run([]string{"plan", "--user", "fleettest"}, &out, &errBuf); code != 0 {
-		t.Fatalf("plan exit=%d stderr=%s", code, errBuf.String())
+
+	// 1. init writes starter SeatConfig JSON.
+	if code := run([]string{"init", "--user", "fleettest", "--out", cfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("init exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "sysadminctl -addUser fleettest") {
-		t.Fatalf("unexpected plan output:\n%s", out.String())
+	loaded, err := seatprobe.LoadSeatConfig(cfgPath)
+	if err != nil || loaded.User != "fleettest" || loaded.Home != "/Users/fleettest" {
+		t.Fatalf("loaded config err=%v cfg=%+v", err, loaded)
 	}
 
+	// 2. provision --config (dry-run by default).
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"probe", "--user", "fleettest", "--harnesses", "codex,claude,agy", "--dry-run", "--json"}, &out, &errBuf); code != 0 {
+	if code := run([]string{"provision", "--config", cfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("provision dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "sysadminctl -addUser fleettest") {
+		t.Fatalf("unexpected provision dry-run output:\n%s", out.String())
+	}
+
+	// 3. destroy --config (dry-run by default; warns about missing marker).
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"destroy", "--config", cfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("destroy dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "DRY-RUN") || !strings.Contains(out.String(), "HARD-REFUSE") {
+		t.Fatalf("unexpected destroy dry-run output:\n%s", out.String())
+	}
+
+	// 4. destroy --config --apply refuses cleanly without marker.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"destroy", "--config", cfgPath, "--apply"}, &out, &errBuf); code != 1 {
+		t.Fatalf("expected destroy --apply without marker to exit 1, got %d (out=%s err=%s)", code, out.String(), errBuf.String())
+	}
+
+	// 5. plan --config + flag override.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"plan", "--config", cfgPath, "--user", "fleetoverride"}, &out, &errBuf); code != 0 {
+		t.Fatalf("plan --config exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "sysadminctl -addUser fleetoverride") {
+		t.Fatalf("expected flag override user=fleetoverride in plan output:\n%s", out.String())
+	}
+
+	// 6. probe --config --dry-run --json.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"probe", "--config", cfgPath, "--dry-run", "--json"}, &out, &errBuf); code != 0 {
 		t.Fatalf("probe dry-run exit=%d stderr=%s", code, errBuf.String())
 	}
 	var rep seatprobe.ProbeReport
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("probe dry-run invalid JSON: %v\n%s", err, out.String())
 	}
-	if !rep.DryRun || len(rep.Harnesses) != 3 || len(rep.DevTools) != 3 {
+	if !rep.DryRun || rep.User != "fleettest" || len(rep.Harnesses) != 3 || len(rep.DevTools) != 3 {
 		t.Fatalf("unexpected probe report: %+v", rep)
 	}
 
-	// Negative checks: privileged user & unknown command.
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"plan", "--user", "root"}, &out, &errBuf); code != 2 {
-		t.Fatalf("expected exit 2 for root user, got %d", code)
+	// 7. Negative checks: reserved users & unknown subcommand.
+	for _, badUser := range []string{"root", "daemon", "nobody", "_svc"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"provision", "--user", badUser}, &out, &errBuf); code != 2 {
+			t.Fatalf("expected exit 2 for provision --user %s, got %d", badUser, code)
+		}
+		if code := run([]string{"destroy", "--user", badUser}, &out, &errBuf); code != 2 {
+			t.Fatalf("expected exit 2 for destroy --user %s, got %d", badUser, code)
+		}
 	}
 	if code := run([]string{"bogus"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 for unknown command, got %d", code)

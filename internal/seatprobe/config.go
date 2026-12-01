@@ -1,0 +1,341 @@
+package seatprobe
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/relux-works/haligward/internal/harnessregistry"
+)
+
+const (
+	SeatConfigSchemaVersion = "seat-config/v1"
+	SeatMarkerSchemaVersion = "seat-marker/v1"
+	SeatMarkerFilename      = ".haligward-seat.json"
+	MinSeatUID              = 500
+)
+
+var (
+	// Strict unprivileged seat username: 2-32 lowercase chars starting with [a-z].
+	validSeatUserRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+
+	reservedSeatUsers = map[string]bool{
+		"root":    true,
+		"daemon":  true,
+		"nobody":  true,
+		"wheel":   true,
+		"admin":   true,
+		"staff":   true,
+		"www":     true,
+		"guest":   true,
+		"shared":  true,
+		"sys":     true,
+		"bin":     true,
+		"operator": true,
+	}
+
+	unsafeHomePaths = map[string]bool{
+		"/":            true,
+		"/Users":       true,
+		"/Users/Shared": true,
+		"/System":      true,
+		"/Library":     true,
+		"/Applications": true,
+		"/etc":         true,
+		"/var":         true,
+		"/tmp":         true,
+		"/private":     true,
+		"/private/tmp": true,
+		"/private/var": true,
+		"/private/etc": true,
+		"/usr":         true,
+		"/bin":         true,
+		"/sbin":        true,
+	}
+)
+
+// SeatConfig is the declarative seat definition stored in seat.json.
+type SeatConfig struct {
+	Version   string   `json:"version"`
+	User      string   `json:"user"`
+	FullName  string   `json:"full_name,omitempty"`
+	Home      string   `json:"home"`
+	Group     string   `json:"group,omitempty"`
+	Hidden    bool     `json:"hidden"`
+	Harnesses []string `json:"harnesses,omitempty"`
+}
+
+// SeatMarker is written into <home>/.haligward-seat.json by provision --apply
+// and verified before destroy --apply is ever allowed to delete a seat user.
+type SeatMarker struct {
+	Version   string `json:"version"`
+	User      string `json:"user"`
+	Home      string `json:"home"`
+	Group     string `json:"group,omitempty"`
+	CreatedAt string `json:"created_at"`
+	CreatedBy string `json:"created_by,omitempty"`
+}
+
+// UserAccount holds resolved OS account metadata (injectable for tests).
+type UserAccount struct {
+	Exists   bool
+	Username string
+	UID      int
+	HomeDir  string
+}
+
+// SafetyContext supplies operator/OS identity inputs for strict safety guards.
+type SafetyContext struct {
+	CurrentUser  string
+	SudoUser     string
+	OperatorHome string
+	LookupUser   func(name string) UserAccount
+}
+
+func defaultSafetyContext() SafetyContext {
+	var curUser, opHome string
+	if u, err := user.Current(); err == nil {
+		curUser = u.Username
+		opHome = u.HomeDir
+	}
+	sudoUser := strings.TrimSpace(os.Getenv("SUDO_USER"))
+	if sudoUser != "" {
+		if su, err := user.Lookup(sudoUser); err == nil && su.HomeDir != "" {
+			opHome = su.HomeDir
+		}
+	}
+	return SafetyContext{
+		CurrentUser:  curUser,
+		SudoUser:     sudoUser,
+		OperatorHome: opHome,
+		LookupUser:   defaultLookupUser,
+	}
+}
+
+func defaultLookupUser(name string) UserAccount {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return UserAccount{Exists: false, Username: name}
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	return UserAccount{
+		Exists:   true,
+		Username: u.Username,
+		UID:      uid,
+		HomeDir:  u.HomeDir,
+	}
+}
+
+// DefaultHarnessNames returns the registered Step-0 probe harness short names.
+func DefaultHarnessNames() []string {
+	targets := harnessregistry.DefaultSeatProbeTargets()
+	out := make([]string, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, t.Name)
+	}
+	return out
+}
+
+// NewStarterSeatConfig builds a validated starter SeatConfig for `init`.
+func NewStarterSeatConfig(seatUser, home, group, fullName string, hidden bool, harnesses []string) (SeatConfig, error) {
+	cfg := SeatConfig{
+		Version:   SeatConfigSchemaVersion,
+		User:      strings.TrimSpace(seatUser),
+		FullName:  strings.TrimSpace(fullName),
+		Home:      strings.TrimSpace(home),
+		Group:     strings.TrimSpace(group),
+		Hidden:    hidden,
+		Harnesses: harnesses,
+	}
+	cfg = cfg.WithDefaults()
+	if err := cfg.Validate(defaultSafetyContext()); err != nil {
+		return SeatConfig{}, err
+	}
+	return cfg, nil
+}
+
+// WithDefaults fills omitted optional fields deterministically.
+func (c SeatConfig) WithDefaults() SeatConfig {
+	c.User = strings.TrimSpace(c.User)
+	if c.Version == "" {
+		c.Version = SeatConfigSchemaVersion
+	}
+	if c.User != "" {
+		if strings.TrimSpace(c.Home) == "" {
+			c.Home = filepath.Join("/Users", c.User)
+		}
+		if strings.TrimSpace(c.FullName) == "" {
+			c.FullName = "Haligward Seat " + c.User
+		}
+	}
+	if strings.TrimSpace(c.Group) == "" {
+		c.Group = DefaultIPCGroup
+	}
+	if c.Home != "" {
+		c.Home = filepath.Clean(strings.TrimSpace(c.Home))
+	}
+	if len(c.Harnesses) == 0 {
+		c.Harnesses = DefaultHarnessNames()
+	}
+	return c
+}
+
+// ValidateSafety enforces all hard seat-user safety guards:
+// - strict regex ^[a-z][a-z0-9_-]{1,31}$
+// - hard-refuses reserved/system accounts (root, daemon, nobody, etc.)
+// - hard-refuses current operator and SUDO_USER
+// - hard-refuses any existing account with UID < 500
+// - hard-refuses unsafe or operator home paths
+func ValidateSafety(seatUser, seatHome string, sctx SafetyContext) (UserAccount, error) {
+	if err := ValidateUserName(seatUser); err != nil {
+		return UserAccount{}, err
+	}
+	target := strings.TrimSpace(seatUser)
+	if sctx.CurrentUser != "" && strings.EqualFold(target, strings.TrimSpace(sctx.CurrentUser)) {
+		return UserAccount{}, fmt.Errorf("seatprobe: refusing to operate on current operator user %q", target)
+	}
+	if sctx.SudoUser != "" && strings.EqualFold(target, strings.TrimSpace(sctx.SudoUser)) {
+		return UserAccount{}, fmt.Errorf("seatprobe: refusing to operate on SUDO_USER %q", target)
+	}
+	lookup := sctx.LookupUser
+	if lookup == nil {
+		lookup = defaultLookupUser
+	}
+	acct := lookup(target)
+	if acct.Exists && acct.UID < MinSeatUID {
+		return acct, fmt.Errorf("seatprobe: refusing system account %q with uid %d (< %d)", target, acct.UID, MinSeatUID)
+	}
+	if seatHome != "" {
+		if err := ValidateSeatHome(seatHome, sctx.OperatorHome); err != nil {
+			return acct, err
+		}
+	}
+	return acct, nil
+}
+
+// ValidateSeatHome ensures home is an absolute, shell-safe, non-system path
+// distinct from the operator's home directory.
+func ValidateSeatHome(home, operatorHome string) error {
+	trimmed := strings.TrimSpace(home)
+	if trimmed == "" || !filepath.IsAbs(trimmed) || strings.ContainsAny(trimmed, " \t\r\n'\"`$;&|") {
+		return fmt.Errorf("seatprobe: invalid absolute home path %q", home)
+	}
+	clean := filepath.Clean(trimmed)
+	if unsafeHomePaths[clean] {
+		return fmt.Errorf("seatprobe: refusing unsafe home path %q", clean)
+	}
+	if op := strings.TrimSpace(operatorHome); op != "" {
+		cleanOp := filepath.Clean(op)
+		if clean == cleanOp {
+			return fmt.Errorf("seatprobe: refusing operator home directory %q", clean)
+		}
+	}
+	return nil
+}
+
+// Validate checks schema version, user/home/group safety guards, and harnesses.
+func (c SeatConfig) Validate(sctx SafetyContext) error {
+	if c.Version != SeatConfigSchemaVersion {
+		return fmt.Errorf("seatprobe: unsupported seat config version %q (want %q)", c.Version, SeatConfigSchemaVersion)
+	}
+	if _, err := ValidateSafety(c.User, c.Home, sctx); err != nil {
+		return err
+	}
+	if err := ValidateGroupName(c.Group); err != nil {
+		return err
+	}
+	if len(c.Harnesses) > 0 {
+		if _, err := resolveTargets(c.Harnesses); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadSeatConfig strictly decodes a seat.json file (rejecting unknown fields).
+func LoadSeatConfig(path string) (SeatConfig, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return SeatConfig{}, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var cfg SeatConfig
+	if err := dec.Decode(&cfg); err != nil {
+		return SeatConfig{}, fmt.Errorf("seatprobe: decoding %s: %w", path, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return SeatConfig{}, fmt.Errorf("seatprobe: trailing data in %s", path)
+	}
+	return cfg.WithDefaults(), nil
+}
+
+// SaveSeatConfig writes cfg as formatted JSON (refusing overwrite unless force).
+func SaveSeatConfig(path string, cfg SeatConfig, force bool) error {
+	if !force {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("seatprobe: %s already exists (pass --force to overwrite)", path)
+		}
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, raw, 0o644)
+}
+
+// MarkerPath returns <home>/.haligward-seat.json.
+func MarkerPath(home string) string {
+	return filepath.Join(filepath.Clean(home), SeatMarkerFilename)
+}
+
+// VerifySeatMarker strictly verifies that <home>/.haligward-seat.json exists,
+// is a regular non-symlink file, parses as seat-marker/v1, and matches user+home.
+func VerifySeatMarker(seatUser, seatHome string) (SeatMarker, error) {
+	p := MarkerPath(seatHome)
+	info, err := os.Lstat(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return SeatMarker{}, fmt.Errorf("seat_marker_missing: %s not found (refusing to delete non-seat user/home)", p)
+		}
+		return SeatMarker{}, fmt.Errorf("seat_marker_unreadable: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return SeatMarker{}, fmt.Errorf("seat_marker_invalid: %s must be a regular file (not symlink/dir)", p)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return SeatMarker{}, fmt.Errorf("seat_marker_unreadable: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var m SeatMarker
+	if err := dec.Decode(&m); err != nil {
+		return SeatMarker{}, fmt.Errorf("seat_marker_invalid: %w", err)
+	}
+	if m.Version != SeatMarkerSchemaVersion {
+		return SeatMarker{}, fmt.Errorf("seat_marker_invalid: unsupported version %q", m.Version)
+	}
+	if strings.TrimSpace(m.User) != strings.TrimSpace(seatUser) {
+		return SeatMarker{}, fmt.Errorf("seat_marker_mismatch: marker user %q != target user %q", m.User, seatUser)
+	}
+	if filepath.Clean(m.Home) != filepath.Clean(seatHome) {
+		return SeatMarker{}, fmt.Errorf("seat_marker_mismatch: marker home %q != target home %q", m.Home, seatHome)
+	}
+	return m, nil
+}
