@@ -1,0 +1,466 @@
+package seatprobe
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/relux-works/haligward/internal/harnessregistry"
+)
+
+const ProbeReportSchemaVersion = "seat-probe-report/v1"
+
+// ProbeOptions configures Step-0 credential & headless execution probes under
+// an unprivileged seat account.
+type ProbeOptions struct {
+	User            string
+	SeatHome        string
+	Harnesses       []string
+	OutDir          string
+	ExecMode        string
+	InteractiveSudo bool
+	DryRun          bool
+	SkipCall        bool
+	Timeout         time.Duration
+	Runner          Runner
+	LookupUID       func(string) (string, error)
+}
+
+// CommandProbe captures one redacted sub-probe execution.
+type CommandProbe struct {
+	Command    []string `json:"command"`
+	ExitCode   int      `json:"exit_code"`
+	DurationMS int64    `json:"duration_ms"`
+	Excerpt    string   `json:"excerpt,omitempty"`
+}
+
+// HarnessProbeReport captures observed isolation, auth, and Keychain/GUI block
+// evidence for one agent CLI harness.
+type HarnessProbeReport struct {
+	Name              string            `json:"name"`
+	EnvID             string            `json:"env_id"`
+	Status            string            `json:"status"` // ok | blocked | unauthenticated | missing | dry-run | error
+	BinaryPath        string            `json:"binary_path,omitempty"`
+	Version           string            `json:"version,omitempty"`
+	IsolatedHome      string            `json:"isolated_home"`
+	AppDataDir        string            `json:"app_data_dir,omitempty"`
+	IsolatedEnv       map[string]string `json:"isolated_env"`
+	CredentialStorage string            `json:"credential_storage"`
+	FoundCredFiles    []string          `json:"found_credential_files,omitempty"`
+	KeychainBlocks    []string          `json:"keychain_blocks,omitempty"`
+	AuthProbe         *CommandProbe     `json:"auth_probe,omitempty"`
+	CallProbe         *CommandProbe     `json:"call_probe,omitempty"`
+	TotalLatencyMS    int64             `json:"total_latency_ms"`
+}
+
+// DevToolProbeReport captures git/gh/glab availability and auth status under
+// the seat UID.
+type DevToolProbeReport struct {
+	Tool       string        `json:"tool"`
+	Status     string        `json:"status"` // ok | unauthenticated | missing | dry-run
+	BinaryPath string        `json:"binary_path,omitempty"`
+	Version    string        `json:"version,omitempty"`
+	AuthProbe  *CommandProbe `json:"auth_probe,omitempty"`
+}
+
+// ProbeReport is the redacted structured artifact written to report.json.
+type ProbeReport struct {
+	SchemaVersion string               `json:"schema_version"`
+	GeneratedAt   string               `json:"generated_at"`
+	User          string               `json:"user"`
+	SeatHome      string               `json:"seat_home"`
+	ExecMode      string               `json:"exec_mode"`
+	DryRun        bool                 `json:"dry_run"`
+	OutDir        string               `json:"out_dir,omitempty"`
+	Harnesses     []HarnessProbeReport `json:"harnesses"`
+	DevTools      []DevToolProbeReport `json:"dev_tools"`
+}
+
+// RunProbe runs reproducible Step-0 credential and dev-tool probes under
+// opts.User, redacting all secrets before returning or writing artifacts.
+func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
+	if err := ValidateUserName(opts.User); err != nil {
+		return ProbeReport{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	mode := strings.ToLower(strings.TrimSpace(opts.ExecMode))
+	if mode == "" {
+		mode = ExecModeSudo
+	}
+	if mode != ExecModeSudo && mode != ExecModeAsUser {
+		return ProbeReport{}, fmt.Errorf("seatprobe: unsupported --exec-mode %q (want %s or %s)", mode, ExecModeSudo, ExecModeAsUser)
+	}
+	targets, err := resolveTargets(opts.Harnesses)
+	if err != nil {
+		return ProbeReport{}, err
+	}
+	seatHome := strings.TrimSpace(opts.SeatHome)
+	if seatHome == "" {
+		if u, uerr := user.Lookup(opts.User); uerr == nil && u.HomeDir != "" {
+			seatHome = u.HomeDir
+		} else {
+			seatHome = filepath.Join("/Users", opts.User)
+		}
+	}
+	seatHome = filepath.Clean(seatHome)
+
+	var seatUID string
+	if mode == ExecModeAsUser {
+		lookup := opts.LookupUID
+		if lookup == nil {
+			lookup = func(name string) (string, error) {
+				u, err := user.Lookup(name)
+				if err != nil {
+					return "", err
+				}
+				return u.Uid, nil
+			}
+		}
+		if opts.DryRun {
+			if uid, uerr := lookup(opts.User); uerr == nil {
+				seatUID = uid
+			} else {
+				seatUID = "<seat-uid>"
+			}
+		} else {
+			uid, uerr := lookup(opts.User)
+			if uerr != nil {
+				return ProbeReport{}, fmt.Errorf("seatprobe: resolving uid for %q: %w", opts.User, uerr)
+			}
+			seatUID = uid
+		}
+	}
+
+	runner := opts.Runner
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 25 * time.Second
+	}
+
+	outDir := strings.TrimSpace(opts.OutDir)
+	if outDir == "" && !opts.DryRun {
+		outDir = fmt.Sprintf("/tmp/haligward-seat-probe-%s", time.Now().UTC().Format("20060102-150405"))
+	}
+
+	rep := ProbeReport{
+		SchemaVersion: ProbeReportSchemaVersion,
+		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+		User:          opts.User,
+		SeatHome:      seatHome,
+		ExecMode:      mode,
+		DryRun:        opts.DryRun,
+		OutDir:        outDir,
+		Harnesses:     make([]HarnessProbeReport, 0, len(targets)),
+		DevTools:      make([]DevToolProbeReport, 0, 3),
+	}
+
+	runAsSeat := func(extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error) {
+		spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, extraEnv, binary, args, opts.InteractiveSudo)
+		if serr != nil {
+			return ExecSpec{}, ExecResult{}, serr
+		}
+		if opts.DryRun {
+			return spec, ExecResult{}, nil
+		}
+		pctx, cancel := context.WithTimeout(ctx, timeout)
+		res := runner.Run(pctx, spec)
+		cancel()
+		return spec, res, nil
+	}
+
+	for _, t := range targets {
+		start := time.Now()
+		isoHome := filepath.Join(seatHome, ".haligward-seat", t.Name)
+		isoEnv := map[string]string{"HOME": seatHome}
+		var extraEnv []string
+		if t.HomeEnvVar != "" {
+			isoEnv[t.HomeEnvVar] = isoHome
+			extraEnv = append(extraEnv, t.HomeEnvVar+"="+isoHome)
+		}
+		appDataDir := ""
+		if t.AppDataEnvVar != "" {
+			appDataDir = filepath.Join(seatHome, ".haligward-seat", t.Name+"-app-data")
+			isoEnv[t.AppDataEnvVar] = appDataDir
+			extraEnv = append(extraEnv, t.AppDataEnvVar+"="+appDataDir)
+		}
+		sort.Strings(extraEnv)
+
+		prefixArgs := []string{}
+		if t.HomeFlag != "" {
+			prefixArgs = append(prefixArgs, t.HomeFlag, isoHome)
+		}
+
+		hr := HarnessProbeReport{
+			Name:         t.Name,
+			EnvID:        t.EnvID,
+			IsolatedHome: isoHome,
+			AppDataDir:   appDataDir,
+			IsolatedEnv:  isoEnv,
+		}
+
+		authArgs := append(append([]string{}, prefixArgs...), t.AuthStatusArgs...)
+		callArgs := append(append([]string{}, prefixArgs...), t.MinimalCallArgs...)
+
+		if opts.DryRun {
+			hr.Status = "dry-run"
+			hr.CredentialStorage = "dry-run"
+			if spec, _, err := runAsSeat(extraEnv, t.Binary, authArgs); err == nil {
+				hr.AuthProbe = &CommandProbe{Command: append([]string{spec.Binary}, spec.Args...)}
+			}
+			if !opts.SkipCall && len(t.MinimalCallArgs) > 0 {
+				if spec, _, err := runAsSeat(extraEnv, t.Binary, callArgs); err == nil {
+					hr.CallProbe = &CommandProbe{Command: append([]string{spec.Binary}, spec.Args...)}
+				}
+			}
+			rep.Harnesses = append(rep.Harnesses, hr)
+			continue
+		}
+
+		// 1. Resolve binary path under seat UID.
+		_, whichRes, _ := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `command -v "$1"`, "_", t.Binary})
+		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
+			hr.Status = "missing"
+			hr.CredentialStorage = "unauthenticated"
+			hr.TotalLatencyMS = time.Since(start).Milliseconds()
+			rep.Harnesses = append(rep.Harnesses, hr)
+			continue
+		}
+		hr.BinaryPath = strings.TrimSpace(whichRes.Stdout)
+
+		// 2. Version check.
+		_, verRes, _ := runAsSeat(extraEnv, hr.BinaryPath, t.VersionArgs)
+		if verRes.ExitCode == 0 {
+			hr.Version = firstLine(RedactSecrets(verRes.Stdout))
+		} else {
+			hr.Version = TruncateExcerpt(verRes.Stderr+verRes.Stdout, 120)
+		}
+
+		// 3. Check read-only credential file presence inside isolated home/app-data.
+		var foundFiles []string
+		for _, rel := range t.CredentialFiles {
+			candidates := []string{filepath.Join(isoHome, rel)}
+			if appDataDir != "" {
+				candidates = append(candidates, filepath.Join(appDataDir, rel))
+			}
+			for _, cand := range candidates {
+				_, fRes, _ := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `test -s "$1"`, "_", cand})
+				if fRes.ExitCode == 0 {
+					foundFiles = append(foundFiles, cand)
+				}
+			}
+		}
+		hr.FoundCredFiles = foundFiles
+
+		// 4. Auth/status probe.
+		authSpec, authRes, _ := runAsSeat(extraEnv, hr.BinaryPath, authArgs)
+		authCombined := strings.TrimSpace(authRes.Stdout + "\n" + authRes.Stderr)
+		hr.AuthProbe = &CommandProbe{
+			Command:    append([]string{authSpec.Binary}, authSpec.Args...),
+			ExitCode:   authRes.ExitCode,
+			DurationMS: authRes.DurationMS,
+			Excerpt:    TruncateExcerpt(authCombined, 400),
+		}
+
+		// 5. Minimal headless call probe (unless skipped).
+		combinedAll := authCombined
+		callExit := authRes.ExitCode
+		if !opts.SkipCall && len(t.MinimalCallArgs) > 0 {
+			callSpec, callRes, _ := runAsSeat(extraEnv, hr.BinaryPath, callArgs)
+			callCombined := strings.TrimSpace(callRes.Stdout + "\n" + callRes.Stderr)
+			combinedAll += "\n" + callCombined
+			callExit = callRes.ExitCode
+			hr.CallProbe = &CommandProbe{
+				Command:    append([]string{callSpec.Binary}, callSpec.Args...),
+				ExitCode:   callRes.ExitCode,
+				DurationMS: callRes.DurationMS,
+				Excerpt:    TruncateExcerpt(callCombined, 400),
+			}
+		}
+
+		blocks := DetectKeychainBlocks(combinedAll)
+		hr.KeychainBlocks = blocks
+		effectiveExit := authRes.ExitCode
+		if hr.CallProbe != nil && effectiveExit == 0 {
+			effectiveExit = callExit
+		}
+		hr.CredentialStorage = ClassifyCredentialStorage(effectiveExit, combinedAll, foundFiles, nil, blocks)
+		switch {
+		case hr.CredentialStorage == "blocked":
+			hr.Status = "blocked"
+		case hr.CredentialStorage == "unauthenticated":
+			hr.Status = "unauthenticated"
+		case effectiveExit == 0:
+			hr.Status = "ok"
+		default:
+			hr.Status = "error"
+		}
+		hr.TotalLatencyMS = time.Since(start).Milliseconds()
+		rep.Harnesses = append(rep.Harnesses, hr)
+	}
+
+	// Probe dev tools: git, gh, glab.
+	devSpecs := []struct {
+		tool     string
+		verArgs  []string
+		authArgs []string
+	}{
+		{"git", []string{"--version"}, []string{"config", "--list"}},
+		{"gh", []string{"--version"}, []string{"auth", "status"}},
+		{"glab", []string{"--version"}, []string{"auth", "status"}},
+	}
+	for _, ds := range devSpecs {
+		dr := DevToolProbeReport{Tool: ds.tool}
+		if opts.DryRun {
+			dr.Status = "dry-run"
+			if spec, _, err := runAsSeat(nil, ds.tool, ds.authArgs); err == nil {
+				dr.AuthProbe = &CommandProbe{Command: append([]string{spec.Binary}, spec.Args...)}
+			}
+			rep.DevTools = append(rep.DevTools, dr)
+			continue
+		}
+		_, whichRes, _ := runAsSeat(nil, "/bin/sh", []string{"-c", `command -v "$1"`, "_", ds.tool})
+		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
+			dr.Status = "missing"
+			rep.DevTools = append(rep.DevTools, dr)
+			continue
+		}
+		dr.BinaryPath = strings.TrimSpace(whichRes.Stdout)
+		_, verRes, _ := runAsSeat(nil, dr.BinaryPath, ds.verArgs)
+		if verRes.ExitCode == 0 {
+			dr.Version = firstLine(RedactSecrets(verRes.Stdout))
+		}
+		authSpec, authRes, _ := runAsSeat(nil, dr.BinaryPath, ds.authArgs)
+		combined := strings.TrimSpace(authRes.Stdout + "\n" + authRes.Stderr)
+		dr.AuthProbe = &CommandProbe{
+			Command:    append([]string{authSpec.Binary}, authSpec.Args...),
+			ExitCode:   authRes.ExitCode,
+			DurationMS: authRes.DurationMS,
+			Excerpt:    TruncateExcerpt(combined, 300),
+		}
+		if authRes.ExitCode == 0 {
+			dr.Status = "ok"
+		} else {
+			dr.Status = "unauthenticated"
+		}
+		rep.DevTools = append(rep.DevTools, dr)
+	}
+
+	if outDir != "" {
+		if err := WriteArtifacts(outDir, rep); err != nil {
+			return rep, err
+		}
+	}
+	return rep, nil
+}
+
+func resolveTargets(requested []string) ([]harnessregistry.SeatProbeTarget, error) {
+	if len(requested) == 0 {
+		return harnessregistry.DefaultSeatProbeTargets(), nil
+	}
+	seen := map[string]bool{}
+	var out []harnessregistry.SeatProbeTarget
+	for _, raw := range requested {
+		for _, tok := range strings.Split(raw, ",") {
+			name := strings.TrimSpace(tok)
+			if name == "" {
+				continue
+			}
+			t, ok := harnessregistry.ResolveSeatProbeTarget(name)
+			if !ok {
+				return nil, fmt.Errorf("seatprobe: unknown harness %q", name)
+			}
+			if !seen[t.Name] {
+				seen[t.Name] = true
+				out = append(out, t)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return harnessregistry.DefaultSeatProbeTargets(), nil
+	}
+	return out, nil
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+// WriteArtifacts persists redacted report.json and SUMMARY.md with 0600 mode.
+func WriteArtifacts(outDir string, rep ProbeReport) error {
+	if err := os.MkdirAll(outDir, 0o700); err != nil {
+		return err
+	}
+	rawJSON, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		return err
+	}
+	rawJSON = append(rawJSON, '\n')
+	if err := os.WriteFile(filepath.Join(outDir, "report.json"), rawJSON, 0o600); err != nil {
+		return err
+	}
+	summary := RenderSummaryMarkdown(rep)
+	return os.WriteFile(filepath.Join(outDir, "SUMMARY.md"), []byte(summary), 0o600)
+}
+
+// RenderSummaryMarkdown formats a concise human-readable Step-0 probe matrix.
+func RenderSummaryMarkdown(rep ProbeReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Haligward Step-0 Seat Probe Summary\n\n")
+	fmt.Fprintf(&b, "- **User:** `%s` | **Seat Home:** `%s` | **Exec Mode:** `%s` | **Dry Run:** `%v`\n", rep.User, rep.SeatHome, rep.ExecMode, rep.DryRun)
+	fmt.Fprintf(&b, "- **Generated At:** `%s`\n\n", rep.GeneratedAt)
+
+	b.WriteString("## Agent Harnesses\n\n")
+	b.WriteString("| Harness | Status | Version | Credential Storage | Keychain/GUI Blocks | Auth Exit | Call Exit | Latency |\n")
+	b.WriteString("|---------|--------|---------|--------------------|---------------------|-----------|-----------|---------|\n")
+	for _, h := range rep.Harnesses {
+		blocks := "-"
+		if len(h.KeychainBlocks) > 0 {
+			blocks = strings.Join(h.KeychainBlocks, ", ")
+		}
+		authExit := "-"
+		if h.AuthProbe != nil {
+			authExit = fmt.Sprintf("%d", h.AuthProbe.ExitCode)
+		}
+		callExit := "-"
+		if h.CallProbe != nil {
+			callExit = fmt.Sprintf("%d", h.CallProbe.ExitCode)
+		}
+		ver := h.Version
+		if ver == "" {
+			ver = "-"
+		}
+		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | `%s` | %s | %s | %s | %dms |\n",
+			h.Name, h.Status, ver, h.CredentialStorage, blocks, authExit, callExit, h.TotalLatencyMS)
+	}
+
+	b.WriteString("\n## Developer Tools (`git`, `gh`, `glab`)\n\n")
+	b.WriteString("| Tool | Status | Version | Auth/Config Exit |\n")
+	b.WriteString("|------|--------|---------|------------------|\n")
+	for _, d := range rep.DevTools {
+		ver := d.Version
+		if ver == "" {
+			ver = "-"
+		}
+		exitStr := "-"
+		if d.AuthProbe != nil {
+			exitStr = fmt.Sprintf("%d", d.AuthProbe.ExitCode)
+		}
+		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s |\n", d.Tool, d.Status, ver, exitStr)
+	}
+	return b.String()
+}
