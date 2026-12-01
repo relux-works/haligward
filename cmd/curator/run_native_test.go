@@ -110,7 +110,7 @@ func TestNativeRunDryRunNeutralFlags(t *testing.T) {
 			name:           "kimi-yolo-resume",
 			args:           []string{"run", "kimi", "--profile", "acme", "--permissions", "yolo", "--resume", "k-7", "--dry-run", "--json"},
 			wantSystem:     "kimi",
-			wantArgv:       []string{"--yolo", "--resume", "k-7"},
+			wantArgv:       []string{"--yolo", "--session", "k-7"},
 			wantPerm:       "yolo",
 			wantEnvKey:     "KIMI_CODE_HOME",
 			wantEnvVal:     filepath.Join(home, "environments", "acme", "kimi_code"),

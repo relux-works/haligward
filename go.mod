@@ -8,7 +8,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/x/term v0.2.1
 	github.com/dlclark/regexp2 v1.11.5
-	github.com/relux-works/haligward-pantheon v0.8.1-0.20261201134913-c2d5471b5f02
+	github.com/relux-works/haligward-pantheon v0.8.1-0.20261201141703-38405c6b0b19
 	github.com/relux-works/skill-go-testing-tools/tuitestkit v0.1.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/net v0.47.0
