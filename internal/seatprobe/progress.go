@@ -70,6 +70,7 @@ func prewarmSudoInteractive(ctx context.Context, progress io.Writer) error {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, "sudo", "-v") // #nosec G204 -- constant argv
+	cmd.Dir = neutralSeatExecDir
 	cmd.Stdin = os.Stdin
 	if progress != nil {
 		cmd.Stdout = progress

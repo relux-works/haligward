@@ -390,8 +390,8 @@ func TestBuildUserExecSpecShiftsCWDIntoSeatHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildUserExecSpec err = %v", err)
 	}
-	if spec.Binary != "sudo" {
-		t.Fatalf("Binary = %q, want sudo", spec.Binary)
+	if spec.Binary != "sudo" || spec.Dir != "/tmp" {
+		t.Fatalf("Binary=%q Dir=%q, want sudo and /tmp", spec.Binary, spec.Dir)
 	}
 	joined := strings.Join(spec.Args, " ")
 	for _, want := range []string{
@@ -409,7 +409,7 @@ func TestBuildUserExecSpecShiftsCWDIntoSeatHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildUserExecSpec asuser err = %v", err)
 	}
-	if asUserSpec.Binary != "launchctl" || len(asUserSpec.Args) < 4 || asUserSpec.Args[0] != "asuser" || asUserSpec.Args[1] != "505" || asUserSpec.Args[2] != "sudo" || asUserSpec.Args[3] != "-u" {
+	if asUserSpec.Binary != "launchctl" || asUserSpec.Dir != "/tmp" || len(asUserSpec.Args) < 4 || asUserSpec.Args[0] != "asuser" || asUserSpec.Args[1] != "505" || asUserSpec.Args[2] != "sudo" || asUserSpec.Args[3] != "-u" {
 		t.Fatalf("unexpected asuser interactive spec: %+v", asUserSpec)
 	}
 }
@@ -686,15 +686,17 @@ func TestProbeSyncedAuthClaudeTokenFileAndAgyFileStorage(t *testing.T) {
 func TestOSRunnerKillsProcessGroupOnTimeoutAndClosesStdin(t *testing.T) {
 	runner := seatprobe.OSRunner{}
 
-	// 1. Stdin is bound to /dev/null so blocking stdin reads return EOF immediately.
+	// 1. Stdin is bound to /dev/null and Dir is honored (/tmp avoids operator 0700 getcwd EACCES).
 	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel1()
 	stdinRes := runner.Run(ctx1, seatprobe.ExecSpec{
 		Binary: "/bin/sh",
-		Args:   []string{"-c", `if read line; then echo "unexpected:$line"; exit 1; else echo "eof-ok"; fi`},
+		Args:   []string{"-c", `if read line; then echo "unexpected:$line"; exit 1; else printf "eof-ok:%s\n" "$(pwd -P)"; fi`},
+		Dir:    "/tmp",
 	})
-	if stdinRes.TimedOut || stdinRes.ExitCode != 0 || strings.TrimSpace(stdinRes.Stdout) != "eof-ok" {
-		t.Fatalf("expected immediate /dev/null EOF, got %+v", stdinRes)
+	gotOut := strings.TrimSpace(stdinRes.Stdout)
+	if stdinRes.TimedOut || stdinRes.ExitCode != 0 || (gotOut != "eof-ok:/tmp" && gotOut != "eof-ok:/private/tmp") {
+		t.Fatalf("expected immediate /dev/null EOF in /tmp, got %+v", stdinRes)
 	}
 
 	// 2. Timeout kills the entire process group (including background grandchild sleep).

@@ -18,15 +18,23 @@ import (
 )
 
 const (
-	ExecModeSudo   = "sudo"
-	ExecModeAsUser = "asuser"
-	safeSeatPATH   = "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	ExecModeSudo       = "sudo"
+	ExecModeAsUser     = "asuser"
+	safeSeatPATH       = "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	// neutralSeatExecDir is a world-traversable starting working directory for
+	// seat sudo/launchctl subprocesses so /bin/sh never prints
+	// "shell-init: error retrieving current directory: getcwd: Permission denied"
+	// when invoked from an operator's 0700 working directory. Note: do NOT use
+	// os.TempDir() here, because macOS $TMPDIR (/var/folders/.../T) is 0700
+	// operator-owned and denied to the seat UID.
+	neutralSeatExecDir = "/tmp"
 )
 
 // ExecSpec describes one command invocation executed directly by a Runner.
 type ExecSpec struct {
 	Binary string
 	Args   []string
+	Dir    string
 }
 
 // ExecResult records the bounded output and exit status of one command.
@@ -52,6 +60,11 @@ type OSRunner struct{}
 func (OSRunner) Run(ctx context.Context, spec ExecSpec) ExecResult {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, spec.Binary, spec.Args...) // #nosec G204 -- explicit validated argv without shell interpolation
+	if spec.Dir != "" {
+		cmd.Dir = spec.Dir
+	} else if spec.Binary == "sudo" || spec.Binary == "launchctl" {
+		cmd.Dir = neutralSeatExecDir
+	}
 	// Explicitly bind stdin to /dev/null so automated probes never hang waiting
 	// for interactive terminal input (e.g. hidden auth prompts or stdin reads).
 	if devNull, err := os.Open(os.DevNull); err == nil {
@@ -125,14 +138,14 @@ func BuildUserExecSpec(mode, targetUser, targetUID, seatHome string, extraEnv []
 
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "", ExecModeSudo:
-		return ExecSpec{Binary: "sudo", Args: sudoArgs}, nil
+		return ExecSpec{Binary: "sudo", Args: sudoArgs, Dir: neutralSeatExecDir}, nil
 	case ExecModeAsUser:
 		uid := strings.TrimSpace(targetUID)
 		if uid == "" {
 			return ExecSpec{}, fmt.Errorf("seatprobe: exec-mode %q requires resolved numeric uid for %q", ExecModeAsUser, targetUser)
 		}
 		launchArgs := append([]string{"asuser", uid, "sudo"}, sudoArgs...)
-		return ExecSpec{Binary: "launchctl", Args: launchArgs}, nil
+		return ExecSpec{Binary: "launchctl", Args: launchArgs, Dir: neutralSeatExecDir}, nil
 	default:
 		return ExecSpec{}, fmt.Errorf("seatprobe: unsupported exec-mode %q (want %s or %s)", mode, ExecModeSudo, ExecModeAsUser)
 	}
@@ -306,7 +319,7 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 	}
 	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/bin/sh", "-c", `cd /tmp && printf "%s\n%s\n" "$(id -u)" "$HOME"`)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	idRes := runner.Run(cctx, ExecSpec{Binary: "sudo", Args: idArgs})
+	idRes := runner.Run(cctx, ExecSpec{Binary: "sudo", Args: idArgs, Dir: neutralSeatExecDir})
 	cancel()
 	if idRes.TimedOut {
 		prog.printf("seat_identity -> TIMEOUT (%s)", formatTimeoutLabel(timeout))

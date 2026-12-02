@@ -276,6 +276,11 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 
 func defaultInteractiveExec(ctx context.Context, spec ExecSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	cmd := exec.CommandContext(ctx, spec.Binary, spec.Args...) // #nosec G204 -- explicit validated argv without shell interpolation
+	if spec.Dir != "" {
+		cmd.Dir = spec.Dir
+	} else if spec.Binary == "sudo" || spec.Binary == "launchctl" {
+		cmd.Dir = neutralSeatExecDir
+	}
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
