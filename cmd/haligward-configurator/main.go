@@ -92,6 +92,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdEnv(cfg, args[1:], stdout, stderr)
 	case "runtime":
 		return cmdRuntime(cfg, args[1:], stdout, stderr)
+	case "providers":
+		return cmdProviders(cfg, args[1:], stdout, stderr)
 	case "startup-verification":
 		return cmdStartupVerification(cfg, cfgPath, args[1:], stdout, stderr)
 	default:

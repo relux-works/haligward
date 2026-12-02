@@ -1,12 +1,28 @@
 package harnessregistry
 
 import (
-	upstream "github.com/relux-works/haligward-pantheon/pkg/harnessregistry"
+	"github.com/relux-works/haligward/internal/harness/antigravity"
+	"github.com/relux-works/haligward/internal/harness/kimi_code"
 	"github.com/relux-works/haligward/internal/harnessapi"
 )
 
-func ManagedHomeSpecs() []harnessapi.ManagedHomeSpec { return upstream.ManagedHomeSpecs() }
+// ManagedHomeSpecs returns the pure adapter-owned managed-home specifications
+// admitted beyond the frozen legacy parity set.
+func ManagedHomeSpecs() []harnessapi.ManagedHomeSpec {
+	return []harnessapi.ManagedHomeSpec{
+		antigravity.ManagedHomeSpec(),
+		kimi_code.ManagedHomeSpec(),
+	}
+}
 
-// ManagedHomeFlag returns the CLI flag used to relocate the managed home for
-// flag-transported harnesses (CIP-0033), delegated to haligward-pantheon.
-func ManagedHomeFlag(id harnessapi.ID) string { return upstream.ManagedHomeFlag(id) }
+// ManagedHomeFlag returns the CLI flag used to relocate the managed home for a
+// flag-transported harness, derived from its registered ManagedHomeSpec.
+func ManagedHomeFlag(id harnessapi.ID) string {
+	canonical := string(CanonicalID(id))
+	for _, spec := range ManagedHomeSpecs() {
+		if spec.ID == canonical || (spec.Alias != "" && spec.Alias == string(id)) {
+			return spec.HomeFlag
+		}
+	}
+	return ""
+}

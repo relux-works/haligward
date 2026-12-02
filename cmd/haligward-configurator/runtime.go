@@ -198,6 +198,7 @@ Direct Shorthands (backwards-compatible):
   unset <key>                     Unset an approved top-level key (or environments.<knob>)
   env <show|set|unset> ...        Inspect or edit machine environments knobs
   runtime <guide|list|set|...>    Inspect or edit host harness & model availability
+  providers <list|set|unset> ...  Inspect or edit pluggable providers.* subsystem registry
   startup-verification [flags]    Read or set machine startup verification level (1..4)
   version                         Print haligward-configurator version
   help [topic]                    Show command help (zero disk writes)

@@ -102,6 +102,7 @@ var managerKeys = map[string]bool{
 	"environments":           true,
 	"extensions":             true,
 	"runtimes":               true,
+	"providers":              true,
 }
 
 // ScriptInterpreterIDs is the closed identifier set the operator may bind to
@@ -171,6 +172,7 @@ type Execution struct {
 // Config is the effective machine configuration.
 type Config struct {
 	Runtimes                  map[string]RuntimeHarness
+	Providers                 map[string]ProviderConfig
 	StartupVerification       StartupVerification
 	StartupVerificationOrigin string
 	Path                      string
@@ -431,6 +433,9 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 	if _, present := systemData["runtimes"]; present {
 		return nil, nil, verr.New("runtimes", "is user-owned and cannot be set by system config")
 	}
+	if _, present := systemData["providers"]; present {
+		return nil, nil, verr.New("providers", "is user-owned and cannot be set by system config")
+	}
 	systemSchema, ok := integerValue(systemData["schema_version"])
 	if !ok || (systemSchema != SchemaVersion && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion)) {
 		return nil, nil, verr.New("schema_version", "system config %s requires schema_version 1 or 2", systemPath)
@@ -640,12 +645,12 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 	if !ok {
 		return nil, verr.New("schema_version", "must be an integer")
 	}
-	if schema != SchemaVersion && schema != SchemaVersion2 && schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
+	if schema != SchemaVersion && schema != SchemaVersion2 && schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 		return nil, verr.New("schema_version", "unsupported config schema_version %d; this config requires a newer tool", schema)
 	}
 	var runtimes map[string]RuntimeHarness
 	if raw, present := data["runtimes"]; present {
-		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
+		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 			return nil, verr.New("runtimes", "requires manager-config schema_version 5")
 		}
 		var err error
@@ -654,9 +659,20 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 			return nil, err
 		}
 	}
+	var providers map[string]ProviderConfig
+	if raw, present := data["providers"]; present {
+		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
+			return nil, verr.New("providers", "requires manager-config schema_version 5 or higher")
+		}
+		var err error
+		providers, err = parseProviders(raw)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var extensions *LauncherExtensions
 	if raw, present := data["extensions"]; present {
-		if schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
+		if schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 			return nil, fmt.Errorf("extensions: requires manager-config schema_version 7")
 		}
 		var err error
@@ -664,14 +680,14 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 		if err != nil {
 			return nil, err
 		}
-		if extensions.GrantService != nil && schema != StartupVerificationSchemaVersion {
+		if extensions.GrantService != nil && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 			return nil, fmt.Errorf("startup_verification_schema_unsupported: grant_service requires the startup policy carrier")
 		}
 	}
 	startup := StartupVerification{Level: 3}
 	startupOrigin := "default"
 	if raw, present := data["startup_verification"]; present {
-		if schema != StartupVerificationSchemaVersion {
+		if schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 			return nil, fmt.Errorf("startup_verification_schema_unsupported: startup_verification requires the startup policy carrier")
 		}
 		var err error
@@ -880,6 +896,7 @@ func parseConfig(data map[string]any, path string, locked map[string]bool, machi
 		Path:                      path,
 		Schema:                    schema,
 		Runtimes:                  runtimes,
+		Providers:                 providers,
 		Extensions:                extensions,
 		Env:                       env,
 		UserIsolation:             env.Isolation,

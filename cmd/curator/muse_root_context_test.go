@@ -142,7 +142,7 @@ func TestMuseRootContextVectors(t *testing.T) {
 			if !ok {
 				t.Fatal("missing lock root")
 			}
-			want := fmt.Sprintf("<!--\ncurator-root-context-v2\nroot: acme 1.0.0 %s\nmember: acme 1.0.0 %s weight 0\nprecedence: winner=higher-weight placement=winner-last\nlock: %s\ngenerated: Curator Protocol environments revision 1 (https://github.com/relux-works/archon-spec)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n", root.Pin(), root.Pin(), hash)
+			want := fmt.Sprintf("<!--\ncurator-root-context-v2\nroot: acme 1.0.0 %s\nmember: acme 1.0.0 %s weight 0\nprecedence: winner=higher-weight placement=winner-last\nlock: %s\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n", root.Pin(), root.Pin(), hash)
 			if tc.Body != "" {
 				want += "\n---\n\n## Context: acme 1.0.0\n\n" + tc.Body
 			}

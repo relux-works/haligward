@@ -28,7 +28,7 @@ const HeaderTypeLine = "curator-root-context-v2"
 
 // Fixed header lines (environments §5.1).
 const (
-	GeneratedLine = "generated: Curator Protocol environments revision 1 (https://github.com/relux-works/archon-spec)"
+	GeneratedLine = "generated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)"
 	NoticeLine    = "notice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead"
 )
 

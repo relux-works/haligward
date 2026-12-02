@@ -68,7 +68,7 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &syncRep); err != nil {
 		t.Fatalf("sync-bins dry-run invalid JSON: %v\n%s", err, out.String())
 	}
-	if syncRep.Applied || syncRep.DestDir != seatprobe.SharedBinDir || len(syncRep.Items) != 6 {
+	if syncRep.Applied || syncRep.DestDir != seatprobe.SharedBinDir || len(syncRep.Items) != 7 {
 		t.Fatalf("unexpected sync-bins report: %+v", syncRep)
 	}
 

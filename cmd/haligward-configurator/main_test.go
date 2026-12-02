@@ -213,3 +213,36 @@ func TestConfiguratorSkillLint(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguratorProvidersCLIAndAgentQuery(t *testing.T) {
+	p := writeConfig(t, `{"schema_version":5,"skills_root":"./skills","projects":{}}`)
+
+	// Default 5 roles visible via q providers()
+	code, out, errOut := invoke(t, "--config", p, "q", `providers()`, "--format", "json")
+	if code != exitOK || !strings.Contains(out, `"runtime_provider"`) || !strings.Contains(out, `"haligward-pantheon"`) || !strings.Contains(out, `"egress_firewall"`) {
+		t.Fatalf("q providers() failed: %d %q %q", code, out, errOut)
+	}
+
+	// Mutate via agentquery m set_provider / unset_provider
+	code, out, errOut = invoke(t, "--config", p, "m", `set_provider(role="runtime_provider", executable="/usr/local/bin/figantheon", timeout_seconds="45")`, "--format", "json")
+	if code != exitOK || !strings.Contains(out, `"/usr/local/bin/figantheon"`) {
+		t.Fatalf("m set_provider failed: %d %q %q", code, out, errOut)
+	}
+	code, out, errOut = invoke(t, "--config", p, "providers", "list", "--json")
+	if code != exitOK || !strings.Contains(out, `"/usr/local/bin/figantheon"`) {
+		t.Fatalf("providers list --json failed: %d %q %q", code, out, errOut)
+	}
+	code, out, errOut = invoke(t, "--config", p, "providers", "set", "session_host", "--executable", "figantuary", "--enabled", "false", "--json")
+	if code != exitOK || !strings.Contains(out, `"figantuary"`) || !strings.Contains(out, `"enabled": false`) {
+		t.Fatalf("providers set CLI failed: %d %q %q", code, out, errOut)
+	}
+	// Negative: unknown role fails closed
+	code, _, _ = invoke(t, "--config", p, "providers", "set", "no_such_role", "--executable", "foo")
+	if code == exitOK {
+		t.Fatal("expected unknown provider role to fail")
+	}
+	code, out, errOut = invoke(t, "--config", p, "m", `unset_provider(role="runtime_provider")`, "--confirm", "--format", "json")
+	if code != exitOK || !strings.Contains(out, `"providers.runtime_provider"`) {
+		t.Fatalf("m unset_provider failed: %d %q %q", code, out, errOut)
+	}
+}

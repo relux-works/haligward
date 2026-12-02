@@ -1,14 +1,35 @@
-// Package pi delegates the Pi harness adapter to
-// github.com/relux-works/haligward-pantheon/pkg/agentic/systems/pi.
 package pi
 
-import (
-	"github.com/relux-works/haligward-pantheon/pkg/agentic/systems/pi"
-	"github.com/relux-works/haligward/internal/harnessapi"
-)
+import "github.com/relux-works/haligward/internal/harnessapi"
 
-const ID harnessapi.ID = "pi"
+// PiHarnessID is the canonical Curator harness identifier for Pi CLI.
+const PiHarnessID harnessapi.ID = "pi"
 
-type Adapter = pi.HarnessAdapter
+// HarnessAdapter exposes the staged harness surface for Pi CLI.
+type HarnessAdapter struct{ harnessapi.UnportedOperations }
 
-func New() harnessapi.Adapter { return pi.NewHarnessAdapter() }
+// NewHarnessAdapter constructs the staged harness adapter for Pi CLI.
+func NewHarnessAdapter() harnessapi.Adapter { return HarnessAdapter{} }
+
+// ID returns the canonical harness identifier.
+func (HarnessAdapter) ID() harnessapi.ID { return PiHarnessID }
+
+// APIVersion returns the implemented internal contract revision.
+func (HarnessAdapter) APIVersion() harnessapi.APIVersion { return harnessapi.AdapterAPIVersionV1 }
+
+// Capabilities returns only actually ported operations.
+func (HarnessAdapter) Capabilities() harnessapi.CapabilitySet {
+	set, _ := harnessapi.NewCapabilitySet(harnessapi.ReleaseProbing)
+	return set
+}
+
+// ReleaseProbe returns the baseline release probe tuple for pi.
+func (HarnessAdapter) ReleaseProbe(harnessapi.Context) (harnessapi.ProbeSpec, error) {
+	return harnessapi.NewProbeSpec("pi", []string{"--version"}, harnessapi.ProbeTimeoutV1, nil), nil
+}
+
+const ID harnessapi.ID = PiHarnessID
+
+type Adapter = HarnessAdapter
+
+func New() harnessapi.Adapter { return NewHarnessAdapter() }

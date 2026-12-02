@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/relux-works/haligward-pantheon/pkg/capabilitydrift"
-	"github.com/relux-works/haligward-pantheon/pkg/launchspec"
+	"github.com/relux-works/haligward/internal/capabilitydrift"
+	"github.com/relux-works/haligward/internal/launchspec"
 	"github.com/relux-works/haligward/internal/seatstore"
 )
 
@@ -151,5 +151,58 @@ printf '  --model\n  --disallowedTools\n  --dangerously-skip-permissions\n  --co
 	}
 	if !strings.Contains(stdout, "2.2.0") || !strings.Contains(stdout, "--effort") {
 		t.Fatalf("expected release + missing flag in doctor output:\n%s", stdout)
+	}
+}
+
+func TestDoctorAndUpReplaceableWithFigantheon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell mock executable")
+	}
+	source, home, _ := setupNativeRunFixture(t)
+	mockDir := t.TempDir()
+	figantheon := filepath.Join(mockDir, "figantheon")
+	script := `#!/bin/sh
+cmd="$1"; shift
+case "$cmd" in
+  drift)
+    printf '{"protocol":"runtime-provider/v1","provider":"figantheon","report":{"checked_at":"2026-12-03T00:00:00Z","healthy":true,"error_count":0,"warn_count":0,"harnesses":[{"system":"codex","installed":true,"binary":"/mock/figantheon-codex","detected_release":"0.172.0","status":"ok","findings":[]}]}}\n'
+    ;;
+  launch-compile)
+    cat >/dev/null
+    printf '{"protocol":"runtime-provider/v1","provider":"figantheon","system":"codex","binary":"/mock/figantheon-codex","argv":["--fig-flag"],"env":["FIG=1"],"env_overlay":{"FIG":"1"},"home":"/tmp/fig","tool_release":"0.172.0","permission_mode":"native","banner":"seat=fig-seat harness=codex_cli model=fig-model [figantheon]"}\n'
+    ;;
+  *)
+    printf '{"protocol":"runtime-provider/v1","error":{"code":"unknown_subcommand","message":"bad"}}\n'
+    exit 1
+    ;;
+esac
+`
+	if err := os.WriteFile(figantheon, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HALIGWARD_RUNTIME_PROVIDER", figantheon)
+	t.Setenv("HALIGWARD_SANCTUARY_HOME", "")
+	t.Setenv("ARCHON_SANCTUARY_HOME", "")
+	t.Setenv("CURATOR_SESSION_HOST_HOME", "")
+
+	// 1. `doctor --json` uses mock figantheon seamlessly
+	code, stdout, stderr := runProfile(t, source, "doctor", "--harness", "codex", "--json")
+	if code != exitOK || !strings.Contains(stdout, "/mock/figantheon-codex") {
+		t.Fatalf("doctor via figantheon failed: code=%d stderr=%s stdout=%s", code, stderr, stdout)
+	}
+
+	// 2. `up fig-seat --dry-run --json` compiles launch plan via mock figantheon seamlessly
+	if err := seatstore.SaveSpec(home, launchspec.LaunchSpec{
+		Version:     launchspec.CurrentVersion,
+		Seat:        "fig-seat",
+		Environment: "acme",
+		Harness:     "codex",
+		Model:       "fig-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr = runProfile(t, source, "up", "fig-seat", "--dry-run", "--json")
+	if code != exitOK || !strings.Contains(stdout, `"/mock/figantheon-codex"`) || !strings.Contains(stdout, `"--fig-flag"`) || !strings.Contains(stderr, "[figantheon]") {
+		t.Fatalf("up via figantheon failed: code=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}
 }

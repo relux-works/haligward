@@ -25,6 +25,7 @@ type ConfiguratorOptions struct {
 var (
 	knobDefaultCols      = []string{"group", "name", "values", "lockable", "description"}
 	credStoreDefaultCols = []string{"profile", "harness", "selection", "effective"}
+	providerDefaultCols  = []string{"role", "enabled", "effective_executable", "available", "env_var", "timeout_seconds"}
 )
 
 func NewConfiguratorSchema(o ConfiguratorOptions) *agentquery.Schema[map[string]any] {
@@ -34,6 +35,7 @@ func NewConfiguratorSchema(o ConfiguratorOptions) *agentquery.Schema[map[string]
 			"group name values lockable description " +
 			"profile harness selection effective " +
 			"default_binary native_effective_credential_store " +
+			"role executable default_executable effective_executable env_var env_override args timeout_seconds available " +
 			"path exists schema_version security_posture system_config_path locked_keys runtimes_count enabled_runtimes_count valid",
 	)
 	for _, f := range allFields {
@@ -219,6 +221,45 @@ func NewConfiguratorSchema(o ConfiguratorOptions) *agentquery.Schema[map[string]
 		Description: "Read an approved non-secret top-level machine config key (or all set keys); secret build credential keys are refused.",
 		Parameters:  []agentquery.ParameterDef{{Name: "key", Type: "string", Optional: true}},
 		Examples:    []string{`top()`, `top(key="security_posture")`},
+	})
+
+	s.OperationWithMetadata("providers", func(ctx agentquery.OperationContext[map[string]any]) (any, error) {
+		pRows := machineconfig.BuildProviderRows(currentCfg(), o.PathOverride)
+		rows := make([]map[string]any, 0, len(pRows))
+		for _, r := range pRows {
+			if want, ok := argVal(ctx.Statement.Args, "role"); ok && want != r.Role {
+				continue
+			}
+			if want, ok := argVal(ctx.Statement.Args, "enabled"); ok && parseBool(want) != r.Enabled {
+				continue
+			}
+			if want, ok := argVal(ctx.Statement.Args, "available"); ok && parseBool(want) != r.Available {
+				continue
+			}
+			rows = append(rows, map[string]any{
+				"role":                 r.Role,
+				"configured":           r.Configured,
+				"enabled":              r.Enabled,
+				"executable":           r.Executable,
+				"default_executable":   r.DefaultExecutable,
+				"effective_executable": r.EffectiveExecutable,
+				"env_var":              r.EnvVar,
+				"env_override":         r.EnvOverride,
+				"args":                 r.Args,
+				"timeout_seconds":      r.TimeoutSeconds,
+				"available":            r.Available,
+				"description":          r.Description,
+			})
+		}
+		return projectRows(ctx, rows, providerDefaultCols), nil
+	}, agentquery.OperationMetadata{
+		Description: "Inspect the closed 5-role pluggable provider registry (runtime_provider, session_host, seat_provider, capability_proxy, egress_firewall).",
+		Parameters: []agentquery.ParameterDef{
+			{Name: "role", Type: "string", Optional: true, Enum: config.ProviderRoles()},
+			{Name: "enabled", Type: "bool", Optional: true},
+			{Name: "available", Type: "bool", Optional: true},
+		},
+		Examples: []string{`providers()`, `providers(role="runtime_provider") { role effective_executable available }`},
 	})
 
 	s.OperationWithMetadata("validate", func(agentquery.OperationContext[map[string]any]) (any, error) {
@@ -572,5 +613,89 @@ func registerConfiguratorMutations(s *agentquery.Schema[map[string]any], cfgPath
 		Destructive: false,
 		Idempotent:  true,
 		Examples:    []string{`set_startup_verification(level="3")`},
+	})
+
+	s.MutationWithMetadata("set_provider", func(ctx agentquery.MutationContext[map[string]any]) (any, error) {
+		role := ctx.ArgMap["role"]
+		if role == "" {
+			role = ctx.PositionalArg()
+		}
+		if role == "" {
+			return nil, fmt.Errorf("role is required")
+		}
+		opts := machineconfig.SetProviderOptions{
+			Executable: ctx.ArgMap["executable"],
+		}
+		if raw, ok := ctx.ArgMap["enabled"]; ok {
+			b := parseBool(raw)
+			opts.Enabled = &b
+		}
+		if raw, ok := ctx.ArgMap["timeout_seconds"]; ok && raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return nil, fmt.Errorf("timeout_seconds must be an integer")
+			}
+			opts.TimeoutSeconds = &n
+		}
+		if raw, ok := ctx.ArgMap["args"]; ok {
+			opts.SetArgs = true
+			if raw != "" {
+				for _, a := range strings.Split(raw, "|") {
+					opts.Args = append(opts.Args, a)
+				}
+			}
+		}
+		if ctx.DryRun {
+			return map[string]any{"dry_run": true, "operation": "set_provider", "role": role, "options": ctx.ArgMap}, nil
+		}
+		cfg, err := loadFresh()
+		if err != nil {
+			return nil, err
+		}
+		pc, canon, err := machineconfig.SetProvider(cfg, role, opts)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"role": canon, "provider": pc}, nil
+	}, agentquery.MutationMetadata{
+		Description: "Configure one of the 5 closed pluggable provider roles (runtime_provider, session_host, seat_provider, capability_proxy, egress_firewall).",
+		Parameters: []agentquery.ParameterDef{
+			{Name: "role", Type: "string", Required: true, Enum: config.ProviderRoles()},
+			{Name: "executable", Type: "string", Required: false},
+			{Name: "enabled", Type: "bool", Required: false},
+			{Name: "timeout_seconds", Type: "int", Required: false},
+			{Name: "args", Type: "string", Required: false, Description: "Pipe-separated prefix arguments"},
+		},
+		Destructive: false,
+		Idempotent:  true,
+		Examples:    []string{`set_provider(role="runtime_provider", executable="/usr/local/bin/figantheon", enabled="true")`},
+	})
+
+	s.MutationWithMetadata("unset_provider", func(ctx agentquery.MutationContext[map[string]any]) (any, error) {
+		role := ctx.ArgMap["role"]
+		if role == "" {
+			role = ctx.PositionalArg()
+		}
+		if role == "" {
+			return nil, fmt.Errorf("role is required")
+		}
+		if ctx.DryRun {
+			return map[string]any{"dry_run": true, "operation": "unset_provider", "role": role}, nil
+		}
+		cfg, err := loadFresh()
+		if err != nil {
+			return nil, err
+		}
+		canon, err := machineconfig.UnsetProvider(cfg, role)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"unset": "providers." + canon}, nil
+	}, agentquery.MutationMetadata{
+		Description: "Remove a custom provider binding so the role reverts to its default haligward-* executable.",
+		Parameters:  []agentquery.ParameterDef{{Name: "role", Type: "string", Required: true, Enum: config.ProviderRoles()}},
+		Destructive: true,
+		Idempotent:  true,
+		Examples:    []string{`unset_provider(role="runtime_provider")`},
 	})
 }

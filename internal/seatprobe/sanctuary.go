@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/relux-works/haligward/internal/config"
 	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/providers"
 )
 
 // SanctuaryStartOptions configures launching a zero-root per-seat Sanctuary
@@ -188,8 +189,12 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 		}
 	}
 
+	sessionHostName := "haligward-sanctuary"
+	if resolved, rerr := providers.DefaultResolver().Resolve(config.ProviderRoleSessionHost); rerr == nil && resolved.Executable != "" {
+		sessionHostName = filepath.Base(resolved.Executable)
+	}
 	sanctuaryHome := filepath.Join(normHome, ".haligward", "sanctuary")
-	sanctuaryBin := filepath.Join(SharedBinDir, "haligward-sanctuary")
+	sanctuaryBin := filepath.Join(SharedBinDir, sessionHostName)
 
 	runner := opts.Runner
 	usingOSRunner := false
@@ -235,13 +240,13 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 	}
 
 	if !opts.DryRun {
-		// Resolve haligward-sanctuary binary in seat PATH.
-		_, whichRes, werr := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `command -v "$1"`, "_", "haligward-sanctuary"})
+		// Resolve configured session_host binary in seat PATH.
+		_, whichRes, werr := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `command -v "$1"`, "_", sessionHostName})
 		if werr != nil {
 			return SanctuaryStartResult{}, werr
 		}
 		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
-			return SanctuaryStartResult{}, fmt.Errorf("seatprobe: haligward-sanctuary not found in seat PATH for %s; run: sudo haligward-seat sync-bins --apply", normUser)
+			return SanctuaryStartResult{}, fmt.Errorf("seatprobe: %s not found in seat PATH for %s; run: sudo haligward-seat sync-bins --apply", sessionHostName, normUser)
 		}
 		sanctuaryBin = strings.TrimSpace(whichRes.Stdout)
 
@@ -341,26 +346,28 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 	return res, nil
 }
 
-// FindOperatorSanctuaryBinary locates haligward-sanctuary for operator-side
-// cross-UID status/stop/attach invocations.
+// FindOperatorSanctuaryBinary locates the configured session_host provider
+// (default haligward-sanctuary; override via HALIGWARD_SESSION_HOST or
+// config.json providers.session_host) for operator-side cross-UID invocations.
 func FindOperatorSanctuaryBinary() (string, error) {
-	for _, cand := range []string{
-		filepath.Join(SharedBinDir, "haligward-sanctuary"),
-	} {
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, nil
+	// 1. Honor explicit provider override (HALIGWARD_SESSION_HOST or config.json providers.session_host).
+	r := providers.DefaultResolver()
+	if strings.TrimSpace(os.Getenv("HALIGWARD_SESSION_HOST")) != "" || (r.Config != nil && r.Config.Providers[config.ProviderRoleSessionHost].Executable != "") {
+		resolved, err := r.Resolve(config.ProviderRoleSessionHost)
+		if err != nil {
+			return "", fmt.Errorf("seatprobe: %w", err)
 		}
+		return resolved.Executable, nil
 	}
-	if p, err := exec.LookPath("haligward-sanctuary"); err == nil {
-		return p, nil
+	// 2. Default lookup: /opt/haligward/bin -> providers.Resolver (PATH -> ~/.local/bin).
+	cand := filepath.Join(SharedBinDir, "haligward-sanctuary")
+	if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+		return cand, nil
 	}
-	if h, err := os.UserHomeDir(); err == nil {
-		cand := filepath.Join(h, ".local", "bin", "haligward-sanctuary")
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand, nil
-		}
+	if resolved, err := r.Resolve(config.ProviderRoleSessionHost); err == nil {
+		return resolved.Executable, nil
 	}
-	return "", errors.New("seatprobe: haligward-sanctuary binary not found in /opt/haligward/bin, PATH, or ~/.local/bin")
+	return "", errors.New("seatprobe: session_host binary (haligward-sanctuary) not found in /opt/haligward/bin, PATH, or ~/.local/bin")
 }
 
 // SanctuaryControl runs an operator-side cross-UID control command ("status" or

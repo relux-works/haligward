@@ -11,12 +11,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/relux-works/haligward-pantheon/pkg/agentic"
-	"github.com/relux-works/haligward-pantheon/pkg/interactiverun"
-	"github.com/relux-works/haligward-pantheon/pkg/launchspec"
 	"github.com/relux-works/haligward/internal/config"
 	"github.com/relux-works/haligward/internal/envprofile"
 	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/launchspec"
+	"github.com/relux-works/haligward/internal/providers"
 	"github.com/relux-works/haligward/internal/seatstore"
 )
 
@@ -305,7 +304,7 @@ func parseNativeRunArgs(args []string) (nativeRunOptions, string) {
 		opts.effortSet = true
 	}
 	if opts.permissions != "" {
-		if _, err := agentic.PermissionMode(opts.permissions).Resolve(); err != nil {
+		if opts.permissions != "native" && opts.permissions != "yolo" {
 			return opts, fmt.Sprintf("curator: run: invalid --permissions %q (want native or yolo)", opts.permissions)
 		}
 	}
@@ -361,10 +360,6 @@ func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 		_, _ = fmt.Fprintln(c.stderr, "curator:", err)
 		return exitFail
 	}
-	if _, err := agentic.NormalizeSystemID(agentic.CanonicalSystemID(opts.envID)); err != nil {
-		_, _ = fmt.Fprintln(c.stderr, "curator:", err)
-		return exitFail
-	}
 	profile := opts.profile
 	if profile == "" {
 		if scoped, err := envprofile.ScopedCurrents(home); err == nil {
@@ -410,7 +405,7 @@ func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 	for _, warning := range res.Warnings {
 		_, _ = fmt.Fprintln(c.stderr, "warning:", warning)
 	}
-	frag, err := agentic.DecodeCuratorFragment(res.Document)
+	frag, err := providers.DecodeFragmentMeta(res.Document)
 	if err != nil {
 		_, _ = fmt.Fprintln(c.stderr, "curator:", err)
 		return exitFail
@@ -418,23 +413,24 @@ func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 	managedHome := resolveFragmentManagedHome(adapter, frag)
 	parentEnv := c.childEnviron()
 
-	plan, err := interactiverun.Build(context.Background(), interactiverun.Request{
+	resolver := &providers.Resolver{Config: cfg}
+	plan, err := resolver.LaunchCompile(context.Background(), providers.LaunchCompileRequest{
 		EnvID:          opts.envID,
 		Home:           managedHome,
 		WorkDir:        cwd,
 		Model:          opts.model,
 		Effort:         opts.effort,
-		PermissionMode: agentic.PermissionMode(opts.permissions),
+		PermissionMode: opts.permissions,
 		Continue:       opts.continueSession,
 		ResumeID:       opts.resumeID,
 		NativeArgs:     opts.nativeArgs,
-		Context:        frag,
+		Context:        res.Document,
 		Env:            parentEnv,
 	})
 	if err != nil {
-		if errors.Is(err, agentic.ErrUnknownSystem) {
+		if providers.IsUnknownSystem(err) {
 			if opts.hasPantheonFlags() {
-				_, _ = fmt.Fprintf(c.stderr, "curator: run: environment %s does not have a registered Pantheon interactive launcher for neutral launch flags\n", opts.envID)
+				_, _ = fmt.Fprintf(c.stderr, "curator: run: environment %s does not have a registered runtime provider interactive launcher for neutral launch flags\n", opts.envID)
 				return exitFail
 			}
 			fallback, fbErr := buildFallbackNativePlan(adapter, frag, managedHome, opts.nativeArgs, parentEnv)
@@ -472,7 +468,7 @@ func (c cli) cmdNativeRun(cfg *config.Config, home string, args []string) int {
 	return exitOK
 }
 
-func resolveFragmentManagedHome(adapter envregistry.Adapter, frag *agentic.CuratorContext) string {
+func resolveFragmentManagedHome(adapter envregistry.Adapter, frag *providers.LaunchFragmentMeta) string {
 	if frag == nil {
 		return ""
 	}
@@ -484,31 +480,33 @@ func resolveFragmentManagedHome(adapter envregistry.Adapter, frag *agentic.Curat
 			return v
 		}
 	}
-	if homes, err := frag.MuseHomes(); err == nil && homes.Parent != "" {
-		return homes.Parent
+	for _, raw := range frag.Env {
+		if cfgHome := strings.TrimSpace(raw); strings.HasSuffix(cfgHome, "/config") {
+			return strings.TrimSuffix(cfgHome, "/config")
+		}
 	}
 	return ""
 }
 
-func buildFallbackNativePlan(adapter envregistry.Adapter, frag *agentic.CuratorContext, managedHome string, nativeArgs, parentEnv []string) (interactiverun.Result, error) {
+func buildFallbackNativePlan(adapter envregistry.Adapter, frag *providers.LaunchFragmentMeta, managedHome string, nativeArgs, parentEnv []string) (providers.LaunchCompileResult, error) {
 	if len(adapter.Probe) == 0 || adapter.Probe[0] == "" {
-		return interactiverun.Result{}, fmt.Errorf("adapter %s has no registered runtime executable", adapter.ID)
+		return providers.LaunchCompileResult{}, fmt.Errorf("adapter %s has no registered runtime executable", adapter.ID)
 	}
 	exePath, err := exec.LookPath(adapter.Probe[0])
 	if err != nil {
-		return interactiverun.Result{}, fmt.Errorf("%s: adapter %s requires runtime %s", envprofile.DiagAdapterRuntimeMissing, adapter.ID, adapter.Probe[0])
+		return providers.LaunchCompileResult{}, fmt.Errorf("%s: adapter %s requires runtime %s", envprofile.DiagAdapterRuntimeMissing, adapter.ID, adapter.Probe[0])
 	}
 	var childArgs []string
 	if frag != nil {
-		if frag.Home != nil && frag.Home.Transport == agentic.CuratorHomeTransportFlag && frag.Home.Path != "" {
+		if frag.Home != nil && frag.Home.Transport == "flag" && frag.Home.Path != "" {
 			if adapter.HomeFlag == "" {
-				return interactiverun.Result{}, fmt.Errorf("adapter %s uses flag home transport without a registered home flag", adapter.ID)
+				return providers.LaunchCompileResult{}, fmt.Errorf("adapter %s uses flag home transport without a registered home flag", adapter.ID)
 			}
 			childArgs = append(childArgs, adapter.HomeFlag, frag.Home.Path)
 		}
 		if frag.SystemPrompt != nil && frag.SystemPrompt.Path != "" {
 			for _, ch := range frag.SystemPrompt.Channels {
-				if ch.Kind == agentic.CuratorDescriptorFlag && ch.Flag != "" {
+				if ch.Kind == "flag" && ch.Flag != "" {
 					childArgs = append(childArgs, ch.Flag, frag.SystemPrompt.Path)
 					break
 				}
@@ -516,7 +514,7 @@ func buildFallbackNativePlan(adapter envregistry.Adapter, frag *agentic.CuratorC
 		}
 		if frag.MCP != nil && frag.MCP.Path != "" {
 			for _, ch := range frag.MCP.Channels {
-				if ch.Kind == agentic.CuratorDescriptorFlag && ch.Flag != "" {
+				if ch.Kind == "flag" && ch.Flag != "" {
 					childArgs = append(childArgs, ch.Flag, frag.MCP.Path)
 					break
 				}
@@ -530,26 +528,26 @@ func buildFallbackNativePlan(adapter envregistry.Adapter, frag *agentic.CuratorC
 			overlay[k] = v
 		}
 	}
-	return interactiverun.Result{
-		System:         agentic.SystemID(agentic.CanonicalSystemID(adapter.ID)),
+	return providers.LaunchCompileResult{
+		System:         adapter.ID,
 		Binary:         exePath,
 		Argv:           childArgs,
 		Env:            mergeFragmentEnv(parentEnv, frag),
 		EnvOverlay:     overlay,
 		Home:           managedHome,
-		PermissionMode: agentic.PermissionModeNative,
+		PermissionMode: "native",
 	}, nil
 }
 
-func (c cli) writeNativeRunDryRun(opts nativeRunOptions, profile string, plan interactiverun.Result) error {
+func (c cli) writeNativeRunDryRun(opts nativeRunOptions, profile string, plan providers.LaunchCompileResult) error {
 	report := nativeRunDryRunReport{
 		Environment: opts.envID,
-		System:      string(plan.System),
+		System:      plan.System,
 		Profile:     profile,
 		Binary:      plan.Binary,
 		Argv:        plan.Argv,
 		Home:        plan.Home,
-		Permissions: string(plan.PermissionMode),
+		Permissions: plan.PermissionMode,
 		ToolRelease: plan.ToolRelease,
 		Env:         plan.EnvOverlay,
 	}
@@ -602,7 +600,7 @@ func formatShellToken(token string) string {
 	return token
 }
 
-func mergeFragmentEnv(base []string, frag *agentic.CuratorContext) []string {
+func mergeFragmentEnv(base []string, frag *providers.LaunchFragmentMeta) []string {
 	if frag == nil || len(frag.Env) == 0 {
 		return base
 	}

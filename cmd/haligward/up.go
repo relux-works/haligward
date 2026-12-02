@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/relux-works/haligward-pantheon/pkg/agentic"
-	"github.com/relux-works/haligward-pantheon/pkg/launchspec"
 	"github.com/relux-works/haligward/internal/config"
 	"github.com/relux-works/haligward/internal/envprofile"
 	"github.com/relux-works/haligward/internal/envregistry"
+	"github.com/relux-works/haligward/internal/launchspec"
+	"github.com/relux-works/haligward/internal/providers"
 	"github.com/relux-works/haligward/internal/seatstore"
 )
 
@@ -441,7 +441,7 @@ func (c cli) executeSeatLaunch(
 	for _, warning := range res.Warnings {
 		_, _ = fmt.Fprintln(c.stderr, "warning:", warning)
 	}
-	frag, err := agentic.DecodeCuratorFragment(res.Document)
+	frag, err := providers.DecodeFragmentMeta(res.Document)
 	if err != nil {
 		_, _ = fmt.Fprintln(c.stderr, "curator:", err)
 		return exitFail
@@ -449,19 +449,26 @@ func (c cli) executeSeatLaunch(
 	managedHome := resolveFragmentManagedHome(adapter, frag)
 	parentEnv := c.childEnviron()
 
-	plan, err := launchspec.Compile(context.Background(), spec, rt, launchspec.CompileOptions{
+	resolver := &providers.Resolver{Config: cfg}
+	plan, err := resolver.LaunchCompile(context.Background(), providers.LaunchCompileRequest{
+		Spec:        &spec,
+		Runtime:     rt,
 		Home:        managedHome,
 		FallbackCwd: cwd,
-		Context:     frag,
+		Context:     res.Document,
 		Env:         parentEnv,
 		NativeArgs:  nativeArgs,
+		BannerMode:  modeLabel,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(c.stderr, "curator:", err)
 		return exitFail
 	}
 
-	banner := launchspec.FormatBanner(spec, rt, modeLabel)
+	banner := plan.Banner
+	if banner == "" {
+		banner = launchspec.FormatBanner(spec, rt, modeLabel)
+	}
 	_, _ = fmt.Fprintln(c.stderr, banner)
 
 	if dryRun {

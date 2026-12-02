@@ -11,7 +11,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/relux-works/haligward-pantheon/pkg/launchspec"
+	"github.com/relux-works/haligward/internal/launchspec"
 )
 
 // ResolveSanctuaryHome locates the active Sanctuary root directory without

@@ -18,7 +18,7 @@ const (
 	managedZshenvLine  = `export PATH="/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"`
 )
 
-var corePlatformBinaries = []string{"haligward", "haligward-sanctuary", "git-cow"}
+var corePlatformBinaries = []string{"haligward", "haligward-pantheon", "haligward-sanctuary", "git-cow"}
 
 // SyncBinsOptions configures shared binary staging into /opt/haligward/bin
 // (0755, root:wheel) so unprivileged seats share read-only binaries with zero

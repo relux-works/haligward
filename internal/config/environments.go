@@ -229,7 +229,7 @@ func parseEnvironmentsVersion(raw any, schema int) (Environments, error) {
 		}
 	}
 	if rawStore, present := obj["credential_store"]; present {
-		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion {
+		if schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 			return Environments{}, verr.New("environments.credential_store", "requires manager-config schema_version 5")
 		}
 		stores, err := parseCredentialStore(rawStore)
@@ -1166,7 +1166,7 @@ func (c *Config) EffectiveJSON() map[string]any {
 	env := map[string]any{}
 	if c != nil {
 		env = c.Env.render()
-		if c.Schema == SchemaVersion5 || c.Schema == SchemaVersion7 || c.Schema == StartupVerificationSchemaVersion {
+		if c.Schema == SchemaVersion5 || c.Schema == SchemaVersion7 || c.Schema == StartupVerificationSchemaVersion || c.Schema == SchemaVersion12 {
 			stores := map[string]any{}
 			for profile, entries := range c.Env.CredentialStore {
 				nested := map[string]any{}
@@ -1192,8 +1192,11 @@ func (c *Config) EffectiveJSON() map[string]any {
 	if c != nil && c.Extensions != nil {
 		result["extensions"] = *c.Extensions
 	}
-	if c != nil && len(c.Runtimes) > 0 && (c.Schema == SchemaVersion5 || c.Schema == SchemaVersion7 || c.Schema == StartupVerificationSchemaVersion) {
+	if c != nil && len(c.Runtimes) > 0 && (c.Schema == SchemaVersion5 || c.Schema == SchemaVersion7 || c.Schema == StartupVerificationSchemaVersion || c.Schema == SchemaVersion12) {
 		result["runtimes"] = RenderRuntimesMap(c.Runtimes)
+	}
+	if c != nil && len(c.Providers) > 0 && (c.Schema == SchemaVersion5 || c.Schema == SchemaVersion7 || c.Schema == StartupVerificationSchemaVersion || c.Schema == SchemaVersion12) {
+		result["providers"] = RenderProvidersMap(c.Providers)
 	}
 	return result
 }

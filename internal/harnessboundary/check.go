@@ -488,24 +488,13 @@ func ApplyExceptions(findings []Finding, exceptions ExceptionSet) []Finding {
 
 var pureImports = map[string]bool{
 	"bytes": true, "encoding/json": true, "fmt": true, "path": true, "path/filepath": true, "sort": true, "strconv": true, "strings": true,
-	"github.com/relux-works/haligward/internal/harnessapi":         true,
-	"github.com/relux-works/haligward/internal/harnessvalue":       true,
-	"github.com/relux-works/haligward/internal/harnessformats":     true,
-	"github.com/relux-works/haligward-pantheon/pkg/harnessapi":     true,
-	"github.com/relux-works/haligward-pantheon/pkg/harnessvalue":   true,
+	"github.com/relux-works/haligward/internal/harnessapi":     true,
+	"github.com/relux-works/haligward/internal/harnessvalue":   true,
+	"github.com/relux-works/haligward/internal/harnessformats": true,
 }
 
-const upstreamSystemsPrefix = "github.com/relux-works/haligward-pantheon/pkg/agentic/systems/"
-
-func isPureImport(name, sourcePath string) bool {
-	if pureImports[name] {
-		return true
-	}
-	if adapterPath(sourcePath) && strings.HasPrefix(name, upstreamSystemsPrefix) {
-		rest := strings.TrimPrefix(name, upstreamSystemsPrefix)
-		return rest != "" && !strings.Contains(rest, "/")
-	}
-	return false
+func isPureImport(name, _ string) bool {
+	return pureImports[name]
 }
 var pureFormat = map[string]bool{"Errorf": true, "Sprint": true, "Sprintf": true, "Sprintln": true, "Append": true, "Appendf": true, "Appendln": true, "FormatString": true}
 var lexicalFilepath = map[string]bool{"Base": true, "Clean": true, "Dir": true, "Ext": true, "FromSlash": true, "IsAbs": true, "IsLocal": true, "Join": true, "Localize": true, "Match": true, "Rel": true, "Separator": true, "Split": true, "SplitList": true, "ToSlash": true, "VolumeName": true}

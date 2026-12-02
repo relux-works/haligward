@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/relux-works/haligward-pantheon/pkg/capabilitydrift"
+	"github.com/relux-works/haligward/internal/capabilitydrift"
+	"github.com/relux-works/haligward/internal/providers"
 )
 
 func (c cli) cmdDoctor(args []string) int {
@@ -41,25 +42,12 @@ func (c cli) cmdDoctor(args []string) int {
 		}
 	}
 
-	ctx := context.Background()
-	env := c.childEnviron()
-	var rep capabilitydrift.Report
-	if harness != "" {
-		hr := capabilitydrift.ProbeHarness(ctx, harness, env)
-		rep = capabilitydrift.Report{
-			Healthy:   hr.Status != capabilitydrift.SeverityError,
-			Harnesses: []capabilitydrift.HarnessReport{hr},
-		}
-		for _, f := range hr.Findings {
-			if f.Severity == capabilitydrift.SeverityError {
-				rep.ErrorCount++
-			} else if f.Severity == capabilitydrift.SeverityWarn {
-				rep.WarnCount++
-			}
-		}
-		rep.Healthy = rep.ErrorCount == 0
-	} else {
-		rep = capabilitydrift.ProbeAll(ctx, env)
+	_, cfg, _ := c.loadUpHomeAndConfig()
+	res := &providers.Resolver{Config: cfg}
+	rep, err := res.Drift(context.Background(), harness, false, c.childEnviron())
+	if err != nil {
+		_, _ = fmt.Fprintln(c.stderr, "curator: doctor:", err)
+		return exitFail
 	}
 
 	if jsonOut {
