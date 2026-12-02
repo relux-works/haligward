@@ -1,0 +1,394 @@
+package seatproxy
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/relux-works/haligward/internal/harnessregistry"
+)
+
+// SecretBinding holds the live host-RAM mapping between worthless opaque seat
+// macros and real upstream provider credentials. Real values live STRICTLY in
+// host RAM and are NEVER written to seat disk, logs, or non-allowlisted hosts.
+type SecretBinding struct {
+	mu sync.RWMutex
+
+	Profile harnessregistry.SeatProxyProfile
+
+	// Seat-visible worthless macros (safe for prompt-injected seat to read).
+	AccessMacro    string
+	RefreshMacro   string
+	AccountIDMacro string
+
+	// Host-RAM real credentials (NEVER persisted to seat or logged).
+	RealAccess    string
+	RealRefresh   string
+	RealAccountID string
+}
+
+// SnapshotReal returns the current host-RAM real secrets under read lock.
+func (b *SecretBinding) SnapshotReal() (access, refresh, accountID string) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.RealAccess, b.RealRefresh, b.RealAccountID
+}
+
+// UpdateReal atomically rotates host-RAM real secrets after an intercepted
+// upstream OAuth token refresh (seat continues holding only dummy macros).
+func (b *SecretBinding) UpdateReal(access, refresh, accountID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.TrimSpace(access) != "" {
+		b.RealAccess = strings.TrimSpace(access)
+	}
+	if strings.TrimSpace(refresh) != "" {
+		b.RealRefresh = strings.TrimSpace(refresh)
+	}
+	if strings.TrimSpace(accountID) != "" {
+		b.RealAccountID = strings.TrimSpace(accountID)
+	}
+}
+
+// AllRealSecrets returns all non-empty real credential strings currently held
+// in host RAM so the response scrubber can guarantee zero reflection back to
+// the seat.
+func (b *SecretBinding) AllRealSecrets() []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	var out []string
+	for _, s := range []string{b.RealAccess, b.RealRefresh} {
+		if len(s) >= 8 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// LoadOptions specifies where the host-side broker loads real credentials from
+// into host RAM (explicit 0600 files or env vars; NEVER reads macOS Keychain).
+type LoadOptions struct {
+	OperatorHome string
+	TokenFiles   map[string]string // profile.Name -> 0600 file path
+	LookupEnv    func(string) string
+}
+
+// LoadBindingForProfile reads real file/env credentials into host RAM (NEVER
+// touching macOS Keychain) and mints fresh per-run opaque dummy macros for the
+// seat. Returns (binding, true, nil) when real credentials were found, or
+// (nil, false, nil) when absent (so callers can emit a clear setup hint).
+func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions) (*SecretBinding, bool, error) {
+	lookupEnv := opts.LookupEnv
+	if lookupEnv == nil {
+		lookupEnv = os.Getenv
+	}
+	opHome := strings.TrimSpace(opts.OperatorHome)
+	if opHome == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			opHome = h
+		}
+	}
+
+	switch p.MacroKind {
+	case "token-env":
+		realTok, found, err := loadTokenEnvSecret(p, opts.TokenFiles[p.Name], lookupEnv)
+		if err != nil || !found {
+			return nil, found, err
+		}
+		tokHex, err := randomHex(20)
+		if err != nil {
+			return nil, false, err
+		}
+		return &SecretBinding{
+			Profile:     p,
+			AccessMacro: p.MacroPrefix + tokHex,
+			RealAccess:  realTok,
+		}, true, nil
+
+	case "jwt-auth-json":
+		if opHome == "" || p.OperatorCredRelPath == "" {
+			return nil, false, nil
+		}
+		srcPath := filepath.Join(opHome, filepath.FromSlash(p.OperatorCredRelPath))
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("seatproxy: reading %s: %w", srcPath, err)
+		}
+		var doc struct {
+			Tokens struct {
+				AccessToken  string `json:"access_token"`
+				RefreshToken string `json:"refresh_token"`
+				AccountID    string `json:"account_id"`
+			} `json:"tokens"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, false, fmt.Errorf("seatproxy: parsing %s: %w", srcPath, err)
+		}
+		if strings.TrimSpace(doc.Tokens.AccessToken) == "" {
+			return nil, false, nil
+		}
+		randID, err := randomHex(10)
+		if err != nil {
+			return nil, false, err
+		}
+		acctMacro := "acct_hwproxy_" + randID
+		dummyJWT, err := MintDummyJWT(p, acctMacro)
+		if err != nil {
+			return nil, false, err
+		}
+		refHex, err := randomHex(16)
+		if err != nil {
+			return nil, false, err
+		}
+		return &SecretBinding{
+			Profile:        p,
+			AccessMacro:    dummyJWT,
+			RefreshMacro:   p.MacroPrefix + "refresh_" + refHex,
+			AccountIDMacro: acctMacro,
+			RealAccess:     strings.TrimSpace(doc.Tokens.AccessToken),
+			RealRefresh:    strings.TrimSpace(doc.Tokens.RefreshToken),
+			RealAccountID:  strings.TrimSpace(doc.Tokens.AccountID),
+		}, true, nil
+
+	case "oauth-token-json":
+		if opHome == "" || p.OperatorCredRelPath == "" {
+			return nil, false, nil
+		}
+		srcPath := filepath.Join(opHome, filepath.FromSlash(p.OperatorCredRelPath))
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("seatproxy: reading %s: %w", srcPath, err)
+		}
+		var doc struct {
+			Token struct {
+				AccessToken  string `json:"access_token"`
+				RefreshToken string `json:"refresh_token"`
+			} `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			return nil, false, fmt.Errorf("seatproxy: parsing %s: %w", srcPath, err)
+		}
+		if strings.TrimSpace(doc.Token.AccessToken) == "" {
+			return nil, false, nil
+		}
+		accHex, err := randomHex(20)
+		if err != nil {
+			return nil, false, err
+		}
+		refHex, err := randomHex(20)
+		if err != nil {
+			return nil, false, err
+		}
+		return &SecretBinding{
+			Profile:      p,
+			AccessMacro:  p.MacroPrefix + accHex,
+			RefreshMacro: "1//HWPROXY_REFRESH_" + refHex,
+			RealAccess:   strings.TrimSpace(doc.Token.AccessToken),
+			RealRefresh:  strings.TrimSpace(doc.Token.RefreshToken),
+		}, true, nil
+
+	default:
+		return nil, false, fmt.Errorf("seatproxy: unsupported macro kind %q", p.MacroKind)
+	}
+}
+
+func loadTokenEnvSecret(p harnessregistry.SeatProxyProfile, tokenFile string, lookupEnv func(string) string) (string, bool, error) {
+	tf := strings.TrimSpace(tokenFile)
+	if tf != "" {
+		info, err := os.Lstat(tf)
+		if err != nil {
+			return "", false, fmt.Errorf("seatproxy: stat token file %s: %w", tf, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", false, fmt.Errorf("seatproxy: refusing non-regular or symlink token file %s", tf)
+		}
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			return "", false, fmt.Errorf("seatproxy: refusing overly permissive token file %s (mode %04o; want 0600); run: chmod 0600 %s", tf, perm, tf)
+		}
+		raw, err := os.ReadFile(tf)
+		if err != nil {
+			return "", false, err
+		}
+		tok := strings.TrimSpace(string(raw))
+		if tok == "" {
+			return "", false, fmt.Errorf("seatproxy: token file %s is empty", tf)
+		}
+		return tok, true, nil
+	}
+	if p.TokenEnvVar != "" {
+		if val := strings.TrimSpace(lookupEnv(p.TokenEnvVar)); val != "" {
+			return val, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// MintDummyJWT creates a validly structured, cryptographically worthless dummy
+// JWT with exp in year 2099 so local CLI parsers do not attempt premature local
+// expiry refresh. Contains ZERO real credentials.
+func MintDummyJWT(p harnessregistry.SeatProxyProfile, accountIDMacro string) (string, error) {
+	sigBytes, err := randomHex(24)
+	if err != nil {
+		return "", err
+	}
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	payloadObj := map[string]any{
+		"sub":   "hwproxy-dummy-seat",
+		"email": "seat@example.invalid",
+		"exp":   4070908800, // 2099-01-01T00:00:00Z
+	}
+	if p.JWTAuthClaimURL != "" {
+		claim := map[string]any{}
+		if p.JWTAccountIDField != "" {
+			claim[p.JWTAccountIDField] = accountIDMacro
+		}
+		if p.JWTPlanTypeField != "" {
+			claim[p.JWTPlanTypeField] = "pro"
+		}
+		payloadObj[p.JWTAuthClaimURL] = claim
+	}
+	payRaw, err := json.Marshal(payloadObj)
+	if err != nil {
+		return "", err
+	}
+	pay := base64.RawURLEncoding.EncodeToString(payRaw)
+	sig := base64.RawURLEncoding.EncodeToString([]byte("hwproxy-invalid-sig-" + sigBytes))
+	return hdr + "." + pay + "." + sig, nil
+}
+
+// MaterializeSeatMacroFiles writes ONLY worthless dummy macro files (and
+// optional non-secret onboarding companions) into seatDir for b. Real secrets
+// are NEVER written to disk.
+func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (map[string]string, error) {
+	p := b.Profile
+	harnessDir := filepath.Join(filepath.Clean(seatDir), p.Name)
+	if err := os.MkdirAll(harnessDir, 0o700); err != nil {
+		return nil, err
+	}
+	envOut := map[string]string{}
+	if p.HomeEnvVar != "" {
+		envOut[p.HomeEnvVar] = harnessDir
+	}
+	if p.AppDataEnvVar != "" {
+		appDir := filepath.Join(filepath.Clean(seatDir), p.Name+"-app-data")
+		if err := os.MkdirAll(appDir, 0o700); err != nil {
+			return nil, err
+		}
+		envOut[p.AppDataEnvVar] = appDir
+	}
+	for k, v := range p.ExtraSeatEnv {
+		envOut[k] = v
+	}
+
+	switch p.MacroKind {
+	case "token-env":
+		if p.TokenEnvVar != "" {
+			envOut[p.TokenEnvVar] = b.AccessMacro
+		}
+
+	case "jwt-auth-json":
+		if p.SeatCredRelPath != "" {
+			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCredRelPath))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				return nil, err
+			}
+			doc := map[string]any{
+				"tokens": map[string]any{
+					"id_token":      b.AccessMacro,
+					"access_token":  b.AccessMacro,
+					"refresh_token": b.RefreshMacro,
+					"account_id":    b.AccountIDMacro,
+				},
+				"last_refresh": time.Now().UTC().Format(time.RFC3339),
+			}
+			if p.AuthModeValue != "" {
+				doc["auth_mode"] = p.AuthModeValue
+			}
+			if p.APIKeyJSONField != "" {
+				doc[p.APIKeyJSONField] = nil
+			}
+			raw, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(dst, append(raw, '\n'), 0o600); err != nil {
+				return nil, err
+			}
+		}
+
+	case "oauth-token-json":
+		authMethod := p.OAuthAuthMethod
+		if authMethod == "" {
+			authMethod = "consumer"
+		}
+		doc := map[string]any{
+			"token": map[string]any{
+				"access_token":  b.AccessMacro,
+				"token_type":    "Bearer",
+				"refresh_token": b.RefreshMacro,
+				"expiry":        "2099-01-01T00:00:00Z",
+				"expires_in":    3599,
+			},
+			"auth_method":    authMethod,
+			"id_token_email": "seat@example.invalid",
+		}
+		raw, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		raw = append(raw, '\n')
+		if p.SeatCredRelPath != "" {
+			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCredRelPath))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(dst, raw, 0o600); err != nil {
+				return nil, err
+			}
+		}
+		if p.AppDataEnvVar != "" {
+			appDst := filepath.Join(filepath.Clean(seatDir), p.Name+"-app-data", filepath.Base(p.SeatCredRelPath))
+			if err := os.WriteFile(appDst, raw, 0o600); err != nil {
+				return nil, err
+			}
+		}
+		// Copy optional non-secret onboarding companion if present in operator home,
+		// or synthesize minimal completed onboarding flags so seat skips TUI prompt.
+		if p.SeatCompanionRel != "" {
+			compBytes := []byte(`{"onboardingComplete":true,"consumerOnboardingComplete":true}` + "\n")
+			if operatorHome != "" && p.CompanionRelPath != "" {
+				if srcRaw, rerr := os.ReadFile(filepath.Join(operatorHome, filepath.FromSlash(p.CompanionRelPath))); rerr == nil && len(srcRaw) > 0 {
+					compBytes = srcRaw
+				}
+			}
+			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCompanionRel))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err == nil {
+				_ = os.WriteFile(dst, compBytes, 0o600)
+			}
+		}
+	}
+
+	return envOut, nil
+}
+
+func randomHex(numBytes int) (string, error) {
+	b := make([]byte, numBytes)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}

@@ -1,0 +1,495 @@
+package seatproxy
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/relux-works/haligward/internal/harnessregistry"
+)
+
+// AuditEvent records one sanitized proxy decision. It MUST NEVER contain
+// secret values or raw authorization headers.
+type AuditEvent struct {
+	Timestamp time.Time `json:"timestamp"`
+	Mode      string    `json:"mode"` // "mode_a" | "mode_b" | "unix_auth"
+	Action    string    `json:"action"`
+	Harness   string    `json:"harness,omitempty"`
+	Method    string    `json:"method,omitempty"`
+	Host      string    `json:"host,omitempty"`
+	Path      string    `json:"path,omitempty"`
+	Injected  bool      `json:"injected"`
+	Status    int       `json:"status,omitempty"`
+}
+
+// BrokerConfig configures a host-side zero-secret credential-injecting proxy.
+type BrokerConfig struct {
+	Bindings []*SecretBinding
+	CA       *EphemeralCA
+
+	// BlockNonAllowlisted denies CONNECT requests to non-allowlisted hosts with
+	// HTTP 403 instead of transparent TCP passthrough.
+	BlockNonAllowlisted bool
+
+	// UpstreamDialContext optionally overrides upstream dialing (used by tests).
+	// When nil, defaults to standard OS net.Dialer (NO interface pinning, so all
+	// egress honors the host's active VPN/utun routing table).
+	UpstreamDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	// UpstreamTLSConfig optionally overrides upstream TLS verification (tests).
+	UpstreamTLSConfig *tls.Config
+
+	// AuditSink receives sanitized audit events when non-nil.
+	AuditSink func(AuditEvent)
+}
+
+// Broker runs Mode A (BASE_URL reverse proxy) and Mode B (selective HTTPS MITM
+// forward proxy with ephemeral CA + pure TCP passthrough on non-allowlisted
+// hosts). Real credentials exist strictly in host RAM inside Bindings.
+type Broker struct {
+	cfg         BrokerConfig
+	ca          *EphemeralCA
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	transport   *http.Transport
+	wsTransport *http.Transport
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	tcpSrv    *http.Server
+	tcpLn     net.Listener
+	unixSrv   *http.Server
+	unixLn    net.Listener
+	unixPath  string
+	events    []AuditEvent
+	closeOnce sync.Once
+}
+
+// NewBroker constructs a Broker holding real credentials strictly in RAM.
+func NewBroker(cfg BrokerConfig) (*Broker, error) {
+	ca := cfg.CA
+	if ca == nil {
+		var err error
+		ca, err = NewEphemeralCA()
+		if err != nil {
+			return nil, err
+		}
+	}
+	dialFn := cfg.UpstreamDialContext
+	if dialFn == nil {
+		// Default OS routing with zero interface pinning so host VPN/utun routing
+		// governs all upstream egress naturally.
+		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dialFn = d.DialContext
+	}
+	var tlsCfg *tls.Config
+	if cfg.UpstreamTLSConfig != nil {
+		tlsCfg = cfg.UpstreamTLSConfig.Clone()
+	}
+	h2Transport := &http.Transport{
+		DialContext:           dialFn,
+		TLSClientConfig:       tlsCfg,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          64,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		// Never chain onto ambient HTTPS_PROXY from host env (prevents loops).
+		Proxy: nil,
+	}
+	var wsTLS *tls.Config
+	if tlsCfg != nil {
+		wsTLS = tlsCfg.Clone()
+	}
+	wsTransport := &http.Transport{
+		DialContext:           dialFn,
+		TLSClientConfig:       wsTLS,
+		ForceAttemptHTTP2:     false,
+		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxIdleConns:          16,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		Proxy:                 nil,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Broker{
+		cfg:         cfg,
+		ca:          ca,
+		dialContext: dialFn,
+		transport:   h2Transport,
+		wsTransport: wsTransport,
+		ctx:         ctx,
+		cancel:      cancel,
+	}, nil
+}
+
+// CA returns the ephemeral local root CA used for selective Mode B MITM.
+func (b *Broker) CA() *EphemeralCA { return b.ca }
+
+// StartTCP starts listening on loopback addr (e.g. "127.0.0.1:0") and returns
+// the bound TCP address string.
+func (b *Broker) StartTCP(addr string) (string, error) {
+	if strings.TrimSpace(addr) == "" {
+		addr = "127.0.0.1:0"
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", fmt.Errorf("seatproxy: listen tcp %s: %w", addr, err)
+	}
+	srv := &http.Server{
+		Handler:           b,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	b.mu.Lock()
+	b.tcpLn = ln
+	b.tcpSrv = srv
+	b.mu.Unlock()
+
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+	return ln.Addr().String(), nil
+}
+
+// StartUnix starts a per-seat Unix domain socket listener enforcing kernel peer
+// UID verification (LOCAL_PEERCRED / SO_PEERCRED) on every accepted connection.
+func (b *Broker) StartUnix(sockPath string, allowedUID uint32, mode os.FileMode) error {
+	clean := strings.TrimSpace(sockPath)
+	if clean == "" {
+		return fmt.Errorf("seatproxy: unix socket path required")
+	}
+	if mode == 0 {
+		mode = 0o660
+	}
+	_ = os.Remove(clean)
+	rawLn, err := net.Listen("unix", clean)
+	if err != nil {
+		return fmt.Errorf("seatproxy: listen unix %s: %w", clean, err)
+	}
+	if err := os.Chmod(clean, mode); err != nil {
+		_ = rawLn.Close()
+		_ = os.Remove(clean)
+		return fmt.Errorf("seatproxy: chmod unix %s: %w", clean, err)
+	}
+	authLn := &peerAuthListener{
+		Listener:   rawLn,
+		allowedUID: allowedUID,
+		broker:     b,
+	}
+	srv := &http.Server{
+		Handler:           b,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	b.mu.Lock()
+	b.unixLn = authLn
+	b.unixSrv = srv
+	b.unixPath = clean
+	b.mu.Unlock()
+
+	go func() {
+		_ = srv.Serve(authLn)
+	}()
+	return nil
+}
+
+// Close shuts down all listeners and active proxy transports cleanly.
+func (b *Broker) Close() error {
+	var firstErr error
+	b.closeOnce.Do(func() {
+		b.cancel()
+		b.mu.Lock()
+		tcpSrv, unixSrv := b.tcpSrv, b.unixSrv
+		unixPath := b.unixPath
+		b.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if tcpSrv != nil {
+			if err := tcpSrv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				firstErr = err
+			}
+		}
+		if unixSrv != nil {
+			if err := unixSrv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if unixPath != "" {
+			_ = os.Remove(unixPath)
+		}
+		b.transport.CloseIdleConnections()
+		b.wsTransport.CloseIdleConnections()
+	})
+	return firstErr
+}
+
+// AuditEvents returns a copy of recorded sanitized audit events.
+func (b *Broker) AuditEvents() []AuditEvent {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]AuditEvent, len(b.events))
+	copy(out, b.events)
+	return out
+}
+
+func (b *Broker) recordAudit(ev AuditEvent) {
+	ev.Timestamp = time.Now().UTC()
+	b.mu.Lock()
+	b.events = append(b.events, ev)
+	sink := b.cfg.AuditSink
+	b.mu.Unlock()
+	if sink != nil {
+		sink(ev)
+	}
+}
+
+func (b *Broker) allRealSecrets() []string {
+	var out []string
+	for _, bind := range b.cfg.Bindings {
+		out = append(out, bind.AllRealSecrets()...)
+	}
+	return out
+}
+
+// ServeHTTP dispatches Mode B CONNECT tunnels and Mode A BASE_URL reverse-proxy
+// requests.
+func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodConnect {
+		b.handleConnect(w, r)
+		return
+	}
+	if r.URL.Path == "/healthz" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte("ok\n"))
+		return
+	}
+	if bind, upstream, restPath, ok := b.matchModeA(r.URL.Path); ok {
+		b.handleModeA(w, r, bind, upstream, restPath)
+		return
+	}
+	http.Error(w, "haligward_proxy_unknown_route", http.StatusNotFound)
+}
+
+func (b *Broker) matchModeA(reqPath string) (*SecretBinding, *url.URL, string, bool) {
+	for _, bind := range b.cfg.Bindings {
+		p := bind.Profile
+		if !p.ModeASupported || p.ModeAMount == "" || p.ModeAUpstream == "" {
+			continue
+		}
+		mount := strings.TrimRight(p.ModeAMount, "/")
+		if reqPath == mount || strings.HasPrefix(reqPath, mount+"/") {
+			u, err := url.Parse(p.ModeAUpstream)
+			if err != nil {
+				continue
+			}
+			rest := strings.TrimPrefix(reqPath, mount)
+			if rest == "" {
+				rest = "/"
+			}
+			return bind, u, rest, true
+		}
+	}
+	return nil, nil, "", false
+}
+
+func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *SecretBinding, upstream *url.URL, restPath string) {
+	injected := false
+	rp := &httputil.ReverseProxy{
+		Transport:     b.selectTransport(r),
+		FlushInterval: -1, // Streaming SSE safe (zero buffering)
+		Director: func(req *http.Request) {
+			req.URL.Scheme = upstream.Scheme
+			req.URL.Host = upstream.Host
+			req.URL.Path = restPath
+			req.URL.RawPath = ""
+			req.Host = upstream.Host
+			if substituteHeaders(req.Header, bind) {
+				injected = true
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			b.scrubResponse(resp)
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_a",
+				Action:   "proxy_request",
+				Harness:  bind.Profile.Name,
+				Method:   r.Method,
+				Host:     upstream.Host,
+				Path:     restPath,
+				Injected: injected,
+				Status:   resp.StatusCode,
+			})
+			return nil
+		},
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_a",
+				Action:   "upstream_error",
+				Harness:  bind.Profile.Name,
+				Method:   req.Method,
+				Host:     upstream.Host,
+				Path:     restPath,
+				Injected: injected,
+				Status:   http.StatusBadGateway,
+			})
+			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (b *Broker) selectTransport(r *http.Request) http.RoundTripper {
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return b.wsTransport
+	}
+	return b.transport
+}
+
+func (b *Broker) scrubResponse(resp *http.Response) {
+	secrets := b.allRealSecrets()
+	if len(secrets) == 0 {
+		return
+	}
+	scrubHeaders(resp.Header, secrets)
+	if resp.Body == nil || resp.Body == http.NoBody {
+		return
+	}
+	ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
+	if ce == "" || ce == "identity" {
+		resp.Body = newSecretScrubReader(resp.Body, secrets)
+		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+			resp.ContentLength = -1
+			resp.Header.Del("Content-Length")
+		}
+	}
+}
+
+// substituteHeaders replaces worthless seat macros in allowlisted request
+// headers with real host-RAM credentials strictly in place.
+func substituteHeaders(h http.Header, bind *SecretBinding) bool {
+	realAccess, _, realAcct := bind.SnapshotReal()
+	injected := false
+	if bind.AccessMacro != "" && realAccess != "" {
+		for _, hdrName := range bind.Profile.HeaderNames {
+			vals := h.Values(hdrName)
+			if len(vals) == 0 {
+				continue
+			}
+			changed := false
+			updated := make([]string, len(vals))
+			for i, v := range vals {
+				if strings.Contains(v, bind.AccessMacro) {
+					updated[i] = strings.ReplaceAll(v, bind.AccessMacro, realAccess)
+					changed = true
+				} else {
+					updated[i] = v
+				}
+			}
+			if changed {
+				h.Del(hdrName)
+				for _, v := range updated {
+					h.Add(hdrName, v)
+				}
+				injected = true
+			}
+		}
+	}
+	if bind.Profile.AccountIDHeader != "" && bind.AccountIDMacro != "" && realAcct != "" {
+		vals := h.Values(bind.Profile.AccountIDHeader)
+		if len(vals) > 0 {
+			changed := false
+			updated := make([]string, len(vals))
+			for i, v := range vals {
+				if strings.Contains(v, bind.AccountIDMacro) {
+					updated[i] = strings.ReplaceAll(v, bind.AccountIDMacro, realAcct)
+					changed = true
+				} else {
+					updated[i] = v
+				}
+			}
+			if changed {
+				h.Del(bind.Profile.AccountIDHeader)
+				for _, v := range updated {
+					h.Add(bind.Profile.AccountIDHeader, v)
+				}
+				injected = true
+			}
+		}
+	}
+	return injected
+}
+
+func ruleMatchesHost(rules []harnessregistry.ProxyAllowRule, host string) bool {
+	for _, r := range rules {
+		if strings.EqualFold(r.Host, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleMatchesHostPath(rules []harnessregistry.ProxyAllowRule, host, reqPath string) bool {
+	// Reject path traversal attempts before checking prefix allowlists.
+	if strings.Contains(reqPath, "..") {
+		return false
+	}
+	cleanPath := path.Clean("/" + reqPath)
+	for _, r := range rules {
+		if !strings.EqualFold(r.Host, host) {
+			continue
+		}
+		if len(r.PathPrefixes) == 0 {
+			return true
+		}
+		for _, prefix := range r.PathPrefixes {
+			if strings.HasPrefix(cleanPath, prefix) || strings.HasPrefix(reqPath, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type peerAuthListener struct {
+	net.Listener
+	allowedUID uint32
+	broker     *Broker
+}
+
+func (l *peerAuthListener) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		uc, ok := conn.(*net.UnixConn)
+		if !ok {
+			_ = conn.Close()
+			continue
+		}
+		uid, perr := peerUID(uc)
+		if perr != nil || uid != l.allowedUID {
+			l.broker.recordAudit(AuditEvent{
+				Mode:   "unix_auth",
+				Action: "peer_uid_denied",
+				Status: http.StatusForbidden,
+			})
+			_ = conn.Close()
+			continue
+		}
+		return conn, nil
+	}
+}

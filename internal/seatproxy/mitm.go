@@ -1,0 +1,465 @@
+package seatproxy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	maxRefreshReqBytes  = 256 * 1024
+	maxRefreshRespBytes = 1024 * 1024
+)
+
+func (b *Broker) isMITMHost(host string) bool {
+	for _, bind := range b.cfg.Bindings {
+		if ruleMatchesHost(bind.Profile.AllowRules, host) || ruleMatchesHost(bind.Profile.RefreshHosts, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *Broker) matchAllowBinding(host, reqPath string) (*SecretBinding, bool) {
+	for _, bind := range b.cfg.Bindings {
+		if ruleMatchesHostPath(bind.Profile.AllowRules, host, reqPath) {
+			return bind, true
+		}
+	}
+	return nil, false
+}
+
+func (b *Broker) matchRefreshBinding(host, reqPath string) (*SecretBinding, bool) {
+	for _, bind := range b.cfg.Bindings {
+		if ruleMatchesHostPath(bind.Profile.RefreshHosts, host, reqPath) {
+			return bind, true
+		}
+	}
+	return nil, false
+}
+
+func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request) {
+	host, port := splitHostPortDefault(r.Host, "443")
+	if host == "" {
+		http.Error(w, "haligward_proxy_bad_authority", http.StatusBadRequest)
+		return
+	}
+	if !b.isMITMHost(host) {
+		if b.cfg.BlockNonAllowlisted {
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   "connect_denied",
+				Method:   http.MethodConnect,
+				Host:     host,
+				Injected: false,
+				Status:   http.StatusForbidden,
+			})
+			http.Error(w, "haligward_proxy_host_denied", http.StatusForbidden)
+			return
+		}
+		b.handleConnectPassthrough(w, r, host, port)
+		return
+	}
+	b.handleConnectMITM(w, r, host, port)
+}
+
+// handleConnectPassthrough relays raw TCP bytes directly to non-allowlisted
+// hosts with ZERO TLS interception, ZERO cert minting, and ZERO secret
+// substitution.
+func (b *Broker) handleConnectPassthrough(w http.ResponseWriter, r *http.Request, host, port string) {
+	upstreamConn, err := b.dialContext(r.Context(), "tcp", net.JoinHostPort(host, port))
+	if err != nil {
+		b.recordAudit(AuditEvent{
+			Mode:     "mode_b",
+			Action:   "connect_passthrough_error",
+			Method:   http.MethodConnect,
+			Host:     host,
+			Injected: false,
+			Status:   http.StatusBadGateway,
+		})
+		http.Error(w, "haligward_proxy_dial_failed", http.StatusBadGateway)
+		return
+	}
+	defer upstreamConn.Close()
+
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "haligward_proxy_hijack_unsupported", http.StatusInternalServerError)
+		return
+	}
+	clientConn, bufrw, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	defer clientConn.Close()
+
+	if _, err := clientConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		return
+	}
+	b.recordAudit(AuditEvent{
+		Mode:     "mode_b",
+		Action:   "connect_passthrough",
+		Method:   http.MethodConnect,
+		Host:     host,
+		Injected: false,
+		Status:   http.StatusOK,
+	})
+
+	wrappedClient := wrapBufferedConn(clientConn, bufrw)
+	stopCancel := context.AfterFunc(b.ctx, func() {
+		_ = clientConn.Close()
+		_ = upstreamConn.Close()
+	})
+	defer stopCancel()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(upstreamConn, wrappedClient)
+		closeWrite(upstreamConn)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(wrappedClient, upstreamConn)
+		closeWrite(clientConn)
+	}()
+	wg.Wait()
+}
+
+// handleConnectMITM selectively intercepts TLS strictly for allowlisted
+// provider hosts and OAuth refresh hosts, supporting HTTP/2, HTTP/1.1, SSE,
+// and WebSocket upgrades.
+func (b *Broker) handleConnectMITM(w http.ResponseWriter, r *http.Request, host, port string) {
+	leaf, err := b.ca.LeafCert(host)
+	if err != nil {
+		http.Error(w, "haligward_proxy_cert_error", http.StatusInternalServerError)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "haligward_proxy_hijack_unsupported", http.StatusInternalServerError)
+		return
+	}
+	rawConn, bufrw, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	if _, err := rawConn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		_ = rawConn.Close()
+		return
+	}
+
+	authority := host
+	if port != "" && port != "443" {
+		authority = net.JoinHostPort(host, port)
+	}
+	done := make(chan struct{})
+	conn := &notifyCloseConn{Conn: wrapBufferedConn(rawConn, bufrw), done: done}
+	stopCancel := context.AfterFunc(b.ctx, func() {
+		_ = conn.Close()
+	})
+	defer stopCancel()
+	ln := &singleConnListener{conn: conn, done: done, ctx: b.ctx}
+
+	var protos http.Protocols
+	protos.SetHTTP1(true)
+	protos.SetHTTP2(true)
+
+	srv := &http.Server{
+		Handler:           http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) { b.handleMITMRequest(rw, req, host, authority) }),
+		ReadHeaderTimeout: 30 * time.Second,
+		Protocols:         &protos,
+		TLSConfig: &tls.Config{
+			Certificates: []tls.Certificate{*leaf},
+			NextProtos:   []string{"h2", "http/1.1"},
+			MinVersion:   tls.VersionTLS12,
+		},
+	}
+	_ = srv.ServeTLS(ln, "", "")
+}
+
+func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host, authority string) {
+	// 1. Intercept OAuth refresh token exchanges strictly in host RAM.
+	if r.Method == http.MethodPost {
+		if bind, ok := b.matchRefreshBinding(host, r.URL.Path); ok {
+			b.handleRefreshIntercept(w, r, bind, host, authority)
+			return
+		}
+	}
+
+	// 2. Allowlisted provider API route -> inject real secret strictly in RAM.
+	bind, allowed := b.matchAllowBinding(host, r.URL.Path)
+	injected := false
+	rp := &httputil.ReverseProxy{
+		Transport:     b.selectTransport(r),
+		FlushInterval: -1, // Streaming SSE + H2 safe
+		Director: func(req *http.Request) {
+			req.URL.Scheme = "https"
+			req.URL.Host = authority
+			req.Host = authority
+			if allowed && bind != nil {
+				if substituteHeaders(req.Header, bind) {
+					injected = true
+				}
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			b.scrubResponse(resp)
+			action := "mitm_forward"
+			harnessName := ""
+			if allowed && bind != nil {
+				harnessName = bind.Profile.Name
+			} else {
+				action = "path_not_allowlisted"
+			}
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   action,
+				Harness:  harnessName,
+				Method:   r.Method,
+				Host:     host,
+				Path:     r.URL.Path,
+				Injected: injected,
+				Status:   resp.StatusCode,
+			})
+			return nil
+		},
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			harnessName := ""
+			if bind != nil {
+				harnessName = bind.Profile.Name
+			}
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   "upstream_error",
+				Harness:  harnessName,
+				Method:   req.Method,
+				Host:     host,
+				Path:     req.URL.Path,
+				Injected: injected,
+				Status:   http.StatusBadGateway,
+			})
+			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (b *Broker) handleRefreshIntercept(w http.ResponseWriter, r *http.Request, bind *SecretBinding, host, authority string) {
+	bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, maxRefreshReqBytes))
+	if err != nil {
+		http.Error(w, "haligward_proxy_read_error", http.StatusBadRequest)
+		return
+	}
+	_, realRefresh, _ := bind.SnapshotReal()
+	injected := false
+	outBody := bodyBytes
+	if bind.RefreshMacro != "" && realRefresh != "" {
+		escMacro := url.QueryEscape(bind.RefreshMacro)
+		escReal := url.QueryEscape(realRefresh)
+		if bytes.Contains(outBody, []byte(escMacro)) {
+			outBody = bytes.ReplaceAll(outBody, []byte(escMacro), []byte(escReal))
+			injected = true
+		}
+		if bytes.Contains(outBody, []byte(bind.RefreshMacro)) {
+			outBody = bytes.ReplaceAll(outBody, []byte(bind.RefreshMacro), []byte(realRefresh))
+			injected = true
+		}
+	}
+
+	targetURL := &url.URL{
+		Scheme:   "https",
+		Host:     authority,
+		Path:     r.URL.Path,
+		RawQuery: r.URL.RawQuery,
+	}
+	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, targetURL.String(), bytes.NewReader(outBody))
+	if err != nil {
+		http.Error(w, "haligward_proxy_request_error", http.StatusInternalServerError)
+		return
+	}
+	outReq.Header = r.Header.Clone()
+	outReq.Header.Del("Accept-Encoding")
+	outReq.Header.Del("Content-Length")
+	outReq.ContentLength = int64(len(outBody))
+	outReq.Host = authority
+
+	resp, err := b.transport.RoundTrip(outReq)
+	if err != nil {
+		b.recordAudit(AuditEvent{
+			Mode:     "mode_b",
+			Action:   "oauth_refresh_error",
+			Harness:  bind.Profile.Name,
+			Method:   r.Method,
+			Host:     host,
+			Path:     r.URL.Path,
+			Injected: injected,
+			Status:   http.StatusBadGateway,
+		})
+		http.Error(w, "haligward_proxy_upstream_error", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxRefreshRespBytes))
+	if err != nil {
+		http.Error(w, "haligward_proxy_upstream_read_error", http.StatusBadGateway)
+		return
+	}
+
+	if injected && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		var payload map[string]any
+		if jerr := json.Unmarshal(respBody, &payload); jerr == nil {
+			newAccess, _ := payload["access_token"].(string)
+			newRefresh, _ := payload["refresh_token"].(string)
+			if newAccess != "" || newRefresh != "" {
+				bind.UpdateReal(newAccess, newRefresh, "")
+				if newAccess != "" {
+					payload["access_token"] = bind.AccessMacro
+				}
+				if newRefresh != "" {
+					payload["refresh_token"] = bind.RefreshMacro
+				}
+				if _, hasID := payload["id_token"]; hasID {
+					payload["id_token"] = bind.AccessMacro
+				}
+				if rewritten, merr := json.Marshal(payload); merr == nil {
+					respBody = rewritten
+				}
+			}
+		}
+	}
+
+	secrets := b.allRealSecrets()
+	respHeaders := resp.Header.Clone()
+	scrubHeaders(respHeaders, secrets)
+	respBody, _ = scrubBytes(respBody, secrets)
+	respHeaders.Del("Content-Length")
+	respHeaders.Del("Content-Encoding")
+
+	for k, vals := range respHeaders {
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = w.Write(respBody)
+
+	b.recordAudit(AuditEvent{
+		Mode:     "mode_b",
+		Action:   "oauth_refresh_intercepted",
+		Harness:  bind.Profile.Name,
+		Method:   r.Method,
+		Host:     host,
+		Path:     r.URL.Path,
+		Injected: injected,
+		Status:   resp.StatusCode,
+	})
+}
+
+func splitHostPortDefault(authority, defaultPort string) (string, string) {
+	authority = strings.TrimSpace(authority)
+	if authority == "" {
+		return "", ""
+	}
+	h, p, err := net.SplitHostPort(authority)
+	if err != nil {
+		return strings.ToLower(strings.Trim(authority, "[]")), defaultPort
+	}
+	return strings.ToLower(strings.TrimSpace(h)), strings.TrimSpace(p)
+}
+
+func closeWrite(c net.Conn) {
+	type halfCloser interface{ CloseWrite() error }
+	if hc, ok := c.(halfCloser); ok {
+		_ = hc.CloseWrite()
+	}
+}
+
+func wrapBufferedConn(conn net.Conn, bufrw *bufio.ReadWriter) net.Conn {
+	if bufrw == nil || bufrw.Reader.Buffered() == 0 {
+		return conn
+	}
+	return &bufferedConn{Conn: conn, r: bufrw.Reader}
+}
+
+type bufferedConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.r.Read(p)
+}
+
+type notifyCloseConn struct {
+	net.Conn
+	once sync.Once
+	done chan struct{}
+}
+
+func (c *notifyCloseConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { close(c.done) })
+	return err
+}
+
+type singleConnListener struct {
+	mu      sync.Mutex
+	yielded bool
+	closed  bool
+	conn    net.Conn
+	done    <-chan struct{}
+	ctx     interface{ Done() <-chan struct{} }
+}
+
+func (l *singleConnListener) Accept() (net.Conn, error) {
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil, net.ErrClosed
+	}
+	if !l.yielded {
+		l.yielded = true
+		c := l.conn
+		l.mu.Unlock()
+		return c, nil
+	}
+	l.mu.Unlock()
+
+	select {
+	case <-l.done:
+	case <-l.ctx.Done():
+	}
+	return nil, net.ErrClosed
+}
+
+func (l *singleConnListener) Close() error {
+	l.mu.Lock()
+	l.closed = true
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *singleConnListener) Addr() net.Addr {
+	if l.conn != nil {
+		return l.conn.LocalAddr()
+	}
+	return dummyAddr{}
+}
+
+type dummyAddr struct{}
+
+func (dummyAddr) Network() string { return "tcp" }
+func (dummyAddr) String() string  { return "127.0.0.1:0" }
