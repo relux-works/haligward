@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/relux-works/haligward/internal/harnessregistry"
 	"github.com/relux-works/haligward/internal/seatplugins"
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
@@ -24,6 +25,7 @@ Usage:
   haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
   haligward-seat verify (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
+  haligward-seat sync-auth (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--<harness>-token-file <0600-path>] [--apply] [--json]
   haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
   haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
   haligward-seat login (--config seat.json | --user <name>) --harness <name> [--home <path>] [--exec-mode sudo|asuser] [--interactive-sudo] [--dry-run] [--json]
@@ -52,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runVerify(args[1:], stdout, stderr)
 	case "sync-bins":
 		return runSyncBins(args[1:], stdout, stderr)
+	case "sync-auth":
+		return runSyncAuth(args[1:], stdout, stderr)
 	case "delete", "destroy":
 		return runDestroy(args[1:], stdout, stderr)
 	case "plan":
@@ -367,6 +371,79 @@ func runSyncBins(args []string, stdout, stderr io.Writer) int {
 		return writeJSON(stdout, stderr, rep)
 	}
 	_, _ = fmt.Fprint(stdout, seatprobe.RenderSyncBinsReport(rep))
+	return 0
+}
+
+func runSyncAuth(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("sync-auth", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, user, home, operatorHome, harnessesCSV string
+	var apply, jsonOut bool
+	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&home, "home", "", "expected seat home directory")
+	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory (defaults to SUDO_USER or current home)")
+	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to config or registered Step-0 matrix)")
+	fs.BoolVar(&apply, "apply", false, "write 0600 seat-owned auth files (dry-run by default; requires sudo/root)")
+	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
+
+	// Register per-harness optional 0600 token-file flags dynamically from
+	// harnessregistry so harness identifiers stay inside the registry owner.
+	tokenFlagPtrs := map[string]*string{}
+	for _, t := range harnessregistry.DefaultSeatProbeTargets() {
+		if t.AuthSync.TokenFileFlag != "" {
+			var v string
+			fs.StringVar(&v, t.AuthSync.TokenFileFlag, "", fmt.Sprintf("optional 0600 token file for %s (never reads Keychain)", t.Name))
+			tokenFlagPtrs[t.Name] = &v
+		}
+	}
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: sync-auth accepts flags only")
+		return 2
+	}
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, harnessesCSV)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	tokenFiles := map[string]string{}
+	for name, ptr := range tokenFlagPtrs {
+		if p := strings.TrimSpace(*ptr); p != "" {
+			tokenFiles[name] = p
+		}
+	}
+	rep, err := seatprobe.SyncAuth(seatprobe.SyncAuthOptions{
+		User:         cfg.User,
+		ConfigPath:   configPath,
+		SeatHome:     cfg.Home,
+		OperatorHome: operatorHome,
+		Harnesses:    cfg.Harnesses,
+		TokenFiles:   tokenFiles,
+		Apply:        apply,
+	})
+	if err != nil {
+		if len(rep.Harnesses) > 0 {
+			if jsonOut {
+				_ = writeJSON(stdout, stderr, rep)
+			} else {
+				_, _ = fmt.Fprint(stdout, seatprobe.RenderSyncAuthReport(rep))
+			}
+			return 1
+		}
+		_, _ = fmt.Fprintln(stderr, err)
+		if errors.Is(err, seatprobe.ErrSeatUserNotFound) || apply {
+			return 1
+		}
+		return 2
+	}
+	if jsonOut {
+		return writeJSON(stdout, stderr, rep)
+	}
+	_, _ = fmt.Fprint(stdout, seatprobe.RenderSyncAuthReport(rep))
 	return 0
 }
 

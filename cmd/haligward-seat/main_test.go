@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -182,5 +183,37 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	errBuf.Reset()
 	if code := run([]string{"login", "--config", plugCfgPath, "--harness", "codex"}, &out, &errBuf); code != 1 {
 		t.Fatalf("expected live login on nonexistent seat to fail closed (exit 1), got %d (err=%s)", code, errBuf.String())
+	}
+
+	// 10. sync-auth subcommand: dry-run JSON/text with --claude-token-file + hint when absent.
+	opHome := filepath.Join(t.TempDir(), "op")
+	_ = os.MkdirAll(filepath.Join(opHome, ".codex"), 0o700)
+	_ = os.WriteFile(filepath.Join(opHome, ".codex", "auth.json"), []byte(`{"token":"secret"}`), 0o600)
+	tokPath := filepath.Join(t.TempDir(), "claude.tok")
+	_ = os.WriteFile(tokPath, []byte("sk-ant-oat01-CLITESTSECRETTOKEN123456\n"), 0o600)
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"sync-auth", "--config", cfgPath, "--operator-home", opHome, "--claude-token-file", tokPath, "--json"}, &out, &errBuf); code != 0 {
+		t.Fatalf("sync-auth dry-run --json exit=%d stderr=%s", code, errBuf.String())
+	}
+	if strings.Contains(out.String(), "sk-ant-oat01-CLITESTSECRETTOKEN123456") {
+		t.Fatalf("sync-auth CLI leaked token into JSON stdout!")
+	}
+	var syncAuthRep seatprobe.SyncAuthReport
+	if err := json.Unmarshal(out.Bytes(), &syncAuthRep); err != nil || syncAuthRep.Applied || !syncAuthRep.OK || len(syncAuthRep.Harnesses) != 3 {
+		t.Fatalf("unexpected sync-auth report: err=%v rep=%+v raw=%s", err, syncAuthRep, out.String())
+	}
+	if syncAuthRep.Harnesses[1].Status != "planned" {
+		t.Fatalf("expected claude planned with --claude-token-file, got %+v", syncAuthRep.Harnesses[1])
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"sync-auth", "--config", cfgPath, "--operator-home", opHome}, &out, &errBuf); code != 0 {
+		t.Fatalf("sync-auth dry-run without token exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "claude setup-token") || !strings.Contains(out.String(), "--claude-token-file") {
+		t.Fatalf("expected setup-token hint in sync-auth text output:\n%s", out.String())
 	}
 }

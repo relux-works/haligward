@@ -246,6 +246,10 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			isoEnv[t.AppDataEnvVar] = appDataDir
 			extraEnv = append(extraEnv, t.AppDataEnvVar+"="+appDataDir)
 		}
+		for k, v := range t.ExtraEnv {
+			isoEnv[k] = v
+			extraEnv = append(extraEnv, k+"="+v)
+		}
 		sort.Strings(extraEnv)
 
 		prefixArgs := []string{}
@@ -343,8 +347,35 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			continue
 		}
 
-		// 4. Auth/status probe.
-		authSpec, authRes, _ := runAsSeat(extraEnv, hr.BinaryPath, authArgs)
+		// 4. Auth/status probe (if a 0600 seat token file is present, export its
+		// token inside the seat shell without ever exposing secret bytes in argv).
+		seatTokenFile := ""
+		if t.AuthSync.SeatTokenRelPath != "" && t.AuthSync.TokenEnvVar != "" {
+			wantTok := filepath.Join(isoHome, filepath.FromSlash(t.AuthSync.SeatTokenRelPath))
+			for _, found := range foundFiles {
+				if found == wantTok {
+					seatTokenFile = wantTok
+					hr.IsolatedEnv[t.AuthSync.TokenEnvVar] = "<file:" + wantTok + ">"
+					break
+				}
+			}
+		}
+		runHarnessCmd := func(args []string) (ExecSpec, ExecResult, error) {
+			if seatTokenFile != "" {
+				wrapArgs := append([]string{
+					"-c",
+					`tf="$1"; ev="$2"; shift 2; if [ -s "$tf" ]; then tok="$(tr -d '\r\n' < "$tf")"; export "$ev=$tok"; fi; exec "$@"`,
+					"_",
+					seatTokenFile,
+					t.AuthSync.TokenEnvVar,
+					hr.BinaryPath,
+				}, args...)
+				return runAsSeat(extraEnv, "/bin/sh", wrapArgs)
+			}
+			return runAsSeat(extraEnv, hr.BinaryPath, args)
+		}
+
+		authSpec, authRes, _ := runHarnessCmd(authArgs)
 		authCombined := strings.TrimSpace(authRes.Stdout + "\n" + authRes.Stderr)
 		hr.AuthProbe = &CommandProbe{
 			Command:    append([]string{authSpec.Binary}, authSpec.Args...),
@@ -357,7 +388,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		combinedAll := authCombined
 		callExit := authRes.ExitCode
 		if !opts.SkipCall && len(t.MinimalCallArgs) > 0 {
-			callSpec, callRes, _ := runAsSeat(extraEnv, hr.BinaryPath, callArgs)
+			callSpec, callRes, _ := runHarnessCmd(callArgs)
 			callCombined := strings.TrimSpace(callRes.Stdout + "\n" + callRes.Stderr)
 			combinedAll += "\n" + callCombined
 			callExit = callRes.ExitCode

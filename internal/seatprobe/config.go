@@ -127,6 +127,7 @@ type UserAccount struct {
 	Exists   bool
 	Username string
 	UID      int
+	GID      int
 	HomeDir  string
 }
 
@@ -164,10 +165,12 @@ func defaultLookupUser(name string) UserAccount {
 		return UserAccount{Exists: false, Username: name}
 	}
 	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
 	return UserAccount{
 		Exists:   true,
 		Username: u.Username,
 		UID:      uid,
+		GID:      gid,
 		HomeDir:  u.HomeDir,
 	}
 }

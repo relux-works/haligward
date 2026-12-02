@@ -609,3 +609,72 @@ func TestRunLoginHarnessesDryRunLiveAndFailClosed(t *testing.T) {
 		t.Fatalf("expected sync-bins hint error, got err=%v code=%d", err, code)
 	}
 }
+
+func TestProbeSyncedAuthClaudeTokenFileAndAgyFileStorage(t *testing.T) {
+	outDir := t.TempDir()
+	claudeSecret := "sk-ant-oat01-SUPERSECRETCLAUDEOAUTH999999"
+	runner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			joined := strings.Join(spec.Args, " ")
+			switch {
+			case strings.Contains(joined, `command -v "$1"`):
+				bin := spec.Args[len(spec.Args)-1]
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "/opt/haligward/bin/" + bin + "\n"}
+			case strings.Contains(joined, `mkdir -p "$d" && chmod 0700 "$d"`):
+				return seatprobe.ExecResult{ExitCode: 0}
+			case strings.HasSuffix(joined, " --version"):
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "2.1.333\n"}
+			case strings.Contains(joined, `test -s "$1"`):
+				if strings.Contains(joined, "/claude/.oauth-token") || strings.Contains(joined, "antigravity-oauth-token") {
+					return seatprobe.ExecResult{ExitCode: 0}
+				}
+				return seatprobe.ExecResult{ExitCode: 1}
+			case strings.Contains(joined, "/opt/haligward/bin/claude"):
+				// Echo a redacted-test secret in stderr to confirm RedactSecrets scrubs sk-ant-oat01-* too.
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "OK\n", Stderr: "debug token=" + claudeSecret}
+			case strings.Contains(joined, "/opt/haligward/bin/agy"):
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "OK\n"}
+			default:
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "OK\n"}
+			}
+		},
+	}
+
+	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+		User:      "fleettest",
+		SeatHome:  "/Users/fleettest",
+		Harnesses: []string{"claude", "agy"},
+		OutDir:    outDir,
+		Runner:    runner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunProbe err = %v", err)
+	}
+	cl := rep.Harnesses[0]
+	if cl.Status != "ok" || cl.CredentialStorage != "file-backed" {
+		t.Fatalf("expected claude ok + file-backed, got %+v", cl)
+	}
+	if cl.IsolatedEnv["CLAUDE_CODE_OAUTH_TOKEN"] != "<file:/Users/fleettest/.haligward-seat/claude/.oauth-token>" {
+		t.Fatalf("expected redacted token-file reference in IsolatedEnv, got %+v", cl.IsolatedEnv)
+	}
+	if cl.CallProbe == nil || !strings.Contains(strings.Join(cl.CallProbe.Command, " "), "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(strings.Join(cl.CallProbe.Command, " "), "/Users/fleettest/.haligward-seat/claude/.oauth-token") {
+		t.Fatalf("expected seat-side token loader wrapper in claude CallProbe: %+v", cl.CallProbe)
+	}
+
+	ag := rep.Harnesses[1]
+	if ag.Status != "ok" || ag.CredentialStorage != "file-backed" {
+		t.Fatalf("expected agy ok + file-backed, got %+v", ag)
+	}
+	if ag.IsolatedEnv["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" || ag.IsolatedEnv["AGY_CLI_DISABLE_AUTO_UPDATE"] != "true" {
+		t.Fatalf("expected AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true in agy IsolatedEnv, got %+v", ag.IsolatedEnv)
+	}
+
+	rawJSON, _ := os.ReadFile(filepath.Join(outDir, "report.json"))
+	rawMD, _ := os.ReadFile(filepath.Join(outDir, "SUMMARY.md"))
+	if strings.Contains(string(rawJSON), claudeSecret) || strings.Contains(string(rawMD), claudeSecret) {
+		t.Fatalf("claude OAuth token leaked into probe artifacts!")
+	}
+}

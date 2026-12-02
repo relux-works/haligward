@@ -174,6 +174,10 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 		isoEnv[target.AppDataEnvVar] = appDataDir
 		extraEnv = append(extraEnv, target.AppDataEnvVar+"="+appDataDir)
 	}
+	for k, v := range target.ExtraEnv {
+		isoEnv[k] = v
+		extraEnv = append(extraEnv, k+"="+v)
+	}
 	sort.Strings(extraEnv)
 
 	loginArgs := []string{}
