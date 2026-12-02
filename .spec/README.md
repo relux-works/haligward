@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `make spec-sync` or `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `787`
+- **Board Sequence (`board_seq`):** `789`
 - **Published Nodes:** `28` (`57` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -30,7 +30,7 @@
 | [REG-001](./specs/REG-001.md) | `registry` | `accepted` | `supported` | r3 (`rev_hjq6avfpouqvtl6ef774lgopwa`) | REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry |
 | [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `supported` | r3 (`rev_ty726qrtn7coi4idr7uro4mriu`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
 | [CONF-002](./specs/CONF-002.md) | `conformance` | `accepted` | `supported` | r3 (`rev_yuh4udbtcfgayc7qzzwf2qswlq`) | CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009) |
-| [CONF-004](./specs/CONF-004.md) | `conformance` | `accepted` | `unsupported` | r3 (`rev_icl22ffmax2bos5writbwu7eeq`) | CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010) |
+| [CONF-004](./specs/CONF-004.md) | `conformance` | `accepted` | `supported` | r4 (`rev_kondnlh7pedbxhy37kqmuwwiei`) | CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010) |
 | [CONF-005](./specs/CONF-005.md) | `conformance` | `accepted` | `supported` | r3 (`rev_sqtowy33vtld3gwcp5uycerqoq`) | CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011) |
 | [CONF-006](./specs/CONF-006.md) | `conformance` | `accepted` | `supported` | r3 (`rev_sca33eui2u7kjrgvzg3lu4f5c4`) | CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012) |
 | [CONF-007](./specs/CONF-007.md) | `conformance` | `accepted` | `supported` | r3 (`rev_pj5xnfjf6ru3ffkvgvyd3buvxm`) | CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013) |

@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `787`
+- **Board Sequence (`board_seq`):** `789`
 - **Published Nodes:** `28` (`57` support edges)
 
 ## Table of Contents
@@ -919,7 +919,7 @@ This closed registry is the authoritative SSOT for all admitted manifest schema 
 
 ### CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)
 
-- **Key:** `CONF-004` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r3` (`rev_icl22ffmax2bos5writbwu7eeq`)
+- **Key:** `CONF-004` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r4` (`rev_kondnlh7pedbxhy37kqmuwwiei`)
 - **Grounded On:** `SPEC-010`
 
 # CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)
