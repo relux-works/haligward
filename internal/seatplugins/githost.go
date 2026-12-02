@@ -3,114 +3,127 @@ package seatplugins
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
 
-func gitSSHEnv(seatHome string) []string {
-	cfgPath := sshConfigPath(seatHome)
-	return []string{fmt.Sprintf("GIT_SSH_COMMAND=ssh -F %s -o BatchMode=yes", cfgPath)}
-}
-
-func sshRepoURL(host, repo string) string {
-	return fmt.Sprintf("git@%s:%s.git", strings.TrimSpace(host), strings.TrimSpace(repo))
+func httpsRepoURL(host, repo string) string {
+	return fmt.Sprintf("https://%s/%s.git", strings.TrimSpace(host), strings.Trim(strings.TrimSpace(repo), "/"))
 }
 
 func repoCloneTarget(seatHome, cloneDir, repo string) string {
 	return filepath.Join(filepath.Clean(seatHome), filepath.FromSlash(cloneDir), filepath.FromSlash(repo))
 }
 
-// pubKeyBody returns "<key-type> <base64-blob>" without trailing comment for
-// reliable matching against remote API key listings.
-func pubKeyBody(raw []byte) string {
-	fields := strings.Fields(strings.TrimSpace(string(raw)))
-	if len(fields) >= 2 {
-		return fields[0] + " " + fields[1]
+func zeroSecretOptsForSeat(cfg seatprobe.SeatConfig, host string, apply bool, rt Runtime) seatprobe.ZeroSecretOptions {
+	opts := seatprobe.ZeroSecretOptions{
+		SeatName: cfg.Seat,
+		SeatUser: cfg.User,
+		SeatHome: cfg.Home,
+		GitHosts: []string{host},
+		Apply:    apply,
+		GetEUID:  rt.GetEUID,
 	}
-	return strings.TrimSpace(string(raw))
+	if cfg.ZeroSecret != nil {
+		opts.ProxyURL = cfg.ZeroSecret.ProxyURL
+		opts.CABundlePath = cfg.ZeroSecret.CABundlePath
+		opts.SignSocket = cfg.ZeroSecret.SignSocket
+		opts.SigningPubKey = cfg.ZeroSecret.SigningPubKey
+		opts.GitUserName = cfg.ZeroSecret.GitUserName
+		opts.GitUserEmail = cfg.ZeroSecret.GitUserEmail
+	}
+	return opts
 }
 
-// ensureSeatSSHSetup generates a dedicated per-seat ED25519 keypair (never
-// copying operator SSH keys!) and writes an isolated host stanza into
-// <seatHome>/.ssh/config with IdentitiesOnly yes.
-func ensureSeatSSHSetup(ctx context.Context, rt Runtime, cfg seatprobe.SeatConfig, pluginName, host string, steps *[]PluginStep) (keyPath string, pubKey []byte, err error) {
-	keyPath = sshKeyPath(cfg.Home, pluginName)
-	pubPath := keyPath + ".pub"
-	sshDir := filepath.Dir(keyPath)
-
-	if err := os.MkdirAll(sshDir, 0o700); err != nil {
-		*steps = append(*steps, PluginStep{Name: "ensure_ssh_dir", Status: "error", Detail: err.Error()})
-		return "", nil, err
-	}
-	if rt.GetEUID() == 0 {
-		// Ensure the seat owns .ssh before running ssh-keygen as the seat user.
-		chownSpec := seatprobe.ExecSpec{Binary: "chown", Args: []string{"-R", cfg.User + ":staff", sshDir}}
-		cctx, cancel := context.WithTimeout(ctx, rt.Timeout)
-		_ = rt.Runner.Run(cctx, chownSpec)
-		cancel()
-	}
-
-	// Idempotent per-seat ED25519 key generation.
-	_, privErr := os.Stat(keyPath)
-	_, pubErr := os.Stat(pubPath)
-	if privErr == nil && pubErr == nil {
-		*steps = append(*steps, PluginStep{
-			Name:   "ensure_ssh_keypair",
-			Status: "skipped",
-			Detail: fmt.Sprintf("existing seat keypair %s", keyPath),
-		})
-	} else {
-		comment := deployKeyTitle(cfg.User, pluginName)
-		spec, res, rerr := rt.RunAsSeat(ctx, cfg, nil, "ssh-keygen", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyPath)
-		if rerr != nil || res.ExitCode != 0 {
-			detail := seatprobe.TruncateExcerpt(res.Stderr+res.Stdout, 240)
-			if rerr != nil {
-				detail = rerr.Error()
-			}
-			*steps = append(*steps, PluginStep{Name: "ensure_ssh_keypair", Status: "error", Command: append([]string{spec.Binary}, spec.Args...), Detail: detail})
-			return "", nil, fmt.Errorf("seatplugins(%s): ssh-keygen failed: %s", pluginName, detail)
+func seatProxyGitEnv(cfg seatprobe.SeatConfig) []string {
+	var env []string
+	if cfg.ZeroSecret != nil {
+		if cfg.ZeroSecret.ProxyURL != "" {
+			env = append(env, "HTTPS_PROXY="+cfg.ZeroSecret.ProxyURL, "HTTP_PROXY="+cfg.ZeroSecret.ProxyURL)
 		}
-		*steps = append(*steps, PluginStep{
-			Name:    "ensure_ssh_keypair",
-			Status:  "applied",
-			Command: append([]string{spec.Binary}, spec.Args...),
-			Detail:  keyPath,
+		if cfg.ZeroSecret.CABundlePath != "" {
+			env = append(env, "SSL_CERT_FILE="+cfg.ZeroSecret.CABundlePath, "GIT_SSL_CAINFO="+cfg.ZeroSecret.CABundlePath)
+		}
+		if cfg.ZeroSecret.SignSocket != "" {
+			env = append(env, "SSH_AUTH_SOCK="+cfg.ZeroSecret.SignSocket)
+		}
+	}
+	env = append(env,
+		"GH_TOKEN=hwproxy_dummy_gh",
+		"GITLAB_TOKEN=hwproxy_dummy_gl",
+		"AXILOOM_TOKEN=hwproxy_dummy_axiloom",
+	)
+	return env
+}
+
+// provisionZeroSecretGitHost configures zero-secret HTTPS proxy + sign.sock
+// git settings inside cfg.Home (ZERO SSH private keys, ZERO Deploy Keys,
+// ZERO real tokens on seat disk) and optionally clones/fetches repos over HTTPS.
+func provisionZeroSecretGitHost(ctx context.Context, rt Runtime, cfg seatprobe.SeatConfig, pluginName string, pcfg seatprobe.GitHostPluginConfig, apply bool) (PluginReport, error) {
+	rep := PluginReport{
+		Plugin:  pluginName,
+		Action:  "provision",
+		Applied: apply,
+		OK:      true,
+		Steps:   []PluginStep{},
+	}
+	if !apply {
+		rep.Action = "plan"
+	}
+
+	zsRep, err := seatprobe.ProvisionZeroSecret(zeroSecretOptsForSeat(cfg, pcfg.Host, apply, rt))
+	if err != nil {
+		rep.OK = false
+		rep.Error = err.Error()
+		return rep, err
+	}
+	for _, st := range zsRep.Steps {
+		rep.Steps = append(rep.Steps, PluginStep{
+			Name:    st.Name,
+			Status:  st.Status,
+			Command: st.Command,
+			Detail:  st.Detail,
 		})
 	}
 
-	// Write isolated host stanza into <seatHome>/.ssh/config (IdentitiesOnly yes).
-	cfgPath, cerr := UpsertSeatSSHConfig(cfg.Home, pluginName, host, keyPath)
-	if cerr != nil {
-		*steps = append(*steps, PluginStep{Name: "write_ssh_config", Status: "error", Detail: cerr.Error()})
-		return "", nil, cerr
+	for _, repo := range pcfg.Repos {
+		if !pcfg.Clone {
+			continue
+		}
+		if !apply {
+			rep.Steps = append(rep.Steps, PluginStep{
+				Name:    "git_clone:" + repo,
+				Status:  "planned",
+				Command: []string{"git", "clone", httpsRepoURL(pcfg.Host, repo), repoCloneTarget(cfg.Home, pcfg.CloneDir, repo)},
+				Detail:  fmt.Sprintf("zero-secret HTTPS clone via haligward-proxy (access=%s)", pcfg.Access),
+			})
+			continue
+		}
+		if cerr := cloneOrFetchRepoHTTPSAsSeat(ctx, rt, cfg, pcfg.Host, repo, pcfg.CloneDir, &rep.Steps); cerr != nil {
+			rep.OK = false
+			rep.Error = cerr.Error()
+			return rep, cerr
+		}
 	}
-	if rt.GetEUID() == 0 {
-		chownSpec := seatprobe.ExecSpec{Binary: "chown", Args: []string{"-R", cfg.User + ":staff", sshDir}}
-		cctx, cancel := context.WithTimeout(ctx, rt.Timeout)
-		_ = rt.Runner.Run(cctx, chownSpec)
-		cancel()
-	}
-	*steps = append(*steps, PluginStep{
-		Name:   "write_ssh_config",
-		Status: "applied",
-		Detail: fmt.Sprintf("%s (Host %s, IdentitiesOnly yes)", cfgPath, host),
-	})
 
-	pubKey, err = rt.ReadFile(pubPath)
-	if err != nil {
-		*steps = append(*steps, PluginStep{Name: "read_public_key", Status: "error", Detail: err.Error()})
-		return "", nil, fmt.Errorf("seatplugins(%s): reading public key %s: %w", pluginName, pubPath, err)
+	if apply {
+		state, serr := LoadPluginState(cfg.Home, cfg.User, rt.ReadFile)
+		if serr == nil {
+			entry := state.Plugins[pluginName]
+			entry.KeyPath = zsRep.PubKeyPath
+			state.Plugins[pluginName] = entry
+			_ = SavePluginState(cfg.Home, state)
+		}
 	}
-	return keyPath, pubKey, nil
+	return rep, nil
 }
 
-func cloneOrFetchRepoAsSeat(ctx context.Context, rt Runtime, cfg seatprobe.SeatConfig, host, repo, cloneDir string, steps *[]PluginStep) error {
+func cloneOrFetchRepoHTTPSAsSeat(ctx context.Context, rt Runtime, cfg seatprobe.SeatConfig, host, repo, cloneDir string, steps *[]PluginStep) error {
 	target := repoCloneTarget(cfg.Home, cloneDir, repo)
-	remoteURL := sshRepoURL(host, repo)
-	env := gitSSHEnv(cfg.Home)
+	remoteURL := httpsRepoURL(host, repo)
+	env := seatProxyGitEnv(cfg)
 
 	_, checkRes, _ := rt.RunAsSeat(ctx, cfg, env, "/bin/sh", "-c", `test -d "$1/.git"`, "_", target)
 	if checkRes.ExitCode == 0 {
@@ -166,33 +179,28 @@ func verifyGitHostAsSeat(ctx context.Context, rt Runtime, cfg seatprobe.SeatConf
 		rep.Steps = append(rep.Steps, PluginStep{Name: name, Status: "fail", Command: cmd, Detail: detail})
 	}
 
-	keyPath := sshKeyPath(cfg.Home, pluginName)
-	env := gitSSHEnv(cfg.Home)
-
-	// 1. Verify seat keypair exists & readable by seat user.
-	_, keyRes, kerr := rt.RunAsSeat(ctx, cfg, env, "/bin/sh", "-c", `test -f "$1" && test -f "$1.pub"`, "_", keyPath)
-	if kerr != nil || keyRes.ExitCode != 0 {
-		detail := fmt.Sprintf("missing keypair %s(.pub)", keyPath)
-		if kerr != nil {
-			detail = kerr.Error()
+	// 1. Zero-secret check: verify zero private keys or real tokens exist inside seat home.
+	if findings, serr := seatprobe.ScanSeatForSecrets(cfg.Home); serr == nil {
+		if len(findings) > 0 {
+			failStep("zero_secrets_in_seat", nil, fmt.Sprintf("found %d prohibited secret(s) in seat home", len(findings)))
+		} else {
+			rep.Steps = append(rep.Steps, PluginStep{Name: "zero_secrets_in_seat", Status: "pass", Detail: "0 private keys / real tokens in seat home"})
 		}
-		failStep("ssh_keypair", nil, detail)
-	} else {
-		rep.Steps = append(rep.Steps, PluginStep{Name: "ssh_keypair", Status: "pass", Detail: keyPath})
 	}
 
-	// 2. Verify isolated ~/.ssh/config has IdentitiesOnly yes for host.
-	cfgPath := sshConfigPath(cfg.Home)
-	_, cfgRes, cerr := rt.RunAsSeat(ctx, cfg, env, "/bin/sh", "-c", `grep -q "IdentitiesOnly yes" "$1" && grep -q "$2" "$1"`, "_", cfgPath, keyPath)
+	// 2. Verify .gitconfig configures insteadOf https:// and dummy credential helper.
+	gitCfgPath := filepath.Join(filepath.Clean(cfg.Home), ".gitconfig")
+	env := seatProxyGitEnv(cfg)
+	_, cfgRes, cerr := rt.RunAsSeat(ctx, cfg, env, "/bin/sh", "-c", `grep -q "insteadOf = git@$2:" "$1" && grep -q "hwproxy_dummy_git" "$1"`, "_", gitCfgPath, pcfg.Host)
 	if cerr != nil || cfgRes.ExitCode != 0 {
-		failStep("ssh_config", nil, fmt.Sprintf("%s missing IdentitiesOnly/IdentityFile for %s", cfgPath, pcfg.Host))
+		failStep("zero_secret_gitconfig", nil, fmt.Sprintf("%s missing insteadOf/hwproxy_dummy_git for %s", gitCfgPath, pcfg.Host))
 	} else {
-		rep.Steps = append(rep.Steps, PluginStep{Name: "ssh_config", Status: "pass", Detail: fmt.Sprintf("%s configured for %s", cfgPath, pcfg.Host)})
+		rep.Steps = append(rep.Steps, PluginStep{Name: "zero_secret_gitconfig", Status: "pass", Detail: fmt.Sprintf("%s configured for HTTPS proxy (%s)", gitCfgPath, pcfg.Host)})
 	}
 
-	// 3. Verify SSH auth via `git ls-remote` AS seat user for every configured repo.
+	// 3. Verify HTTPS proxy access via `git ls-remote` AS seat user for every configured repo.
 	for _, repo := range pcfg.Repos {
-		remoteURL := sshRepoURL(pcfg.Host, repo)
+		remoteURL := httpsRepoURL(pcfg.Host, repo)
 		spec, res, rerr := rt.RunAsSeat(ctx, cfg, env, "git", "ls-remote", remoteURL, "HEAD")
 		cmd := append([]string{spec.Binary}, spec.Args...)
 		if rerr != nil || res.ExitCode != 0 {

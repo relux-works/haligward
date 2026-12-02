@@ -18,7 +18,7 @@ const (
 	managedZshenvLine  = `export PATH="/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"`
 )
 
-var corePlatformBinaries = []string{"haligward", "haligward-sanctuary"}
+var corePlatformBinaries = []string{"haligward", "haligward-sanctuary", "git-cow"}
 
 // SyncBinsOptions configures shared binary staging into /opt/haligward/bin
 // (0755, root:wheel) so unprivileged seats share read-only binaries with zero
@@ -179,6 +179,13 @@ func syncOneBinary(name, destDir string, sharedDirs []string, operatorHome strin
 	}
 	realSrc, err := filepath.EvalSymlinks(src)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return SyncBinItem{
+				Name:   name,
+				Status: "missing",
+				Detail: "binary not found in shared dirs or operator PATH",
+			}
+		}
 		return SyncBinItem{
 			Name:       name,
 			Status:     "error",
@@ -412,4 +419,42 @@ func RenderSyncBinsReport(rep SyncBinsReport) string {
 		fmt.Fprintf(&b, "ERROR: %s\n", rep.Error)
 	}
 	return b.String()
+}
+
+// StageGitCowIfInstalled stages `git-cow` into destDir/git-cow (default
+// /opt/haligward/bin/git-cow, mode 0755) when git-cow is installed on the host
+// and destDir is writable by the caller (e.g. during `sudo haligward-seat init`).
+// When git-cow is absent or destDir requires root, it returns a descriptive
+// non-fatal SyncBinItem so non-root `init` succeeds cleanly.
+func StageGitCowIfInstalled(destDir, operatorHome string, opLookPath func(string) string) SyncBinItem {
+	dest := strings.TrimSpace(destDir)
+	if dest == "" {
+		dest = SharedBinDir
+	}
+	dest = filepath.Clean(dest)
+	if strings.TrimSpace(operatorHome) == "" {
+		operatorHome = defaultSafetyContext().OperatorHome
+	}
+	if opLookPath == nil {
+		opLookPath = func(binary string) string {
+			return findOperatorBinary(binary, operatorHome)
+		}
+	}
+	asRoot := os.Geteuid() == 0
+	// Check whether we can write to dest (either root or writable custom/existing dir).
+	canWrite := asRoot
+	if !canWrite {
+		if err := os.MkdirAll(dest, 0o755); err == nil {
+			probeTmp := filepath.Join(dest, ".haligward-write-probe")
+			if f, ferr := os.OpenFile(probeTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); ferr == nil {
+				_ = f.Close()
+				_ = os.Remove(probeTmp)
+				canWrite = true
+			}
+		}
+	}
+	if canWrite && asRoot {
+		_ = ensureSharedBinDir(dest, true)
+	}
+	return syncOneBinary("git-cow", dest, []string{"/opt/homebrew/bin", "/usr/local/bin"}, operatorHome, canWrite, asRoot, opLookPath)
 }

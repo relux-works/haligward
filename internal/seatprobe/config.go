@@ -107,17 +107,29 @@ type SeatPluginsConfig struct {
 	GitLab *GitHostPluginConfig `json:"gitlab,omitempty"`
 }
 
+// SeatZeroSecretConfig declares zero-secret proxy and host-side sign.sock
+// settings stored in seat.json (contains ONLY non-secret endpoints/pubkeys).
+type SeatZeroSecretConfig struct {
+	ProxyURL      string `json:"proxy_url,omitempty"`
+	CABundlePath  string `json:"ca_bundle_path,omitempty"`
+	SignSocket    string `json:"sign_socket,omitempty"`
+	SigningPubKey string `json:"signing_pub_key,omitempty"`
+	GitUserName   string `json:"git_user_name,omitempty"`
+	GitUserEmail  string `json:"git_user_email,omitempty"`
+}
+
 // SeatConfig is the declarative seat definition stored in seat.json.
 type SeatConfig struct {
-	Version   string             `json:"version"`
-	Seat      string             `json:"seat,omitempty"`
-	User      string             `json:"user"`
-	FullName  string             `json:"full_name,omitempty"`
-	Home      string             `json:"home"`
-	Group     string             `json:"group,omitempty"`
-	Hidden    bool               `json:"hidden"`
-	Harnesses []string           `json:"harnesses,omitempty"`
-	Plugins   *SeatPluginsConfig `json:"plugins,omitempty"`
+	Version    string                `json:"version"`
+	Seat       string                `json:"seat,omitempty"`
+	User       string                `json:"user"`
+	FullName   string                `json:"full_name,omitempty"`
+	Home       string                `json:"home"`
+	Group      string                `json:"group,omitempty"`
+	Hidden     bool                  `json:"hidden"`
+	Harnesses  []string              `json:"harnesses,omitempty"`
+	Plugins    *SeatPluginsConfig    `json:"plugins,omitempty"`
+	ZeroSecret *SeatZeroSecretConfig `json:"zero_secret,omitempty"`
 }
 
 // SeatMarker is written into <home>/.haligward-seat.json by provision --apply

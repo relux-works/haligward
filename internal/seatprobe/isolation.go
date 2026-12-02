@@ -176,6 +176,7 @@ type CheckIsolationOptions struct {
 	StatHome        func(string) HomeMeta
 	PathExists      func(string) bool
 	LegacyHomeExist func(string) bool
+	ScanSecrets     func(string) ([]SecretFinding, error)
 }
 
 // IsolationCheck records a single pass/fail/skip check.
@@ -461,6 +462,66 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 				Status: "pass",
 				Detail: fmt.Sprintf("denied as expected (exit=%d)", res.ExitCode),
 			})
+		}
+	}
+
+	// 4. Zero-secret seat invariant: fail if any private key or real access token
+	// exists anywhere under the seat home directory.
+	if opts.ScanSecrets != nil || opts.StatHome == nil {
+		prog.printf("zero_secrets_in_seat (%s)...", rep.SeatHome)
+		scanFn := opts.ScanSecrets
+		if scanFn == nil {
+			scanFn = ScanSeatForSecrets
+		}
+		findings, serr := scanFn(rep.SeatHome)
+		if serr != nil && errors.Is(serr, os.ErrPermission) && opts.ScanSecrets == nil {
+			// Non-root operator cannot walk 0700 seat home directly: scan inside
+			// seat UID via sudo using bounded grep for private key / real token markers.
+			spec, berr := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, nil, "/bin/sh", []string{
+				"-c",
+				`found=0; for f in $(find "$1" -maxdepth 4 -type f -not -path "*/.git/*" -not -path "*/node_modules/*" 2>/dev/null); do ` +
+					`if grep -Eq -- '-----BEGIN (OPENSSH |RSA |EC |DSA |PGP )?PRIVATE KEY|(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|gloas-|glrt-|sk-ant-api03-|sk-proj-|sk-svcacct-)[A-Za-z0-9_-]{8}' "$f" 2>/dev/null; then ` +
+					`echo "LEAK:$f"; found=1; fi; ` +
+					`if grep -Eo -- '(sk-ant-oat01-|ya29\.)[A-Za-z0-9._-]{8,}' "$f" 2>/dev/null | grep -vq 'HWPROXY'; then ` +
+					`echo "LEAK:$f"; found=1; fi; ` +
+					`done; exit $found`,
+				"_", rep.SeatHome,
+			}, childInteractiveSudo)
+			if berr == nil {
+				sctx, scancel := context.WithTimeout(ctx, timeout)
+				sres := runner.Run(sctx, spec)
+				scancel()
+				if sres.ExitCode == 0 {
+					findings, serr = nil, nil
+				} else {
+					for _, line := range strings.Split(strings.TrimSpace(sres.Stdout), "\n") {
+						if strings.HasPrefix(line, "LEAK:") {
+							rel, _ := filepath.Rel(rep.SeatHome, strings.TrimPrefix(line, "LEAK:"))
+							findings = append(findings, SecretFinding{RelPath: rel, Kind: "private_key_or_real_token"})
+						}
+					}
+					if len(findings) == 0 {
+						serr = fmt.Errorf("zero_secrets_in_seat probe failed (exit=%d)", sres.ExitCode)
+					} else {
+						serr = nil
+					}
+				}
+			}
+		}
+		if serr != nil {
+			prog.printf("zero_secrets_in_seat -> error (%s)", serr.Error())
+			add(IsolationCheck{Name: "zero_secrets_in_seat", Path: rep.SeatHome, Status: "fail", Detail: serr.Error()})
+		} else if len(findings) > 0 {
+			var parts []string
+			for _, f := range findings {
+				parts = append(parts, fmt.Sprintf("%s(%s)", f.RelPath, f.Kind))
+			}
+			detail := "PROHIBITED SECRET MATERIAL IN SEAT: " + strings.Join(parts, ", ")
+			prog.printf("zero_secrets_in_seat -> FAIL (%d finding(s))", len(findings))
+			add(IsolationCheck{Name: "zero_secrets_in_seat", Path: rep.SeatHome, Status: "fail", Detail: detail})
+		} else {
+			prog.printf("zero_secrets_in_seat -> ok (0 private keys / real tokens)")
+			add(IsolationCheck{Name: "zero_secrets_in_seat", Path: rep.SeatHome, Status: "pass", Detail: "zero private keys or real tokens under seat home"})
 		}
 	}
 

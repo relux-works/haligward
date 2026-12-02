@@ -25,21 +25,28 @@ import (
 // secret values or raw authorization headers.
 type AuditEvent struct {
 	Timestamp time.Time `json:"timestamp"`
-	Mode      string    `json:"mode"` // "mode_a" | "mode_b" | "unix_auth"
+	SeatID    string    `json:"seat_id,omitempty"`
+	Mode      string    `json:"mode"` // "mode_a" | "mode_b" | "unix_auth" | "sign_sock"
 	Action    string    `json:"action"`
+	Provider  string    `json:"provider,omitempty"`
 	Harness   string    `json:"harness,omitempty"`
 	Method    string    `json:"method,omitempty"`
 	Host      string    `json:"host,omitempty"`
 	Path      string    `json:"path,omitempty"`
 	Injected  bool      `json:"injected"`
+	Decision  string    `json:"decision,omitempty"`
 	Status    int       `json:"status,omitempty"`
 	Error     string    `json:"error,omitempty"`
 }
 
 // BrokerConfig configures a host-side zero-secret credential-injecting proxy.
+// Each Broker instance is strictly bound to one SeatID (never resolved from
+// untrusted client headers).
 type BrokerConfig struct {
-	Bindings []*SecretBinding
-	CA       *EphemeralCA
+	SeatID          string
+	Bindings        []*SecretBinding
+	CapabilityRules []CredentialRule
+	CA              *EphemeralCA
 
 	// BlockNonAllowlisted denies CONNECT requests to non-allowlisted hosts with
 	// HTTP 403 instead of transparent TCP passthrough.
@@ -251,6 +258,9 @@ func (b *Broker) AuditEvents() []AuditEvent {
 
 func (b *Broker) recordAudit(ev AuditEvent) {
 	ev.Timestamp = time.Now().UTC()
+	if ev.SeatID == "" {
+		ev.SeatID = b.cfg.SeatID
+	}
 	b.mu.Lock()
 	b.events = append(b.events, ev)
 	sink := b.cfg.AuditSink
@@ -264,6 +274,11 @@ func (b *Broker) allRealSecrets() []string {
 	var out []string
 	for _, bind := range b.cfg.Bindings {
 		out = append(out, bind.AllRealSecrets()...)
+	}
+	for _, rule := range b.cfg.CapabilityRules {
+		if rule.Source != nil {
+			out = append(out, rule.Source.AllActiveSecrets()...)
+		}
 	}
 	return out
 }

@@ -27,6 +27,11 @@ func (b *Broker) isMITMHost(host string) bool {
 			return true
 		}
 	}
+	for _, rule := range b.cfg.CapabilityRules {
+		if strings.EqualFold(rule.MatchHost, host) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -62,6 +67,7 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request) {
 				Method:   http.MethodConnect,
 				Host:     host,
 				Injected: false,
+				Decision: string(DecisionDenyPolicy),
 				Status:   http.StatusForbidden,
 			})
 			http.Error(w, "haligward_proxy_host_denied", http.StatusForbidden)
@@ -112,6 +118,7 @@ func (b *Broker) handleConnectPassthrough(w http.ResponseWriter, r *http.Request
 		Method:   http.MethodConnect,
 		Host:     host,
 		Injected: false,
+		Decision: string(DecisionPassthrough),
 		Status:   http.StatusOK,
 	})
 
@@ -190,6 +197,34 @@ func (b *Broker) handleConnectMITM(w http.ResponseWriter, r *http.Request, host,
 }
 
 func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host, authority string) {
+	// 0. L7 Capability Policy for non-LLM capability hosts (GitHub, GitLab,
+	// Axiloom, generic HTTPS tools). Strictly enforces exact (host, path, method)
+	// allowlists and explicit deny rules before touching upstream.
+	if capRule, decision, reason := evaluateCapabilityHost(b.cfg.CapabilityRules, host, r.URL.Path, r.URL.RawPath, r.URL.RawQuery, r.Method); decision != DecisionPassthrough {
+		if decision == DecisionDenyPolicy || decision == DecisionDenyScope {
+			provider := ""
+			if capRule != nil {
+				provider = capRule.Provider
+			}
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   "capability_denied",
+				Provider: provider,
+				Method:   r.Method,
+				Host:     host,
+				Path:     r.URL.Path,
+				Injected: false,
+				Decision: string(decision),
+				Status:   http.StatusForbidden,
+				Error:    reason,
+			})
+			http.Error(w, "haligward_proxy_"+reason, http.StatusForbidden)
+			return
+		}
+		b.handleCapabilityMITMRequest(w, r, capRule, host, authority)
+		return
+	}
+
 	// 1. Intercept OAuth refresh token exchanges strictly in host RAM.
 	if r.Method == http.MethodPost {
 		if bind, ok := b.matchRefreshBinding(host, r.URL.Path); ok {
@@ -232,12 +267,22 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 			b.recordAudit(AuditEvent{
 				Mode:     "mode_b",
 				Action:   action,
+				Provider: harnessName,
 				Harness:  harnessName,
 				Method:   r.Method,
 				Host:     host,
 				Path:     r.URL.Path,
 				Injected: injected,
-				Status:   resp.StatusCode,
+				Decision: func() string {
+					if injected {
+						return string(DecisionAllowInject)
+					}
+					if allowed {
+						return string(DecisionAllowNoSwap)
+					}
+					return string(DecisionDenyScope)
+				}(),
+				Status: resp.StatusCode,
 			})
 			return nil
 		},
@@ -256,6 +301,78 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 				Injected: injected,
 				Status:   http.StatusBadGateway,
 				Error:    scrubString(err.Error(), b.allRealSecrets()),
+			})
+			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (b *Broker) handleCapabilityMITMRequest(w http.ResponseWriter, r *http.Request, capRule *CredentialRule, host, authority string) {
+	// Perform header substitution ahead of ReverseProxy so token minting errors
+	// fail closed with HTTP 502 and never leak dummy credentials upstream.
+	clonedHdrs := r.Header.Clone()
+	injected, err := injectCapabilityHeader(r.Context(), clonedHdrs, capRule)
+	if err != nil {
+		b.recordAudit(AuditEvent{
+			Mode:     "mode_b",
+			Action:   "capability_token_error",
+			Provider: capRule.Provider,
+			Method:   r.Method,
+			Host:     host,
+			Path:     r.URL.Path,
+			Injected: false,
+			Decision: string(DecisionDenyPolicy),
+			Status:   http.StatusBadGateway,
+			Error:    scrubString(err.Error(), b.allRealSecrets()),
+		})
+		http.Error(w, "haligward_proxy_token_source_error", http.StatusBadGateway)
+		return
+	}
+	decision := DecisionAllowNoSwap
+	if injected {
+		decision = DecisionAllowInject
+	}
+
+	rp := &httputil.ReverseProxy{
+		Transport:     b.selectTransport(r),
+		FlushInterval: -1,
+		Director: func(req *http.Request) {
+			req.URL.Scheme = "https"
+			req.URL.Host = authority
+			req.Host = authority
+			req.Header = clonedHdrs
+			if !isWebSocketRequest(req) && !isGRPCRequest(req) {
+				req.Header.Del("Accept-Encoding")
+			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			b.scrubResponse(resp)
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   "capability_forward",
+				Provider: capRule.Provider,
+				Method:   r.Method,
+				Host:     host,
+				Path:     r.URL.Path,
+				Injected: injected,
+				Decision: string(decision),
+				Status:   resp.StatusCode,
+			})
+			return nil
+		},
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, perr error) {
+			b.recordAudit(AuditEvent{
+				Mode:     "mode_b",
+				Action:   "upstream_error",
+				Provider: capRule.Provider,
+				Method:   req.Method,
+				Host:     host,
+				Path:     req.URL.Path,
+				Injected: injected,
+				Decision: string(decision),
+				Status:   http.StatusBadGateway,
+				Error:    scrubString(perr.Error(), b.allRealSecrets()),
 			})
 			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
 		},

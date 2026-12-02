@@ -21,8 +21,9 @@ import (
 const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins, Sanctuary launcher, and credential probe CLI
 
 Usage:
-  haligward-seat init (--seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
+  haligward-seat init (--seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--shared-bin-dir /opt/haligward/bin] [--out seat.json] [--force]
   haligward-seat create (--config seat.json | --seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat zero-secret (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--proxy-url <url>] [--ca-bundle <path>] [--sign-sock <path>] [--signing-pub-key <line> | --signing-pub-key-file <path>] [--git-hosts github.com] [--apply] [--json]
   haligward-seat verify (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
   haligward-seat sync-auth (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--harnesses <csv>] [--<harness>-token-file <0600-path>] [--apply] [--json]
@@ -51,6 +52,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInit(args[1:], stdout, stderr)
 	case "create", "provision":
 		return runProvision(args[1:], stdout, stderr)
+	case "zero-secret":
+		return runZeroSecret(args[1:], stdout, stderr)
 	case "verify":
 		return runVerify(args[1:], stdout, stderr)
 	case "sync-bins":
@@ -141,7 +144,7 @@ func loadAndMergeSeatConfig(fs *flag.FlagSet, configPath, seat, user, home, seat
 func runInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var seat, user, home, seatsRoot, group, fullName, harnessesCSV, outPath string
+	var seat, user, home, seatsRoot, group, fullName, harnessesCSV, sharedBinDir, outPath string
 	var hidden, force bool
 	fs.StringVar(&seat, "seat", "", "logical seat name (defaults OS user to hw-<seat> and home to <seats-root>/<seat>)")
 	fs.StringVar(&user, "user", "", "explicit OS seat username (backward-compatible alternative to --seat)")
@@ -151,6 +154,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&fullName, "full-name", "", "account display name")
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window (IsHidden=1)")
 	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to registered Step-0 matrix)")
+	fs.StringVar(&sharedBinDir, "shared-bin-dir", seatprobe.SharedBinDir, "shared read-only binary directory for git-cow staging")
 	fs.StringVar(&outPath, "out", "seat.json", "output config path ('-' prints to stdout)")
 	fs.BoolVar(&force, "force", false, "overwrite existing output file")
 	if err := fs.Parse(args); err != nil {
@@ -172,7 +176,104 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
+	gitCow := seatprobe.StageGitCowIfInstalled(sharedBinDir, "", nil)
 	_, _ = fmt.Fprintf(stdout, "Wrote starter SeatConfig to %s (seat=%s user=%s home=%s group=%s)\n", outPath, cfg.Seat, cfg.User, cfg.Home, cfg.Group)
+	if gitCow.Status == "staged" || gitCow.Status == "up_to_date" || gitCow.Status == "already_shared" {
+		_, _ = fmt.Fprintf(stdout, "git-cow: [%s] %s\n", strings.ToUpper(gitCow.Status), gitCow.Detail)
+	} else if gitCow.Status == "planned" {
+		_, _ = fmt.Fprintf(stdout, "git-cow: detected (%s); run 'sudo haligward-seat sync-bins --apply' to stage into %s/git-cow\n", gitCow.SourcePath, sharedBinDir)
+	}
+	return 0
+}
+
+func runZeroSecret(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("zero-secret", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, seat, user, home, seatsRoot, proxyURL, caBundle, signSock, pubKey, pubKeyFile, gitHostsCSV, gitName, gitEmail string
+	var apply, jsonOut bool
+	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
+	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&seatsRoot, "seats-root", seatprobe.DefaultSeatsRoot, "dedicated agent homes root directory")
+	fs.StringVar(&home, "home", "", "shifted home directory")
+	fs.StringVar(&proxyURL, "proxy-url", "", "host haligward-proxy URL (e.g. http://127.0.0.1:41234)")
+	fs.StringVar(&caBundle, "ca-bundle", "", "combined CA bundle path for seat HTTPS/git")
+	fs.StringVar(&signSock, "sign-sock", "", "host sign.sock path (default /opt/haligward/run/<seat>/sign.sock)")
+	fs.StringVar(&pubKey, "signing-pub-key", "", "read-only ssh-ed25519 public key line")
+	fs.StringVar(&pubKeyFile, "signing-pub-key-file", "", "path to read-only *.pub file to copy into seat (0444)")
+	fs.StringVar(&gitHostsCSV, "git-hosts", "github.com", "comma-separated git hosts to rewrite via insteadOf https://")
+	fs.StringVar(&gitName, "git-user-name", "", "git user.name inside seat .gitconfig")
+	fs.StringVar(&gitEmail, "git-user-email", "", "git user.email inside seat .gitconfig")
+	fs.BoolVar(&apply, "apply", false, "apply zero-secret files (dry-run by default)")
+	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, seatsRoot, "", "", true, "")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if strings.TrimSpace(pubKey) == "" && strings.TrimSpace(pubKeyFile) != "" {
+		raw, rerr := os.ReadFile(strings.TrimSpace(pubKeyFile))
+		if rerr != nil {
+			_, _ = fmt.Fprintf(stderr, "haligward-seat zero-secret: reading pubkey file: %v\n", rerr)
+			return 1
+		}
+		pubKey = strings.TrimSpace(string(raw))
+	}
+	if cfg.ZeroSecret != nil {
+		if proxyURL == "" {
+			proxyURL = cfg.ZeroSecret.ProxyURL
+		}
+		if caBundle == "" {
+			caBundle = cfg.ZeroSecret.CABundlePath
+		}
+		if signSock == "" {
+			signSock = cfg.ZeroSecret.SignSocket
+		}
+		if pubKey == "" {
+			pubKey = cfg.ZeroSecret.SigningPubKey
+		}
+		if gitName == "" {
+			gitName = cfg.ZeroSecret.GitUserName
+		}
+		if gitEmail == "" {
+			gitEmail = cfg.ZeroSecret.GitUserEmail
+		}
+	}
+	rep, err := seatprobe.ProvisionZeroSecret(seatprobe.ZeroSecretOptions{
+		SeatName:      cfg.Seat,
+		SeatUser:      cfg.User,
+		SeatHome:      cfg.Home,
+		ProxyURL:      proxyURL,
+		CABundlePath:  caBundle,
+		SignSocket:    signSock,
+		SigningPubKey: pubKey,
+		GitHosts:      splitCSV(gitHostsCSV),
+		GitUserName:   gitName,
+		GitUserEmail:  gitEmail,
+		Apply:         apply,
+	})
+	if jsonOut {
+		_ = writeJSON(stdout, stderr, rep)
+		if err != nil || !rep.OK {
+			return 1
+		}
+		return 0
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	mode := "DRY-RUN"
+	if rep.Applied {
+		mode = "APPLIED OK"
+	}
+	_, _ = fmt.Fprintf(stdout, "Haligward Seat Zero-Secret (%s): user=%s home=%s sign_sock=%s\n", mode, rep.User, rep.Home, rep.SignSocket)
+	for _, st := range rep.Steps {
+		_, _ = fmt.Fprintf(stdout, "  [%s] %s: %s\n", strings.ToUpper(st.Status), st.Name, st.Detail)
+	}
 	return 0
 }
 

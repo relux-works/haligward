@@ -68,7 +68,7 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &syncRep); err != nil {
 		t.Fatalf("sync-bins dry-run invalid JSON: %v\n%s", err, out.String())
 	}
-	if syncRep.Applied || syncRep.DestDir != seatprobe.SharedBinDir || len(syncRep.Items) != 5 {
+	if syncRep.Applied || syncRep.DestDir != seatprobe.SharedBinDir || len(syncRep.Items) != 6 {
 		t.Fatalf("unexpected sync-bins report: %+v", syncRep)
 	}
 
@@ -153,8 +153,8 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	if code := run([]string{"create", "--config", plugCfgPath}, &out, &errBuf); code != 0 {
 		t.Fatalf("create with plugins dry-run exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "Seat Plugin [github]") || !strings.Contains(out.String(), "Seat Plugin [gitlab]") || !strings.Contains(out.String(), "corp-a%2Fsub%2Frepo") {
-		t.Fatalf("expected github + gitlab plugin plans in create dry-run:\n%s", out.String())
+	if !strings.Contains(out.String(), "Seat Plugin [github]") || !strings.Contains(out.String(), "Seat Plugin [gitlab]") || !strings.Contains(out.String(), "hwproxy_dummy_git") || strings.Contains(out.String(), "deploy-key add") {
+		t.Fatalf("expected zero-secret github + gitlab plugin plans in create dry-run:\n%s", out.String())
 	}
 
 	out.Reset()
@@ -162,8 +162,8 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	if code := run([]string{"delete", "--config", plugCfgPath}, &out, &errBuf); code != 0 {
 		t.Fatalf("delete with plugins dry-run exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "deploy-key delete") || !strings.Contains(out.String(), "DELETE") {
-		t.Fatalf("expected github + gitlab revoke plans in delete dry-run:\n%s", out.String())
+	if !strings.Contains(out.String(), "zero_secret_revoke") {
+		t.Fatalf("expected zero-secret revoke notice in delete dry-run:\n%s", out.String())
 	}
 
 	out.Reset()

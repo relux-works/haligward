@@ -1,0 +1,575 @@
+package seatproxy
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+	"sync"
+)
+
+// InjectMode defines how a CredentialRule substitutes a seat's dummy macro
+// with a real host-RAM token on an allowlisted upstream request.
+type InjectMode string
+
+const (
+	// InjectBearer replaces the seat macro inside Authorization: Bearer <macro>
+	// (or another configured bearer header).
+	InjectBearer InjectMode = "bearer"
+	// InjectBasicGit decodes HTTP Basic auth on git smart-HTTP endpoints,
+	// verifies the dummy password matches Macro, and re-encodes using
+	// BasicUsername (e.g. "x-access-token" or "oauth2") and the real token.
+	InjectBasicGit InjectMode = "basic_git"
+	// InjectHeader replaces the seat macro inside InjectHeader (e.g.
+	// PRIVATE-TOKEN, X-API-Key, or Authorization).
+	InjectHeader InjectMode = "header"
+)
+
+// PolicyDecision is the structured L7 verdict recorded in host audit logs.
+type PolicyDecision string
+
+const (
+	DecisionAllowInject PolicyDecision = "allow_inject"
+	DecisionAllowNoSwap PolicyDecision = "allow_no_macro"
+	DecisionDenyPolicy  PolicyDecision = "deny_policy"
+	DecisionDenyScope   PolicyDecision = "deny_scope"
+	DecisionPassthrough PolicyDecision = "passthrough"
+)
+
+// TokenSource supplies a real upstream credential strictly in host RAM.
+type TokenSource interface {
+	Name() string
+	Token(ctx context.Context) (string, error)
+	AllActiveSecrets() []string
+}
+
+// StaticTokenSource holds an immutable host-RAM token (e.g., host FG-PAT
+// fallback, GitLab PAT, or Axiloom per-seat RBAC token).
+type StaticTokenSource struct {
+	name  string
+	token string
+}
+
+// NewStaticTokenSource constructs a RAM-only TokenSource.
+func NewStaticTokenSource(name, token string) (*StaticTokenSource, error) {
+	t := strings.TrimSpace(token)
+	if t == "" {
+		return nil, fmt.Errorf("seatproxy: static token source %q requires non-empty token", name)
+	}
+	return &StaticTokenSource{name: name, token: t}, nil
+}
+
+// LoadStaticTokenFile loads a real token strictly from a regular 0600
+// non-symlink file (NEVER reads macOS Keychain).
+func LoadStaticTokenFile(name, path string) (*StaticTokenSource, error) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return nil, fmt.Errorf("seatproxy: token file path required for %q", name)
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		return nil, fmt.Errorf("seatproxy: stat token file %s: %w", p, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("seatproxy: refusing non-regular or symlink token file %s", p)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("seatproxy: refusing overly permissive token file %s (mode %04o; want 0600)", p, perm)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	return NewStaticTokenSource(name, string(raw))
+}
+
+func (s *StaticTokenSource) Name() string                              { return s.name }
+func (s *StaticTokenSource) Token(_ context.Context) (string, error)   { return s.token, nil }
+func (s *StaticTokenSource) AllActiveSecrets() []string                { return []string{s.token} }
+
+// DynamicTokenSource wraps a thread-safe provider function (e.g., GitLab
+// scoped project/group token mint+revoke or external refresher) in host RAM.
+type DynamicTokenSource struct {
+	name   string
+	mint   func(ctx context.Context) (string, error)
+	revoke func(ctx context.Context, token string) error
+
+	mu      sync.Mutex
+	current string
+	history []string
+}
+
+// NewDynamicTokenSource creates a lazy host-RAM token source with optional revoke.
+func NewDynamicTokenSource(name string, mint func(context.Context) (string, error), revoke func(context.Context, string) error) (*DynamicTokenSource, error) {
+	if mint == nil {
+		return nil, fmt.Errorf("seatproxy: dynamic token source %q requires mint function", name)
+	}
+	return &DynamicTokenSource{name: name, mint: mint, revoke: revoke}, nil
+}
+
+func (d *DynamicTokenSource) Name() string { return d.name }
+
+func (d *DynamicTokenSource) Token(ctx context.Context) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.current != "" {
+		return d.current, nil
+	}
+	tok, err := d.mint(ctx)
+	if err != nil {
+		return "", err
+	}
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return "", fmt.Errorf("seatproxy: dynamic token source %q returned empty token", d.name)
+	}
+	d.current = tok
+	d.history = appendSecretBounded(d.history, tok, 4)
+	return tok, nil
+}
+
+// Revoke revokes the currently held token via the configured revoke callback.
+func (d *DynamicTokenSource) Revoke(ctx context.Context) error {
+	d.mu.Lock()
+	tok := d.current
+	d.current = ""
+	d.mu.Unlock()
+	if tok == "" || d.revoke == nil {
+		return nil
+	}
+	return d.revoke(ctx, tok)
+}
+
+func (d *DynamicTokenSource) AllActiveSecrets() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]string, len(d.history))
+	copy(out, d.history)
+	return out
+}
+
+func appendSecretBounded(hist []string, sec string, maxN int) []string {
+	if sec == "" {
+		return hist
+	}
+	for _, h := range hist {
+		if h == sec {
+			return hist
+		}
+	}
+	hist = append(hist, sec)
+	if len(hist) > maxN {
+		hist = hist[len(hist)-maxN:]
+	}
+	return hist
+}
+
+// CredentialRule declaratively binds a host-RAM TokenSource to an exact L7
+// (host, path_prefix, method) capability boundary for one seat.
+type CredentialRule struct {
+	Provider      string
+	MatchHost     string
+	MatchPaths    []string
+	MatchMethods  []string
+	DenyPaths     []string
+	DenyMethods   []string
+	DenyQuerySubs []string
+	InjectMode    InjectMode
+	InjectHeader  string
+	BasicUsername string
+	Macro         string
+	Source        TokenSource
+	ReadOnly      bool
+}
+
+// NewGitHubRepoRules builds defense-in-depth L7 capability rules for GitHub
+// git smart-HTTP (github.com) and REST API (api.github.com) strictly narrowed
+// to repos. Always denies DELETE /repos/*; when readOnly is true, also denies
+// git-receive-pack (push) and non-GET/HEAD API calls.
+func NewGitHubRepoRules(gitHost, apiHost string, repos []string, readOnly bool, gitMacro, apiMacro string, src TokenSource) ([]CredentialRule, error) {
+	if src == nil {
+		return nil, errors.New("seatproxy: github rules require non-nil TokenSource")
+	}
+	if len(repos) == 0 {
+		return nil, errors.New("seatproxy: github rules require at least one owner/repo")
+	}
+	if strings.TrimSpace(gitHost) == "" {
+		gitHost = "github.com"
+	}
+	if strings.TrimSpace(apiHost) == "" {
+		apiHost = "api.github.com"
+	}
+	if strings.TrimSpace(gitMacro) == "" {
+		gitMacro = "hwproxy_dummy_git"
+	}
+	if strings.TrimSpace(apiMacro) == "" {
+		apiMacro = "hwproxy_dummy_gh"
+	}
+
+	var gitPaths, apiPaths []string
+	for _, raw := range repos {
+		repo := strings.Trim(strings.TrimSpace(raw), "/")
+		repo = strings.TrimSuffix(repo, ".git")
+		if !validRepoSlug(repo) {
+			return nil, fmt.Errorf("seatproxy: invalid github repo %q (want owner/repo)", raw)
+		}
+		gitPaths = append(gitPaths, "/"+repo+".git", "/"+repo)
+		apiPaths = append(apiPaths, "/repos/"+repo)
+	}
+
+	gitRule := CredentialRule{
+		Provider:      "github_git",
+		MatchHost:     strings.ToLower(strings.TrimSpace(gitHost)),
+		MatchPaths:    gitPaths,
+		MatchMethods:  []string{http.MethodGet, http.MethodHead, http.MethodPost},
+		InjectMode:    InjectBasicGit,
+		InjectHeader:  "Authorization",
+		BasicUsername: "x-access-token",
+		Macro:         gitMacro,
+		Source:        src,
+		ReadOnly:      readOnly,
+	}
+	if readOnly {
+		gitRule.DenyPaths = []string{"/git-receive-pack"}
+		gitRule.DenyQuerySubs = []string{"service=git-receive-pack"}
+	}
+
+	apiMethods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch}
+	if readOnly {
+		apiMethods = []string{http.MethodGet, http.MethodHead}
+	}
+	apiRule := CredentialRule{
+		Provider:     "github_api",
+		MatchHost:    strings.ToLower(strings.TrimSpace(apiHost)),
+		MatchPaths:   apiPaths,
+		MatchMethods: apiMethods,
+		DenyMethods:  []string{http.MethodDelete},
+		InjectMode:   InjectBearer,
+		InjectHeader: "Authorization",
+		Macro:        apiMacro,
+		Source:       src,
+		ReadOnly:     readOnly,
+	}
+
+	return []CredentialRule{gitRule, apiRule}, nil
+}
+
+// NewGitLabRepoRules builds defense-in-depth L7 capability rules for GitLab
+// git smart-HTTP and /api/v4/projects/<encoded> endpoints strictly narrowed
+// to repos. Always denies DELETE; denies git-receive-pack and writes when
+// readOnly is true.
+func NewGitLabRepoRules(host string, repos []string, readOnly bool, gitMacro, apiMacro string, src TokenSource) ([]CredentialRule, error) {
+	if src == nil {
+		return nil, errors.New("seatproxy: gitlab rules require non-nil TokenSource")
+	}
+	if len(repos) == 0 {
+		return nil, errors.New("seatproxy: gitlab rules require at least one group/project")
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		host = "gitlab.com"
+	}
+	if strings.TrimSpace(gitMacro) == "" {
+		gitMacro = "hwproxy_dummy_git"
+	}
+	if strings.TrimSpace(apiMacro) == "" {
+		apiMacro = "hwproxy_dummy_gl"
+	}
+
+	var gitPaths, apiPaths []string
+	for _, raw := range repos {
+		repo := strings.Trim(strings.TrimSpace(raw), "/")
+		repo = strings.TrimSuffix(repo, ".git")
+		if !validRepoSlug(repo) {
+			return nil, fmt.Errorf("seatproxy: invalid gitlab project %q", raw)
+		}
+		gitPaths = append(gitPaths, "/"+repo+".git", "/"+repo)
+		apiPaths = append(apiPaths, "/api/v4/projects/"+url.PathEscape(repo), "/api/v4/projects/"+repo)
+	}
+
+	gitRule := CredentialRule{
+		Provider:      "gitlab_git",
+		MatchHost:     host,
+		MatchPaths:    gitPaths,
+		MatchMethods:  []string{http.MethodGet, http.MethodHead, http.MethodPost},
+		InjectMode:    InjectBasicGit,
+		InjectHeader:  "Authorization",
+		BasicUsername: "oauth2",
+		Macro:         gitMacro,
+		Source:        src,
+		ReadOnly:      readOnly,
+	}
+	if readOnly {
+		gitRule.DenyPaths = []string{"/git-receive-pack"}
+		gitRule.DenyQuerySubs = []string{"service=git-receive-pack"}
+	}
+
+	apiMethods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch}
+	if readOnly {
+		apiMethods = []string{http.MethodGet, http.MethodHead}
+	}
+	apiRule := CredentialRule{
+		Provider:     "gitlab_api",
+		MatchHost:    host,
+		MatchPaths:   apiPaths,
+		MatchMethods: apiMethods,
+		DenyMethods:  []string{http.MethodDelete},
+		InjectMode:   InjectHeader,
+		InjectHeader: "PRIVATE-TOKEN",
+		Macro:        apiMacro,
+		Source:       src,
+		ReadOnly:     readOnly,
+	}
+
+	return []CredentialRule{gitRule, apiRule}, nil
+}
+
+// NewBearerAPIRule constructs a declarative L7 capability rule for Axiloom or
+// any generic HTTPS bearer/header API.
+func NewBearerAPIRule(provider, host string, matchPaths, matchMethods, denyMethods []string, headerName, macro string, src TokenSource) (CredentialRule, error) {
+	if src == nil {
+		return CredentialRule{}, fmt.Errorf("seatproxy: %s rule requires non-nil TokenSource", provider)
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return CredentialRule{}, fmt.Errorf("seatproxy: %s rule requires MatchHost", provider)
+	}
+	mode := InjectBearer
+	if strings.TrimSpace(headerName) == "" {
+		headerName = "Authorization"
+	} else if !strings.EqualFold(headerName, "Authorization") {
+		mode = InjectHeader
+	}
+	if strings.TrimSpace(macro) == "" {
+		macro = "hwproxy_dummy_" + strings.ToLower(strings.TrimSpace(provider))
+	}
+	return CredentialRule{
+		Provider:     provider,
+		MatchHost:    host,
+		MatchPaths:   matchPaths,
+		MatchMethods: matchMethods,
+		DenyMethods:  denyMethods,
+		InjectMode:   mode,
+		InjectHeader: headerName,
+		Macro:        macro,
+		Source:       src,
+	}, nil
+}
+
+func validRepoSlug(repo string) bool {
+	if repo == "" || strings.Contains(repo, "..") || strings.ContainsAny(repo, " \t\r\n?#@") {
+		return false
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// evaluateCapabilityHost evaluates all capability rules bound to host for req.
+// Returns (matchedRule, decision, reason).
+//   - If no CapabilityRule owns host, returns (nil, DecisionPassthrough, "").
+//   - If host IS owned by >= 1 CapabilityRule, any request violating DenyMethods,
+//     DenyPaths, DenyQuerySubs, MatchMethods, or outside all MatchPaths fails
+//     closed with DecisionDenyPolicy or DecisionDenyScope (HTTP 403).
+func evaluateCapabilityHost(rules []CredentialRule, host, reqPath, rawPath, rawQuery, method string) (*CredentialRule, PolicyDecision, string) {
+	var hostRules []*CredentialRule
+	for i := range rules {
+		if strings.EqualFold(rules[i].MatchHost, host) {
+			hostRules = append(hostRules, &rules[i])
+		}
+	}
+	if len(hostRules) == 0 {
+		return nil, DecisionPassthrough, ""
+	}
+	// Reject path traversal immediately on capability-managed hosts.
+	if strings.Contains(reqPath, "..") || strings.Contains(rawPath, "..") {
+		return hostRules[0], DecisionDenyPolicy, "path_traversal_denied"
+	}
+
+	upperMethod := strings.ToUpper(strings.TrimSpace(method))
+	var deniedRule *CredentialRule
+	var deniedReason string
+
+	for _, rule := range hostRules {
+		if !capabilityPathMatches(rule.MatchPaths, reqPath, rawPath) {
+			continue
+		}
+		// Path matched this rule: check explicit denies first (deny wins!).
+		for _, dm := range rule.DenyMethods {
+			if strings.EqualFold(dm, upperMethod) {
+				deniedRule = rule
+				deniedReason = "method_denied:" + upperMethod
+				goto nextRule
+			}
+		}
+		for _, dp := range rule.DenyPaths {
+			if pathHasSegmentOrSuffix(reqPath, dp) || pathHasSegmentOrSuffix(rawPath, dp) {
+				deniedRule = rule
+				deniedReason = "path_denied:" + dp
+				goto nextRule
+			}
+		}
+		for _, dq := range rule.DenyQuerySubs {
+			if dq != "" && strings.Contains(strings.ToLower(rawQuery), strings.ToLower(dq)) {
+				deniedRule = rule
+				deniedReason = "query_denied:" + dq
+				goto nextRule
+			}
+		}
+		if len(rule.MatchMethods) > 0 && !methodInList(upperMethod, rule.MatchMethods) {
+			deniedRule = rule
+			deniedReason = "method_not_allowed:" + upperMethod
+			goto nextRule
+		}
+		return rule, DecisionAllowInject, ""
+	nextRule:
+	}
+
+	if deniedRule != nil {
+		return deniedRule, DecisionDenyPolicy, deniedReason
+	}
+	return hostRules[0], DecisionDenyScope, "path_outside_seat_scope"
+}
+
+func capabilityPathMatches(prefixes []string, reqPath, rawPath string) bool {
+	if len(prefixes) == 0 {
+		return true
+	}
+	cleanReq := path.Clean("/" + reqPath)
+	candidates := []string{cleanReq, reqPath}
+	if rawPath != "" {
+		candidates = append(candidates, rawPath)
+	}
+	for _, p := range prefixes {
+		if p == "" || p == "/" {
+			return true
+		}
+		trimmed := strings.TrimRight(p, "/")
+		for _, c := range candidates {
+			if strings.HasSuffix(p, "/") {
+				if strings.HasPrefix(c, p) {
+					return true
+				}
+			} else if c == trimmed || strings.HasPrefix(c, trimmed+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func pathHasSegmentOrSuffix(p, deny string) bool {
+	if p == "" || deny == "" {
+		return false
+	}
+	if strings.HasSuffix(p, deny) || strings.Contains(p, deny+"/") || strings.HasPrefix(p, deny) {
+		return true
+	}
+	return false
+}
+
+func methodInList(method string, allowed []string) bool {
+	for _, a := range allowed {
+		if strings.EqualFold(strings.TrimSpace(a), method) {
+			return true
+		}
+	}
+	return false
+}
+
+// injectCapabilityHeader substitutes rule.Macro with the real host-RAM token
+// from rule.Source strictly according to rule.InjectMode. Returns (injected, err).
+func injectCapabilityHeader(ctx context.Context, h http.Header, rule *CredentialRule) (bool, error) {
+	if rule == nil || rule.Source == nil || rule.Macro == "" {
+		return false, nil
+	}
+	hdrName := rule.InjectHeader
+	if hdrName == "" {
+		hdrName = "Authorization"
+	}
+
+	switch rule.InjectMode {
+	case InjectBasicGit:
+		// Check incoming Authorization: Basic <base64(user:pass)> where pass == Macro.
+		vals := h.Values(hdrName)
+		for _, v := range vals {
+			if len(v) < 6 || !strings.EqualFold(v[:6], "Basic ") {
+				continue
+			}
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(v[6:]))
+			if err != nil {
+				continue
+			}
+			userPart, passPart, ok := strings.Cut(string(decoded), ":")
+			if !ok {
+				continue
+			}
+			if passPart == rule.Macro || userPart == rule.Macro {
+				realTok, terr := rule.Source.Token(ctx)
+				if terr != nil {
+					return false, terr
+				}
+				user := rule.BasicUsername
+				if user == "" {
+					user = userPart
+				}
+				encoded := base64.StdEncoding.EncodeToString([]byte(user + ":" + realTok))
+				h.Set(hdrName, "Basic "+encoded)
+				return true, nil
+			}
+		}
+		return false, nil
+
+	case InjectBearer, InjectHeader:
+		// Also check Authorization fallback for GitLab/API clients sending Bearer macro.
+		hdrCandidates := []string{hdrName}
+		if !strings.EqualFold(hdrName, "Authorization") {
+			hdrCandidates = append(hdrCandidates, "Authorization")
+		}
+		for _, candidate := range hdrCandidates {
+			vals := h.Values(candidate)
+			if len(vals) == 0 {
+				continue
+			}
+			matched := false
+			for _, v := range vals {
+				if strings.Contains(v, rule.Macro) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+			realTok, terr := rule.Source.Token(ctx)
+			if terr != nil {
+				return false, terr
+			}
+			updated := make([]string, len(vals))
+			for i, v := range vals {
+				updated[i] = strings.ReplaceAll(v, rule.Macro, realTok)
+			}
+			h.Del(candidate)
+			for _, v := range updated {
+				h.Add(candidate, v)
+			}
+			return true, nil
+		}
+		return false, nil
+
+	default:
+		return false, fmt.Errorf("seatproxy: unsupported inject mode %q", rule.InjectMode)
+	}
+}
