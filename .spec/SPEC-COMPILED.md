@@ -1,0 +1,1088 @@
+# Haligward — Unified Compiled Specification
+
+- **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
+- **Board Sequence (`board_seq`):** `787`
+- **Published Nodes:** `28` (`57` support edges)
+
+## Table of Contents
+
+- **1. Root Axioms (Foundational Invariants)**
+  - [`AXIOM-261126-39atr4` — AXIOM-261126-39atr4: Haligward Agent Environment, Composition & Decoupled Provider Foundation](./specs/AXIOM-261126-39atr4.md) (`accepted`)
+- **3. Normative Specifications (RFC 2119 / RFC 8174)**
+  - [`SPEC-004` — SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)](./specs/SPEC-004.md) (`accepted`)
+  - [`SPEC-005` — SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010)](./specs/SPEC-005.md) (`accepted`)
+  - [`SPEC-006` — SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)](./specs/SPEC-006.md) (`accepted`)
+  - [`SPEC-007` — SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009)](./specs/SPEC-007.md) (`accepted`)
+  - [`SPEC-009` — SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)](./specs/SPEC-009.md) (`accepted`)
+  - [`SPEC-010` — SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)](./specs/SPEC-010.md) (`accepted`)
+  - [`SPEC-011` — SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009)](./specs/SPEC-011.md) (`accepted`)
+  - [`SPEC-012` — SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward & haligward-configurator (HW-API-001..008)](./specs/SPEC-012.md) (`accepted`)
+  - [`SPEC-013` — SPEC-013: Zero-Downtime Legacy Brand Compatibility & 3-Tier Fallback Resolution (HW-MIG-001..008)](./specs/SPEC-013.md) (`accepted`)
+  - [`SPEC-015` — SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007)](./specs/SPEC-015.md) (`accepted`)
+  - [`SPEC-016` — SPEC-016: Declarative LaunchSpec, Fleet Up & Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007)](./specs/SPEC-016.md) (`accepted`)
+  - [`SPEC-017` — SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)](./specs/SPEC-017.md) (`accepted`)
+  - [`SPEC-018` — SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)](./specs/SPEC-018.md) (`accepted`)
+  - [`SPEC-019` — SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)](./specs/SPEC-019.md) (`accepted`)
+  - [`SPEC-020` — SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)](./specs/SPEC-020.md) (`accepted`)
+- **5. SSOT Registries & Schemas**
+  - [`REG-001` — REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry](./specs/REG-001.md) (`accepted`)
+- **7. Executable Conformance Suites**
+  - [`CONF-001` — CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)](./specs/CONF-001.md) (`accepted`)
+  - [`CONF-002` — CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)](./specs/CONF-002.md) (`accepted`)
+  - [`CONF-004` — CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)](./specs/CONF-004.md) (`accepted`)
+  - [`CONF-005` — CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011)](./specs/CONF-005.md) (`accepted`)
+  - [`CONF-006` — CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012)](./specs/CONF-006.md) (`accepted`)
+  - [`CONF-007` — CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013)](./specs/CONF-007.md) (`accepted`)
+  - [`CONF-008` — CONF-008: Declarative LaunchSpec, Fleet Up & Provider Integration Conformance Suite (SPEC-015, SPEC-016)](./specs/CONF-008.md) (`accepted`)
+  - [`CONF-009` — CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)](./specs/CONF-009.md) (`accepted`)
+  - [`CONF-010` — CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)](./specs/CONF-010.md) (`accepted`)
+  - [`CONF-011` — CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)](./specs/CONF-011.md) (`accepted`)
+  - [`CONF-012` — CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)](./specs/CONF-012.md) (`accepted`)
+
+---
+
+## 1. Root Axioms (Foundational Invariants)
+
+### AXIOM-261126-39atr4: Haligward Agent Environment, Composition & Decoupled Provider Foundation
+
+- **Key:** `AXIOM-261126-39atr4` · **Type:** `axiom` · **State:** `accepted` · **Support:** `supported` · **Depth:** `0` · **Revision:** `r3` (`rev_ppunrs567esaz7ziz4px2yudae`)
+- **Supports:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `SPEC-007`, `SPEC-009`, `SPEC-010`, `SPEC-011`, `SPEC-012`, `SPEC-013`, `SPEC-015`, `SPEC-016`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
+
+# AXIOM-261126-39atr4: Haligward Agent Environment, Composition & Decoupled Provider Foundation
+
+Haligward (`github.com/relux-works/haligward`) is a deterministic, fail-closed agent environment manager, profile/skill manager, and declarative security control plane (in-repo compiled specification snapshot: `.spec/SPEC-COMPILED.md`).
+
+1. **Deterministic Content-Addressed Materialization:** Composed root contexts, skill installations, lockfiles, and managed homes MUST be reproducible pure functions of pinned inputs with zero hidden host-state drift and zero silent best-effort repair.
+2. **Fail-Closed Security & Zero-Secret Seats:** Every manifest, lockfile, credential-store policy, OS seat boundary, capability proxy allowlist, signing socket peer check, and egress firewall rule MUST fail closed on unknown fields, symlink traversal, invalid permissions, or unrecognized codes.
+3. **Config-Driven Provider Decoupling (`providers.*`):** External runtime adapters (`runtime_provider`, e.g., `haligward-pantheon`), supervised session hosts (`session_host`, e.g., `haligward-sanctuary`), OS seat providers (`seat_provider`, e.g., `haligward-seat`), capability proxies (`capability_proxy`, e.g., `haligward-proxy`), and egress firewalls (`egress_firewall`, e.g., `haligward-firewall`) are independent pluggable subsystems invoked exclusively across closed CLI/JSON/UDS contracts — never coupled by mandatory Go module imports or hardcoded binary paths.
+
+---
+
+## 3. Normative Specifications (RFC 2119 / RFC 8174)
+
+### SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)
+
+- **Key:** `SPEC-004` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_2efhelz4tcnkummji2fmpgxcaa`)
+- **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `CONF-001`, `REG-001`
+
+# SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines Haligward's profile composition engine (`internal/contextpkg`, `internal/contextlock`, `internal/contextmaterialize`, `internal/profilegraph`, `internal/projectcontext`, `internal/mcp`): manifest parsing (`agent-context.json` v1..5, `agent-mcp.json` v1), same-repo relative `requires` resolution, deterministic dependency closure (`context.lock` v1, 2, 4, 5, 6), Kahn topological ordering with explicit precedence, and `curator-root-context-v2` root-context materialization.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Target-harness root-context filenames and managed-home layouts are obtained from an out-of-scope `runtime_provider` (`SPEC-007`). Skill packaging and security scanning are specified in `SPEC-005`.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-CTX-001` (`decided`): **Closed Manifest Schema Admission:** `agent-context.json` MUST accept strictly `schema_version` in `{1, 2, 3, 4, 5}` (v3 adds `startup_verification`, v4 adds `skill_capabilities`, v5 adds `skill_files` include/exclude filters); `agent-mcp.json` MUST accept strictly `schema_version = 1`. Unknown JSON fields or unsupported versions MUST fail closed.
+- `HW-CTX-002` (`decided`): **Same-Repo Relative `requires` Resolution:** A member MAY reference a peer package inside the same Git repository via `source.type = "relative"` with a normalized relative `path`. The resolver MUST pin the child to the parent repository's resolved Git commit SHA and MUST reject any path escaping the repository root (`..` traversal, symlinks outside repo root).
+- `HW-CTX-003` (`decided`): **Deterministic Closure & `context.lock`:** Closure resolution MUST produce a byte-deterministic `context.lock` (`schema_version` in `{1, 2, 4, 5, 6}`; v3 unused; v1 uses `hash_version: 1`, v2/4/5/6 use `hash_version: 2`, v4 adds project-context/settings, v5 adds `skill_plan`, v6 adds skill integrity digests). Cycles or conflicting version pins MUST fail closed.
+- `HW-CTX-004` (`decided`): **Kahn Emission Order & Precedence:** `EmittedOrder` MUST topologically sort members via deterministic Kahn ordering (dependencies first, lexicographically smallest ready name first), stably ordered by effective weight under `winner` (`higher-weight` | `lower-weight`) and `placement` (`winner-last` | `winner-first`).
+- `HW-CTX-005` (`decided`): **Deterministic `curator-root-context-v2` Header & Hash Binding:** Materialized root-context bytes MUST be a pure function of `(lock, precedence, environment, form)` emitting `HeaderTypeLine = "curator-root-context-v2"`, sorted `member:` lines, `lock: sha256:<hex>`, `generated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)`, and `NoticeLine`. Direct manual edits MUST be detected as drift.
+- `HW-CTX-006` (`decided`): **Monolithic, Referenced & System-Prompt Forms:** Context materialization MUST support `monolithic`, `referenced` (chapter parts), and system-prompt emission (respecting system-module admission and zero-module pure umbrellas where `HasContext == false`).
+- `HW-CTX-007` (`decided`): **MCP Declaration & Conflict Refusal (`agent-mcp.json`):** Composed MCP server declarations MUST be validated strictly against `agent-mcp` v1; conflicting server IDs across members MUST fail closed unless explicitly resolved by profile precedence rules.
+- `HW-CTX-008` (`decided`): **Project Context & Settings Composition:** When `context.lock` v4+ binds project context or settings fragments, composition MUST validate deterministic merge boundaries and refuse ambient unpinned host files.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Resolution Pipeline:** `ParseManifest(v1..5) -> ResolveRequires(git|relative) -> DetectCycles -> EmitLock(v1|2|4|5|6) -> KahnSort(precedence) -> Materialize(monolithic|referenced)`.
+- **Verdicts:** `Admit` (schema valid, DAG acyclic, digests verified); `Refuse` (`ERR_SCHEMA_VERSION`, `ERR_CYCLE`, `ERR_PATH_ESCAPE`, `ERR_DIGEST_MISMATCH`, `ERR_DRIFT_DETECTED`); `Close` (lockfile and materialized bytes committed atomically).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI Surfaces:** `haligward env install|sync|status|diff|lock|verify`, `haligward profile install [--replace]`.
+- **Supported Lock Versions:** `1, 2, 4, 5, 6` (v3 rejected).
+- **Refusal Codes:** `unsupported_schema_version`, `dependency_cycle`, `relative_path_escape`, `lock_digest_mismatch`, `materialized_drift_detected`, `mcp_server_conflict`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Repository Escape via Symlink or `..`:** Relative `requires` and module file paths MUST be resolved with containment checks against the pinned repository tree so untrusted profiles cannot read host files (`/etc/passwd`, `~/.ssh`).
+- **Silent Drift Tampering:** Content-hash binding in `context.lock` and header comments guarantees any manual or malicious post-install modification is detected deterministically before launch.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-CTX-001..003` | `internal/contextpkg/*_test.go`, `internal/contextlock/*_test.go`, `internal/profilegraph/*_test.go` | `CONF-001` |
+| `HW-CTX-004..008` | `internal/contextmaterialize/*_test.go`, `internal/projectcontext/*_test.go`, `internal/mcp/*_test.go` | `CONF-001` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/contextpkg/... ./internal/contextlock/... ./internal/contextmaterialize/... ./internal/profilegraph/... ./internal/projectcontext/... ./internal/mcp/...`.
+
+---
+
+### SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010)
+
+- **Key:** `SPEC-005` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_wbtstbzwawk7zr3ttzrp4ehhke`)
+- **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `CONF-001`, `REG-001`
+
+# SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines Haligward's skill packaging, canonical JSON serialization (`CCJ-1`), installation/source-policy verification, two-level file filtering (`skill_files`), static security scanning (`skillcheck`), and `codex-quick-validate-v1` validation (`internal/manifest`, `internal/ccj`, `internal/skillcheck`, `internal/marker`, `internal/skillfile`, `internal/sourcepolicy`, `internal/audit`).
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Draft/future schemas absent from live `haligward` (such as `agent-skill-v10` or `tool-provisioning-v1`) are explicitly excluded. Harness-specific skill directory discovery belongs to an out-of-scope `runtime_provider` (`SPEC-007`).
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-SKIL-001` (`decided`): **Closed Skill & Install Manifest Versions:** `agent-skill.json` / `csk-skill.json` MUST accept strictly `schema_version` in `{1..9}` (v8 enables `script-worker-v1`; v9 enables `draft-sources-v2`; v10 MUST be refused). `Skillfile.json` accepts `{1, 2, 3}`, `.csk-install.json` accepts `{1..6}`, `source-policy.json` accepts `{1, 2}`, and `Skillfile.lock` accepts `{1}`.
+- `HW-SKIL-002` (`decided`): **Two-Level Skill File Filtering:** Both skill manifests (`agent-skill.json`) and profile `agent-context.json` v5+ (`skill_files`) MAY specify `include` / `exclude` glob patterns. Effective installed files MUST equal the deterministic intersection of package-allowed files and profile-filtered files; symlinks and `..` paths MUST fail closed.
+- `HW-SKIL-003` (`decided`): **`skillcheck` Guard 1 — Broken Relative References:** Relative Markdown links inside `SKILL.md` that fail to resolve within the packaged skill directory MUST emit `skill.broken_relative_reference` (severity `warn`).
+- `HW-SKIL-004` (`decided`): **`skillcheck` Guard 2 — `SKILL.md` Size Bounds:** `SKILL.md` exceeding `8,192` bytes MUST emit a size warning; `SKILL.md` exceeding `24,576` bytes MUST fail closed with `skill.skill_md_size_exceeded` (severity `error`).
+- `HW-SKIL-005` (`decided`): **`skillcheck` Guard 3 — Hidden Unicode & Secret Injection:** Any file containing bidirectional override, zero-width, or tag-block Unicode codepoints (`U+200B..U+200F`, `U+202A..U+202E`, `U+2066..U+2069`, `U+E0000..U+E007F`) MUST fail closed with `skill.hidden_unicode_injection` (severity `error`). Embedded credentials/private keys matching built-in secret patterns MUST fail closed with `skill.secret_detected` (severity `error`).
+- `HW-SKIL-006` (`decided`): **`skillcheck` Guard 4 — Script Shebang & Executable Mode:** Script files under `scripts/` MUST declare a valid `#!` shebang (`skill.script_missing_shebang`) and executable permission bit (`skill.script_not_executable`).
+- `HW-SKIL-007` (`decided`): **Canonical JSON (`CCJ-1`):** All content-hashed manifests, receipts, and lockfiles MUST serialize under `CCJ-1`: UTF-8 without BOM, bytewise lexicographically sorted object keys, zero insignificant whitespace, integer numbers strictly within `[-(2^53-1), 2^53-1]` (`MaxSafeInteger`), and hard refusal of floating-point decimals or exponents.
+- `HW-SKIL-008` (`decided`): **`codex-quick-validate-v1` Exit Contract:** Quick validation of skill frontmatter and structure MUST return closed exit codes: `0` (valid), `1` (validation failure), `2` (usage/CLI error), `3` (internal/I/O error).
+- `HW-SKIL-009` (`decided`): **Source Policy & Network-Contact Audit:** Skill sources MUST be admitted strictly against `source-policy.json` (v1/v2) and audited for declared vs undeclared network contacts (`internal/audit`), failing closed on denied origins.
+- `HW-SKIL-010` (`decided`): **Script Worker Assurance Boundary:** Script commands are declared-only by default; only explicit `execution_policy: "script-worker-v1"` activates portable worker controls, and `execution.mode: verified` MUST fail closed whenever a trusted provider is absent.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Validation Pipeline:** `Decode(schema v1..9) -> CCJ1Canonicalize -> SourcePolicyCheck -> SkillFilesFilter -> SkillCheck4Guards -> CommitInstallMarker(v1..6)`.
+- **Verdicts:** `Admit` (zero `error`-severity findings); `Warn` (non-blocking findings such as `skill.broken_relative_reference` or `>8192B` `SKILL.md`); `Refuse` (any `error`-severity finding, unsupported schema v10+, CCJ-1 float/overflow, or denied source policy).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI Surfaces:** `haligward skill install|verify|check|audit|lock`, `haligward skill quick-validate`.
+- **Diagnostic & Refusal Codes:** `skill.broken_relative_reference`, `skill.skill_md_size_exceeded`, `skill.hidden_unicode_injection`, `skill.secret_detected`, `skill.script_missing_shebang`, `skill.script_not_executable`, `ccj1_invalid_number`, `ccj1_bom_forbidden`, `unsupported_skill_schema`, `source_policy_denied`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Prompt Injection via Invisible Unicode:** Hidden tag characters (`U+E0000..U+E007F`) and bidi overrides (`U+202A..U+202E`) can smuggle malicious agent instructions invisible in code review; Guard 3 rejects them unconditionally.
+- **Credential Exfiltration via Packaged Skills:** Guard 3 secret regexes block accidental commit or distribution of API tokens/private keys inside skill repositories.
+- **Portable Controls Honesty:** `script-worker-v1` and `manager-worker-v1` are portable best-effort controls and NOT kernel confinement; kernel isolation requires an OS seat provider (`SPEC-017`) and egress firewall (`SPEC-019`).
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-SKIL-001..002, 009..010` | `internal/manifest/*_test.go`, `internal/marker/*_test.go`, `internal/sourcepolicy/*_test.go`, `internal/audit/*_test.go` | `CONF-001` |
+| `HW-SKIL-003..008` | `internal/skillcheck/*_test.go`, `internal/ccj/*_test.go`, `internal/crossconformance/*_test.go` | `CONF-001` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/manifest/... ./internal/ccj/... ./internal/skillcheck/... ./internal/marker/... ./internal/audit/...`.
+
+---
+
+### SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)
+
+- **Key:** `SPEC-006` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_5skxyqhatszfeguen4qjh463hu`)
+- **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `CONF-001`, `REG-001`, `SPEC-009`, `SPEC-017`
+
+# SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines Haligward's managed-home environment isolation layer (`internal/envmarker`, `internal/envprofile`, `internal/envseed`, `internal/snapshot`, `internal/launcher`): `.agent-environment.json` markers (`schema_version` in `{1, 2, 3, 7}` including Codex Seed C), env-var and flag-home transport bindings, credential passthrough policy enforcement, and immutable managed-home snapshots (`v1`, `snapshot-launch-v1/v2`).
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Per-harness home directory conventions and seed file paths are queried from an out-of-scope `runtime_provider` (`SPEC-007`). Credential storage backends (`keychain`/`file`/`native`) are governed by `SPEC-009`, and zero-secret OS seats are governed by `SPEC-017`/`SPEC-018`.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-ENV-001` (`decided`): **Closed Environment Marker Schemas:** `.agent-environment.json` MUST accept strictly `schema_version` in `{1, 2, 3, 7}` (v7 adds Codex Seed C structured auth/config metadata; v4..6 and v8+ MUST fail closed).
+- `HW-ENV-002` (`decided`): **Dedicated Isolated Managed Home:** Each Haligward environment MUST materialize an isolated home directory tree (root context, skills, MCP settings, environment marker) distinct from the operator's default `$HOME` so concurrent sessions never collide on shared state or locks.
+- `HW-ENV-003` (`decided`): **Transport Modes (Env-Var & Flag-Home):** Launch fragments MUST support closed versions `v2`, `v4` (Muse), and `v7` (flag-home transport, e.g. `--app-data-dir` / `--config-dir` where the target harness supports CLI home flags rather than `HOME` override).
+- `HW-ENV-004` (`decided`): **Preflight & Seed Verification:** Before first launch or sync, Haligward MUST request home layout and seed planning from the configured `runtime_provider` (`home-plan`) and enforce seed ownership/permission checks without copying arbitrary unapproved dotfiles.
+- `HW-ENV-005` (`decided`): **Explicit Credential Passthrough Policy:** Environment variables and auth files copied or linked into a managed home MUST be explicitly allowlisted by environment configuration and `SPEC-009` credential-store policy; ambient host secrets MUST NOT leak implicitly.
+- `HW-ENV-006` (`decided`): **Zero-Secret Mode Compatibility:** When launched inside an OS-isolated seat with a capability proxy (`SPEC-017`/`SPEC-018`), managed-home seeding MUST inject ONLY non-secret dummy/macro placeholders and proxy CA/URL bindings while keeping real bearer tokens and private keys completely absent from the seat home.
+- `HW-ENV-007` (`decided`): **Immutable Managed-Home Snapshots:** Managed-home snapshots (`v1`) and snapshot launch descriptors (`snapshot-launch-v1`, `snapshot-launch-v2`) MUST bind exact content digests and fail closed if snapshot files are mutated or missing.
+- `HW-ENV-008` (`decided`): **Environment Resolution Precedence:** Active environment resolution MUST follow deterministic precedence: explicit `--env` flag > workspace binding > machine config default environment; ambiguous or missing environments MUST fail closed.
+- `HW-ENV-009` (`decided`): **Atomic Sync & Drift Detection:** `haligward env sync` MUST write updated markers and materialized files atomically and report exact drift diffs rather than silently overwriting user-modified untracked files.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Environment Lifecycle:** `Uninitialized -> Seeded -> Synced (marker v1|2|3|7) -> Launched | Drifted -> ReSynced | Removed`.
+- **Verdicts:** `Admit` (valid marker schema, clean preflight, digests match); `Refuse` (`unsupported_env_marker`, `home_escape`, `preflight_failed`, `snapshot_digest_mismatch`, `credential_policy_denied`).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI Surfaces:** `haligward env create|install|sync|status|list|remove|snapshot|launch`.
+- **Refusal Codes:** `unsupported_env_marker`, `env_not_found`, `env_drift_detected`, `preflight_failed`, `snapshot_corrupt`, `credential_passthrough_denied`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Cross-Environment Lock & Token Leakage:** Isolating each environment's app-data/config directories prevents concurrent leads/workers from corrupting shared caches or exposing one environment's tokens to another.
+- **Symlink Traversal in Seeding:** Seed source and destination paths MUST reject symlinks escaping allowed source/target roots.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-ENV-001..005, 008..009` | `internal/envmarker/*_test.go`, `internal/envprofile/*_test.go`, `internal/envseed/*_test.go` | `CONF-001` |
+| `HW-ENV-006..007` | `internal/snapshot/*_test.go`, `internal/launcher/*_test.go` | `CONF-001` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/envmarker/... ./internal/envprofile/... ./internal/envseed/... ./internal/snapshot/... ./internal/launcher/...`.
+
+---
+
+### SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009)
+
+- **Key:** `SPEC-007` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_xuuqlb5jcqgqc36cpju7u4f6sq`)
+- **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `CONF-009`, `REG-001`, `SPEC-010`, `SPEC-011`, `SPEC-012`, `SPEC-015`, `SPEC-016`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
+
+# SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines Haligward's declarative, config-driven **Provider Registry** (`providers.*`) in machine configuration (`config.json`), `haligward-configurator`, and `internal/providers`. It decouples Haligward from compile-time Go module dependencies and hardcoded binary names across all 5 pluggable subsystem roles:
+1. `providers.runtime_provider` (default executable: `haligward-pantheon`)
+2. `providers.session_host` (default executable: `haligward-sanctuary`)
+3. `providers.seat_provider` (default executable: `haligward-seat`)
+4. `providers.capability_proxy` (default executable: `haligward-proxy`)
+5. `providers.egress_firewall` (default executable: `haligward-firewall`)
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** The internal implementations of `runtime_provider` (e.g., `haligward-pantheon` or a third-party/mock provider such as `figantheon`) and `session_host` (e.g., `haligward-sanctuary` or `figantuary`) are strictly **out of scope**. Even when `haligward-seat`, `haligward-proxy`, and `haligward-firewall` are compiled from this repository, Haligward MUST invoke them exclusively through the registered `providers.*` boundary so any compliant drop-in replacement (`figaseat`, `figaproxy`, etc.) works without modifying Haligward code.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-PROV-001` (`decided`): **Zero Compile-Time Runtime Coupling:** `haligward/go.mod` MUST NOT import any external runtime-adapter module (specifically ZERO `github.com/relux-works/haligward-pantheon` dependency) and MUST NOT import any external session-host Go module.
+- `HW-PROV-002` (`decided`): **Closed 5-Role Provider Map:** Machine configuration (`config.json` `providers` object) MUST admit strictly the 5 closed provider roles: `runtime_provider`, `session_host`, `seat_provider`, `capability_proxy`, and `egress_firewall`. Unknown provider role keys MUST fail closed with `unknown_provider_role`.
+- `HW-PROV-003` (`decided`): **Provider Entry Schema:** Each role entry MUST specify `executable` (string, non-empty command name or absolute path), optional `args` (`[]string` prepended before role subcommand), optional `timeout_seconds` (`1..300`, default `30`), optional `env` (`map[string]string` static non-secret overrides), and `enabled` (`bool`, default `true`). Unknown fields MUST fail closed (`DisallowUnknownFields`).
+- `HW-PROV-004` (`decided`): **Deterministic Resolution Precedence & Zero-Regression Defaults:** For every role `<role>`, executable resolution MUST evaluate strictly in order:
+  1. Explicit CLI flag (when provided)
+  2. Role environment variable (`HALIGWARD_RUNTIME_PROVIDER`, `HALIGWARD_SESSION_HOST`, `HALIGWARD_SEAT_PROVIDER`, `HALIGWARD_CAPABILITY_PROXY`, `HALIGWARD_EGRESS_FIREWALL`)
+  3. Machine config `providers.<role>.executable`
+  4. Default local binary name (`haligward-pantheon`, `haligward-sanctuary`, `haligward-seat`, `haligward-proxy`, `haligward-firewall`) resolved via `PATH` or `~/.local/bin/<default>`.
+  Zero-config operators experience zero UX regression.
+- `HW-PROV-005` (`decided`): **Closed Subprocess Execution & No Shell Interpolation:** Every provider invocation MUST execute via `exec.CommandContext(ctx, resolvedExe, argv...)` with explicit argv slice and bounded deadline — NEVER via `sh -c` or string interpolation.
+- `HW-PROV-006` (`decided`): **`runtime_provider` Closed CLI Wire Contract (`runtime-provider/v1`):** Haligward MUST invoke `providers.runtime_provider` using strictly: `capabilities [--harness <id>]`, `drift [--harness <id>] [--strict]`, `home-plan` (JSON stdin), and `launch-compile` (JSON stdin), validating envelope `protocol == "runtime-provider/v1"`.
+- `HW-PROV-007` (`decided`): **`session_host`, `seat_provider`, `capability_proxy` & `egress_firewall` CLI Contracts:** Haligward (`up`, `doctor`, `seat`, `seatprobe`, `syncbins`) MUST invoke `providers.session_host` (`up`, `status`, `doctor`, `list`, `start`, `stop`), `providers.seat_provider` (`init`, `status`, `exec`, `check`, `verify`), `providers.capability_proxy` (`serve`, `health`, `status`), and `providers.egress_firewall` (`plan`, `render`, `check`) via the resolved provider executable rather than hardcoded binary literals.
+- `HW-PROV-008` (`decided`): **Configurator Exposure (`haligward-configurator`):** `haligward-configurator` MUST expose read op `providers` and mutate ops `set_provider` / `unset_provider` (both CLI and `agentquery` `q`/`m`), validating executable safety and rejecting disabled/unknown roles.
+- `HW-PROV-009` (`decided`): **Fail-Closed & Drop-In Mock Replaceability:** If a configured provider is `enabled: false`, missing, exits non-zero, times out, or emits invalid JSON, Haligward MUST fail closed (`provider_disabled`, `provider_not_found`, `provider_exec_failed`, `provider_invalid_response`) with zero silent fallback to a different binary. Replacing any provider with a mock implementation (`figantheon`, `figantuary`, `figaseat`, `figaproxy`) MUST succeed end-to-end with zero Haligward code changes.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Provider Resolution Pipeline:** `LoadConfig -> ApplyEnvOverride -> CheckEnabled -> ResolvePath -> ExecWithTimeout(argv, stdin) -> DecodeJSON -> Return | FailClosed`.
+- **Verdicts:** `Admit` (enabled, resolved, exit 0, valid protocol envelope); `Refuse` (`unknown_provider_role`, `provider_disabled`, `provider_not_found`, `provider_timeout`, `provider_exec_failed`, `provider_invalid_response`).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **Config Snippet (`config.json`):**
+  ```json
+  "providers": {
+    "runtime_provider": { "executable": "haligward-pantheon", "enabled": true },
+    "session_host":     { "executable": "haligward-sanctuary", "enabled": true },
+    "seat_provider":    { "executable": "haligward-seat", "enabled": true },
+    "capability_proxy": { "executable": "haligward-proxy", "enabled": true },
+    "egress_firewall":  { "executable": "haligward-firewall", "enabled": true }
+  }
+  ```
+- **Refusal Codes:** `unknown_provider_role`, `invalid_provider_executable`, `provider_disabled`, `provider_not_found`, `provider_timeout`, `provider_exec_failed`, `provider_invalid_response`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Binary Hijack Prevention:** Relative paths containing `..` or shell metacharacters MUST be rejected (`invalid_provider_executable`). Operators in hardened environments SHOULD pin absolute paths (`/Users/<op>/.local/bin/...` or `/opt/haligward/bin/...`) in `config.json`.
+- **No Secret Leakage Across Provider Env:** Haligward MUST NOT forward raw API keys or Keychain secrets into `runtime_provider` subprocess environments during `capabilities`, `drift`, `home-plan`, or `launch-compile`.
+- **Bounded Stdout/Stderr:** Provider response buffers MUST be bounded (`<= 1 MiB`) so a misbehaving third-party provider cannot exhaust host memory.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-PROV-001..005, 008` | `internal/providers/*_test.go`, `internal/config/*_test.go`, `internal/harnessboundary/check_test.go` | `CONF-009` |
+| `HW-PROV-006..007, 009` | `internal/providers/replaceability_test.go` (`figantheon`, `figantuary`, `figaseat`, `figaproxy` drop-in mocks) | `CONF-009` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/providers/... ./internal/harnessboundary/...` AND zero `haligward-pantheon` entry in `go.mod`.
+
+---
+
+### SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)
+
+- **Key:** `SPEC-009` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_jhl267lwoe7qaniqpp6quz3ruu`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`
+- **Supports:** `CONF-002`
+
+# SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)
+## 1. Abstract, Scope & Non-Goals
+This specification defines configurable per-harness credential storage policy (`native`, `keychain`, `file`) in Haligward machine configuration and managed-home resolution across all supported harnesses (`antigravity`, `claude_code`, `codex_cli`, `opencode`, `pi`, `kimi_code`, and `muse`). It eliminates forced file-token injection on macOS Antigravity managed homes while preserving explicit file-backed workflows for headless Linux or explicit file-token operators.
+
+Non-Goals: Reading, copying, migrating, or emitting secret token bytes; bypassing system isolation locks; altering Muse's mandatory file-backend contract (`TBH_CREDENTIAL_BACKEND=file`).
+
+## 2. Terminology & Numbered Rule Inventory
+- **HW-CRED-001** (decided): Machine configuration `environments.credential_store` MUST support a wildcard machine-default slot `"*"` alongside per-profile identifiers (`identifiers.Valid(profile)`), mapping canonical environment IDs to the closed vocabulary `{"native", "file", "keychain"}`.
+- **HW-CRED-002** (decided): Effective selector precedence MUST be: (1) explicit per-profile entry `credential_store[profile][env]`, (2) machine-level default `credential_store["*"][env]`, (3) implicit `"native"`. An explicit per-profile `"native"` MUST override a non-native machine default.
+- **HW-CRED-003** (decided): CLI `env config set|show|unset` MUST accept both explicit wildcard syntax (`credential_store.*.<env>`) and two-segment harness shorthand (`credential_store.<env>` when `<env>` is a registered environment ID or alias and the value is not a profile map), canonicalizing aliases (`agy`->`antigravity`, `claude`->`claude_code`, `codex`->`codex_cli`, `kimi`->`kimi_code`) before persistence without breaking existing profile-named entries.
+- **HW-CRED-004** (decided): `environments.credential_store` MUST remain user-owned, non-lockable, rejected in system config, and atomically fail-closed on malformed values, unknown environment IDs, or invalid profile identifiers without modifying the config file.
+- **HW-CRED-005** (decided): For flag-home adapters supporting keychain + file storage (`antigravity`), effective store resolution MUST map: (a) `keychain` -> `keychain` on all platforms; (b) `file` -> `file` on all platforms; (c) `native` -> `keychain` on `darwin` and `file` on non-`darwin`.
+- **HW-CRED-006** (decided): When `antigravity` resolves to effective `keychain`, Haligward MUST NOT inject `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, MUST NOT create or require a file-link passthrough to `~/.gemini/antigravity-cli/antigravity-oauth-token`, MUST emit `launch-env-fragment-v7` with `env: {}` and `credential_store: {"selection": "keychain"}`, and MUST cleanly render `config/AGENTS.md` and `config/skills/`.
+- **HW-CRED-007** (decided): When `antigravity` resolves to effective `file`, Haligward MUST preserve the file-backed contract: inject `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, emit `launch-env-fragment-v7` with `credential_store: {"selection": "file"}`, require and symlink the native token in `shared` isolation, and omit the link in `isolated` mode.
+- **HW-CRED-008** (decided): Non-Muse adapters (`claude_code`, `codex_cli`, `opencode`, `pi`, `kimi_code`) MUST admit `native`, `keychain`, and `file` without artificial refusal. Under effective `keychain`, Haligward MUST NOT create file-link passthroughs or fail on absent credential files and MUST record linkless ambient/keychain passthrough metadata (when `VerifiedRelease` is non-empty). `muse` MUST continue refusing `keychain` with `environment_credential_store_unsupported`. Malformed/unreadable native Codex `config.toml` MUST continue failing closed (`environment_seed_unreadable` / `environment_credential_unsupported`).
+- **HW-CRED-009** (decided): When `--repair` transitions an existing managed home from a recorded `file-link` passthrough to effective `keychain`, Haligward MUST refuse with `environment_credential_conflict` if the path holds a regular file, directory, foreign symlink, or symlink to a live existing target (pointing at explicit `env migrate`). Only when the path is a recorded manager symlink to the declared native target AND that native target is absent (dead dangling symlink holding zero bytes) MAY `--repair` unlink the dead symlink during finalization.
+- **HW-CRED-010** (decided): `envfragment.CheckBoundary` MUST enforce strict flag-home fragment invariants: `credential_store.selection == "file"` MUST carry `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` and no other env var; `credential_store.selection == "keychain"` MUST carry empty `env: {}`; any mismatch MUST refuse with `environment_credential_store_unsupported`.
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit**: Valid selector (`native|keychain|file`) + supported adapter trait + valid isolation + clean passthrough state -> renders managed home and launch fragment.
+- **Refuse**: Malformed config/CLI selector, Muse `keychain`, unreadable/malformed native Codex config, Codex `isolated` under keyring/keychain, live/forked/foreign stale credential link on transition, or mismatched flag-home fragment env -> fail closed before writes with deterministic diagnostic code.
+- **Close**: Stale home (marker passthrough differs from effective store) refuses bare `resolve` with `environment_home_stale` until `--repair` or explicit `env migrate` reconciles the marker.
+
+## 4. Wire / CLI / Config / Registry Contract
+- Config file: `manager-config` schema 5/7 `environments.credential_store["*"][canonical_env]` and `environments.credential_store[profile][canonical_env]`.
+- Registry traits on `envregistry.Adapter` (zero new harness-ID branches outside exempt adapter/registry packages): `SupportsKeychainStore`, `SupportsFileStore`, `NativeDefaultStoreDarwin`.
+- Fragment: `launch-env-fragment-v7` for flag-home (`credential_store.selection` in `{"keychain","file"}`, `env` strictly bound to effective store); `launch-env-fragment-v2` for env-home adapters (`claude_code`, `codex_cli`, `opencode`, `pi`, `kimi_code`); `launch-env-fragment-v4` for `muse`.
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- Never read, print, or migrate credential file bytes; never auto-unlink live native file links, regular files, directories, or foreign symlinks.
+- Never allow packages, overlays, repositories, or system configs to set `credential_store`.
+- Prevent ambient `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` leakage into MCP `env_names` or keychain-mode launch fragments.
+- Preserve `harnessboundary` zero-growth invariant (trait-driven policy on `Adapter`, no new harness-ID branches outside owner packages).
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+- Governed by executable conformance suite `CONF-002` covering: config grammar & precedence (`*` vs profile vs implicit native), CLI 2-segment/3-segment/alias round-trip & atomic refusals, Antigravity `darwin`/`linux` x `native`/`keychain`/`file` x `shared`/`isolated` matrix, dangling-vs-live stale link transition safety, cross-harness (`claude_code`, `codex_cli`, `opencode`, `pi`, `kimi_code`, `muse`) admission matrix, flag-home fragment boundary negatives, and Muse narrowing mutation suite under `go test -race -count=1 ./...`.
+- Maturity: `prose` -> `vectors` -> `live-verified`.
+
+---
+
+### SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)
+
+- **Key:** `SPEC-010` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r5` (`rev_mjzhr3c2ebzrrsegtgompyz4qa`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`
+- **Supports:** `CONF-004`
+
+# SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)
+## 1. Abstract, Scope & Non-Goals
+This specification defines a machine-local Global Host Harness & Model Availability Registry (`runtimes`) in `~/.haligward/config.json` and the `haligward runtime <guide|list|set|enable|disable|unset>` CLI surface (mirrored in `haligward`). It allows portable agent profiles (such as `ap-layer-fleet-delegation`) to remain 100% host-agnostic while dynamically discovering which harnesses, binaries, credential stores, models, tiers, and reasoning levels are enabled on the current workstation via `haligward runtime guide`.
+
+Non-Goals: Storing API keys, OAuth tokens, or network credentials in `runtimes`; hardcoding machine-specific hostnames, usernames, or model lineups in repository code or profiles; executing remote network probes during `haligward runtime guide`.
+
+## 2. Terminology & Numbered Rule Inventory
+- **HW-RUN-001** (decided): Machine configuration MUST admit an optional top-level `runtimes` object in `manager-config` schema versions `5`, `7`, and `11` (refused in frozen schemas `1`–`3` and rejected in system config; user-owned and non-lockable).
+- **HW-RUN-002** (decided): Keys of `runtimes` MUST be canonical registered environment/harness IDs (`envregistry.ByID`); raw CLI aliases MUST be normalized at the CLI boundary before persistence and rejected in raw config files.
+- **HW-RUN-003** (decided): Each `runtimes.<harness>` entry MUST enforce a closed schema: `enabled` (bool, default false), optional `binary` (string <= 256 chars, no control chars), optional `adapter` (string <= 128 chars, no control chars), optional `credential_store` (`native` | `file` | `keychain`), optional `allowed_models` (array of closed `{id, tiers?, reasoning?, notes?}` objects with unique model IDs), and optional `notes` (string <= 1024 chars, no NUL/control chars).
+- **HW-RUN-004** (decided): `allowed_models[].tiers` MUST use the closed vocabulary `{"lead", "flagship", "heavy", "mid", "fast"}` (no duplicates), and `allowed_models[].reasoning` MUST use the closed vocabulary `{"none", "minimal", "low", "medium", "high", "xhigh", "max"}` (no duplicates). Unknown fields, null maps, duplicate model IDs, or unknown vocabulary items MUST refuse atomically without modifying `config.json`.
+- **HW-RUN-005** (decided): `credential_store` in `runtimes.<harness>` MUST stay synchronized with machine-level `environments.credential_store["*"][<harness>]`: `haligward runtime set <harness> --credential-store <val>` MUST persist both `runtimes.<harness>.credential_store` and `environments.credential_store["*"][<harness>]`, and environment resolution (`machineFromConfig`) MUST fall back to `runtimes.<harness>.credential_store` if `environments.credential_store["*"][<harness>]` is absent.
+- **HW-RUN-006** (decided): `haligward runtime guide [--json] [--all]` MUST be read-only (zero disk writes, zero secret reads, zero network calls), MUST resolve effective `credential_store` and OS-effective backend (`Adapter.EffectiveCredentialStore`), MUST probe binary presence on `PATH` (respecting hermetic test overrides), and MUST render either compact agent-ready Markdown (default) or closed `haligward-runtime-guide/v1` JSON (`--json`) including a tier-to-harness/model routing index across enabled harnesses.
+- **HW-RUN-007** (decided): `haligward runtime list [--json] [--enabled]`, `set <harness> [flags]`, `enable <harness>`, `disable <harness>`, and `unset <harness>` MUST accept CLI environment aliases, promote schema `1`–`3` files to schema `5` (preserving schema `7`/`11` and existing `security_posture`), write atomically via `config.WriteRaw`, and print canonical JSON.
+- **HW-RUN-008** (decided): `runtime` and all child subcommands (`guide`, `list`, `set`, `enable`, `disable`, `unset`) MUST be registered in `commandRegistry` with zero-write `--help` / `help runtime ...` support and byte-identical parity between `cmd/haligward`.
+- **HW-RUN-009** (decided): Production code in `internal/config/` and `cmd/` MUST remain trait- and registry-driven with zero new harness-ID branches or hardcoded host/model tables (`harnessboundary` compliant).
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit**: Valid schema 5/7/11 `runtimes` block and valid CLI flags -> atomic persist or read-only guide/list projection.
+- **Refuse**: Frozen schema 1–3, system-config `runtimes`, unknown harness ID, raw alias in file, unknown field/tier/reasoning/credential_store, duplicate model ID, malformed `--model` spec -> fail closed with exit 1/2 and zero config mutation.
+- **Close**: Unconfigured `runtimes` (`{}` or absent) is valid; `haligward runtime guide` returns an explicit unconfigured notice (`configured: false` in JSON) with setup commands instead of failing.
+
+## 4. Wire / CLI / Config / Registry Contract
+- Persisted key: top-level `runtimes` map in `~/.haligward/config.json`.
+- Guide JSON schema: `haligward-runtime-guide/v1` (`schema`, `host.{os,arch}`, `configured`, `harnesses[]`, `tiers{lead,flagship,heavy,mid,fast}`).
+- List JSON schema: `haligward-runtime-list/v1`.
+- CLI `--model` shorthand grammar: `<id>[:<tier1,tier2>[:<reasoning1,reasoning2>]]` (repeatable) plus `--models-json '<json-array>'` and `--json '<harness-obj>'`.
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- Never read credential stores, environment tokens, or private files during `runtime guide` / `runtime list`.
+- Never execute probed binaries during `runtime guide` (only `LookPath` metadata check).
+- Never accept `runtimes` from untrusted project manifests, context packages, overlays, or system configs.
+- Zero personal paths, usernames, hostnames, or private product names in repository code, specs, or tests.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+- Governed by executable conformance suite `CONF-004` (`internal/config/runtimes_test.go`, `cmd/haligward/runtime_test.go`, mirrored in `cmd/curator/runtime_test.go`) executed by `TOOL-001` (`go test -race -count=1`).
+- Maturity: `prose` -> `vectors` -> `live-verified`.
+
+> **Out-of-Scope Provider Boundary (`SPEC-007`):** Runtime harness metadata and capability probing are retrieved via the configured `providers.runtime_provider` CLI (`runtime-provider/v1`); concrete provider implementations (e.g., `haligward-pantheon`) are out of scope.
+
+---
+
+### SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009)
+
+- **Key:** `SPEC-011` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_awrvvrj3vgfuacb7cvtvjhl2dq`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`
+- **Supports:** `CONF-005`
+
+# SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009)
+## 1. Abstract, Scope & Non-Goals
+This specification defines the client/configurator separation for Haligward: keeping the everyday `haligward` CLI focused on profile install/sync/run/env-resolve and lightweight read-only runtime discovery (`haligward runtime guide`), while extracting and exposing all machine configuration inspection, validation, and mutation behind a dedicated, self-describing `haligward-configurator` binary (`cmd/haligward-configurator/`) backed by a shared internal configuration engine (`internal/machineconfig/`).
+
+Scope:
+- Shared internal engine (`internal/machineconfig/`) owning machine-config reads, writes, schema promotion, system-lock enforcement, bidirectional `credential_store`/`runtimes` sync, runtime guide generation, and configurator guide generation with ZERO duplicated logic between `cmd/haligward`, and `cmd/haligward-configurator`.
+- Standalone `haligward-configurator` CLI (`guide`, `show`, `validate`, `get`, `set`, `unset`, `env`, `runtime`, `startup-verification`, `version`, `help`).
+- Thin agent skill (`skills/haligward-configurator/SKILL.md`, 20-45 lines) pointing admin roles exclusively to `haligward-configurator guide`.
+- 100% backwards compatibility for `haligward env config ...` and `haligward runtime ...`.
+
+Non-Goals:
+- Replacing everyday profile/env materialization in `haligward`.
+- Storing, printing, or echoing secret credential material, OAuth tokens, SSH private keys, or HTTPS tokens in `guide` or `show`.
+- Hardcoding host-specific harness availability or private environment paths in public repository code or skills.
+
+## 2. Terminology & Numbered Rule Inventory
+Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, and MAY are interpreted per RFC 2119 and RFC 8174.
+- `HW-CFG-001` (decided): Single Shared Engine — `cmd/haligward`, and `cmd/haligward-configurator` MUST delegate environment knob operations, runtime registry operations, and runtime guide generation to `internal/machineconfig/` with zero duplicated mutation logic.
+- `HW-CFG-002` (decided): Self-Describing Configurator Guide — `haligward-configurator guide` MUST render live machine config metadata (path, existence, schema version, security posture, system config locks), non-secret config summary, dynamically derived closed vocabularies from `internal/config` and `internal/envregistry`, knob catalog, and exact mutation examples in both compact Markdown and `--json` (`schema: "haligward-configurator-guide/v1"`).
+- `HW-CFG-003` (decided): Read-Only & Secret-Free Discovery — `haligward-configurator guide`, `show`, `validate`, `get`, `env show`, `runtime guide`, and `runtime list` MUST perform zero disk writes, MUST NOT execute probed binaries, and MUST NOT emit secrets, credentials, or raw `build_ssh`/`build_https` token material.
+- `HW-CFG-004` (decided): Zero-Config Resilience — `haligward-configurator guide [--json]` MUST succeed with exit code 0 even when `~/.haligward/config.json` does not exist (`config.exists: false`), emitting setup guidance and the complete schema catalog.
+- `HW-CFG-005` (decided): Closed Top-Level & Environment Mutations — `haligward-configurator set|unset` MUST accept only explicitly admitted non-secret top-level keys (`security_posture`, `adapter_mode`, `default_agents`, `preferred_locale`, `skills_root`, `worktree_alias_pattern`, `allowed_sources`, `disable_builtin_registries`, `audit`, `audit_registries`, `execution`, `script_interpreters`, `script_diagnostics_dir`) or `environments.<knob>` (routed to `env set|unset`), MUST enforce system locks (`cfg.LockedBySystem`), MUST promote schemas safely (`1 -> 2` for `security_posture`; `1/2/3 -> 5` for `credential_store`/`runtimes`, preserving `5/7/11` and posture), and MUST validate atomically via `config.WriteRaw` before writing.
+- `HW-CFG-006` (decided): Zero Harness-Boundary Drift — Production files under `internal/machineconfig/` and `cmd/haligward-configurator/` MUST NOT contain hardcoded harness ID literals or per-harness branches; harness metadata and aliases MUST be sourced dynamically from `envregistry`.
+- `HW-CFG-007` (decided): Full Backwards Compatibility — All existing `haligward env config ...` and `haligward runtime ...` invocations and `cmd/haligward` == `cmd/curator` byte-identity MUST be preserved.
+- `HW-CFG-008` (decided): Thin Admin Skill — `skills/haligward-configurator/SKILL.md` MUST stay compact (<= 45 lines), remain 100% host-portable (zero personal paths, usernames, hostnames, or duplicated static schema tables), and direct admin agents to `haligward-configurator guide`.
+- `HW-CFG-009` (decided): Atomic Refusal Semantics — Invalid keys, locked keys, malformed JSON/values, unknown flags, or schema violations MUST return non-zero exit codes with explicit diagnostics on `stderr` and leave the config file byte-identical on disk.
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+Every configurator operation evaluates to one of:
+- **Admit** (exit `0`): read-only projection emitted to `stdout`, or candidate config validated via `config.Parse` and atomically written via `config.WriteRaw`.
+- **Refuse** (exit `1` or `2`): unknown command/flag/key, invalid value, locked key, or parse failure — zero bytes modified on disk, diagnostic written to `stderr`.
+- **Close** (exit `0`): zero-config `guide` reports `config.exists=false` without creating files.
+
+Data model `haligward-configurator-guide/v1`:
+- `schema`: `"haligward-configurator-guide/v1"`
+- `host`: `{"os", "arch"}`
+- `config`: `{"path", "exists", "schema_version", "security_posture", "system_config_path", "locked_keys"}`
+- `summary`: non-secret runtime, credential store, environment, and startup verification summary
+- `vocabularies`: dynamically derived harnesses, credential stores, tiers, reasoning levels, postures, isolation modes, forms, transitive system module policies, startup verification levels, schema versions
+- `knobs`: structured catalogs for `top_level`, `environments`, and `runtimes`
+- `examples`: exact CLI mutation commands
+
+## 4. Wire / CLI / Config / Registry Contract
+Binary: `cmd/haligward-configurator` (installed as `haligward-configurator`).
+Global flags: `--config <path>` (overrides `HALIGWARD_CONFIG` / `HALIGWARD_CONFIG` / default `~/.haligward/config.json`).
+Subcommands:
+- `guide [--json]`
+- `show [--json]`
+- `validate [--json]`
+- `get <key>` | `set <key> <value>` | `unset <key>`
+- `env <show|set|unset> [<knob> [<value>]]`
+- `runtime <guide|list|set|enable|disable|unset> [flags]`
+- `startup-verification [--json | --level 1..4]`
+- `version` | `help [topic]` | `-h` | `--help`
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- System locks (`LockableKeys` in system config) remain authoritative; `haligward-configurator` refuses mutations to any locked top-level or `environments.*` knob.
+- Non-secret guarantee: `guide`, `show`, and `get` MUST NOT expose `build_ssh` identities, `build_https` credentials, Keychain items, or OAuth token files; `get build_ssh` / `get build_https` are refused on the generic top-level `get/set/unset` surface.
+- Binary probing in `guide` and `runtime guide` uses `os.Stat` / `exec.LookPath` metadata only and never spawns external processes.
+- Public repository hygiene: zero personal names, home paths, hostnames, or private product references in code, tests, docs, or skills.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+Verified by `CONF-005` executed via `TOOL-001` (`go test -race -count=1`) across `internal/machineconfig`, `cmd/haligward-configurator`, `cmd/haligward`, and `internal/config`, covering positive/negative vectors for `HW-CFG-001..009`, zero-config `guide`, locked-key refusal, schema promotion/preservation (`1/2/3/5/7/11`), atomic failure integrity, bidirectional `credential_store`/`runtimes` sync, zero-write help, and live verification on target host.
+
+> **Provider Registry Admin (`SPEC-007`):** `haligward-configurator` additionally exposes `providers` (read) and `set_provider`/`unset_provider` (mutate) for the closed 5-role `providers.*` machine configuration section.
+
+---
+
+### SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward & haligward-configurator (HW-API-001..008)
+
+- **Key:** `SPEC-012` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_7vlkamukzkdghbqvonezfboiia`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`
+- **Supports:** `CONF-006`
+
+# SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward & haligward-configurator (HW-API-001..008)
+## 1. Abstract, Scope & Non-Goals
+This specification standardizes the Agent-Facing API (`guide`, `schema()`, `q <dsl>`, `m <dsl>`) across BOTH the everyday `haligward` CLI (`cmd/haligward`) and the dedicated machine-administration `haligward-configurator` CLI (`cmd/haligward-configurator`), using the canonical pure-Go `agentquery` engine (`internal/agentquery/`) and shared schemas (`internal/agentapi/`).
+
+Scope:
+- Vendor the zero-dependency standard `agentquery` package into `internal/agentquery/` (parsing, AST execution, field projection, presets, semicolon batching, `--format compact|json`, `schema()` introspection, progressive `guide(topic=...)`, `--dry-run`, `--confirm`, structured `MutationError` hints).
+- Everyday `haligward` Agent-Facing API (`haligward guide`, `haligward schema`, `haligward q <dsl>`, `haligward m <dsl>`) exposing read-only operational entities (`runtimes()`, `tiers()`, `profiles()`, `environments()`, `sessions()`, `summary()`, `schema()`, `guide()`) and safe everyday profile mutations (`use_profile()`).
+- Dedicated `haligward-configurator` Agent-Facing API (`haligward-configurator guide`, `haligward-configurator schema`, `haligward-configurator q <dsl>`, `haligward-configurator m <dsl>`) exposing machine config introspection (`status()`, `vocabularies()`, `knobs()`, `runtimes()`, `credential_stores()`, `env()`, `top()`, `validate()`, `schema()`, `guide()`) and validated mutations (`set_credential_store`, `unset_credential_store`, `set_runtime`, `enable_runtime`, `disable_runtime`, `unset_runtime`, `set_env`, `unset_env`, `set_top`, `unset_top`, `set_startup_verification`) backed by `internal/machineconfig/`.
+- Full backwards compatibility for `haligward env config ...`, `haligward runtime ...`, and `haligward-configurator env|runtime|get|set|unset|show|validate`.
+- Updated thin `skills/haligward-configurator/SKILL.md` (<= 45 lines) targeting `haligward-configurator guide`, `q 'schema()'`, `q`, and `m`.
+
+Non-Goals:
+- Adding MCP servers or external network dependencies.
+- Removing existing backwards-compatible CLI commands (`env config`, `runtime`).
+- Exposing credential/secret material (`build_ssh`, `build_https`, OAuth tokens, Keychain secrets).
+
+## 2. Terminology & Numbered Rule Inventory
+Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, and MAY follow RFC 2119 and RFC 8174.
+- `HW-API-001` (decided): Canonical `agentquery` Engine — Both `haligward` and `haligward-configurator` MUST parse, project, batch, introspect, and execute `q` and `m` queries through `internal/agentquery.Schema[T]` rather than ad-hoc string splitters or ad-hoc `--json` formats.
+- `HW-API-002` (decided): Uniform CLI Surface — Both `haligward` and `haligward-configurator` MUST expose `guide [--topic <name>] [--format compact|json]`, `schema [--format compact|json]`, `q <dsl> [--format compact|json]`, and `m <dsl> [--format compact|json] [--dry-run] [--confirm]`. Default `--format` MUST be `compact` (tabular CSV / `key:value` for `q`/`m`; rendered English Markdown via `agentquery.RenderGuideMarkdown` for `guide`), while `--format json` MUST emit canonical JSON.
+- `HW-API-003` (decided): Everyday `haligward q` Discovery — `haligward q 'runtimes()'` MUST return locally enabled harnesses, binaries, availability, effective credential store, models, tiers, and notes with field projection (`{ id binary models }`) and presets (`minimal`, `overview`, `full`). `haligward q` MUST also expose `tiers()`, `profiles()`, `environments()`, `sessions()`, `summary()`, `schema()`, and `guide()`. Semicolon batching (e.g. `runtimes(); profiles()`) MUST work in a single call.
+- `HW-API-004` (decided): Dedicated `haligward-configurator` DSL — `haligward-configurator q` MUST expose `schema()`, `guide()`, `status()`, `vocabularies()`, `knobs()`, `runtimes()`, `credential_stores()`, `env()`, `top()`, and `validate()`. `haligward-configurator m` MUST expose validated mutations backed by `internal/machineconfig` with Layer-1 `Enum`/`Required` checks, structured `AllowedValues`/`Hint` errors, `--dry-run` preview without disk writes, and `--confirm` enforcement on all `Destructive: true` unsets (`unset_credential_store`, `unset_runtime`, `unset_env`, `unset_top`).
+- `HW-API-005` (decided): Zero-Config & Read-Only Safety — `guide`, `schema`, and `q` MUST perform zero disk writes, MUST NOT execute probed binaries, MUST NOT leak secrets (`build_ssh`/`build_https`), and `guide`/`schema`/`status`/`vocabularies`/`knobs` MUST succeed even when no machine config file exists yet.
+- `HW-API-006` (decided): Zero Harness-Boundary Drift — Production files in `internal/agentquery/`, `internal/agentapi/`, `cmd/haligward-configurator/`, and `cmd/haligward/agent_api.go` MUST NOT contain hardcoded harness ID literals; all harness metadata MUST come dynamically from `envregistry`.
+- `HW-API-007` (decided): Byte-Identical Mirror & Backwards Compatibility — `cmd/haligward` MUST remain byte-identical (`diff -rq cmd/haligward cmd/curator` empty). Every registered subcommand (`guide`, `schema`, `q`, `m`) MUST pass `TestRegisteredSubcommandHelpNoWrites`. Existing `haligward env config` and `haligward runtime` flows MUST remain intact.
+- `HW-API-008` (decided): Thin Admin Skill — `skills/haligward-configurator/SKILL.md` MUST stay <= 45 lines, host-portable, and direct admin roles to `haligward-configurator guide`, `haligward-configurator q 'schema()'`, `q`, and `m`, and everyday agents to `haligward q 'runtimes()'`.
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit** (exit `0`): valid `q`/`m`/`guide`/`schema` rendered in requested `OutputMode` (`LLMReadable` for `compact`/`llm`, `HumanReadable` for `json`).
+- **Refuse** (exit `1` or `2`): parse error, unknown operation/field/argument, missing `--confirm` on destructive mutation, system-locked key, secret key refusal, or config write failure — emits structured error (`MutationResult{Ok: false, Errors: [...]}` or JSON error) with zero partial writes on disk.
+- **Close** (exit `0`): `--dry-run` returns preview result without mutating disk; zero-config `guide`/`status` reports `exists: false` without creating files.
+
+## 4. Wire / CLI / Config / Registry Contract
+- `haligward guide [--topic <name>] [--format compact|json]`
+- `haligward schema [--format compact|json]`
+- `haligward q '<dsl>' [--format compact|json]` (supports `;` batching & `{ fields|preset }`)
+- `haligward m '<dsl>' [--format compact|json] [--dry-run] [--confirm]`
+- `haligward-configurator [--config <path>] guide [--topic <name>] [--format compact|json]`
+- `haligward-configurator [--config <path>] schema [--format compact|json]`
+- `haligward-configurator [--config <path>] q '<dsl>' [--format compact|json]`
+- `haligward-configurator [--config <path>] m '<dsl>' [--format compact|json] [--dry-run] [--confirm]`
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- DSL parsing uses the pure-Go recursive-descent `agentquery` parser — never shell `eval` or string splitting on raw semicolons.
+- Destructive mutations enforce `--confirm` via AST inspection (`IsMutationDestructive`) before executing any statement in a batch.
+- `--dry-run` injects `dry_run=true` into AST statements cleanly so quoted semicolons remain payload text and zero files are touched.
+- System locks (`cfg.LockedBySystem`) remain strictly enforced across every `m` mutation; `build_ssh`/`build_https` remain permanently refused on `q top()` / `m set_top()` / `m unset_top()`.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+Verified by `CONF-006` executed via `TOOL-001` (`go test -race -count=1`) across `internal/agentquery`, `internal/agentapi`, `internal/machineconfig`, `cmd/haligward-configurator`, `cmd/haligward`,, covering `HW-API-001..008`, projection/presets, batching, compact vs JSON formatting, `--dry-run`, `--confirm` refusal, `MutationError.AllowedValues` recovery hints, zero-config discovery, zero-write help, and live verification on target host.
+
+---
+
+### SPEC-013: Zero-Downtime Legacy Brand Compatibility & 3-Tier Fallback Resolution (HW-MIG-001..008)
+
+- **Key:** `SPEC-013` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_d2dj4ze25a73pajp6px576h3je`)
+- **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `CONF-007`
+
+# SPEC-013: Zero-Downtime Legacy Brand Compatibility & 3-Tier Fallback Resolution (HW-MIG-001..008)
+## 1. Abstract, Scope & Non-Goals
+This specification governs the zero-downtime brand migration from `Archon` to `Haligward` across `relux-works/haligward` and `relux-works/haligward-landing` (DIR-005).
+
+Scope:
+- Module & package rename in `relux-works/haligward`: `github.com/relux-works/archon` -> `github.com/relux-works/haligward`, `cmd/archon` -> `cmd/haligward` (mirrored byte-identically with `cmd/curator`), `cmd/archon-configurator` -> `cmd/haligward-configurator`, `skills/archon-configurator/SKILL.md` -> `skills/haligward-configurator/SKILL.md`.
+- Three-tier zero-downtime environment & home directory fallback: `HALIGWARD_*` / `~/.haligward` primary, automatic fallback to `ARCHON_*` / `~/.archon` and `CURATOR_*` / `~/.curator` when higher-priority config is absent (`os.ErrNotExist`), across `internal/config`, `internal/globalbins`, `internal/buildrepo`, `internal/shell` (POSIX + PowerShell), and `internal/agentapi` (Sanctuary sessions discovery).
+- Backwards-compatible binary installation on both primary and secondary macOS hosts with identical SHA-256 checksums (`haligward`, `haligward-configurator`, plus compat symlinks `archon -> haligward`, `curator -> haligward`, `archon-configurator -> haligward-configurator`).
+- Full SEO-focused rebrand of `relux-works/haligward-landing` (`go.mod`, `docker-compose.yml`, `README.md`, `docs/`, `site/index.html`, `site/app.js`, `site/data/*`).
+- Public repository metadata updates via `gh repo edit`.
+
+Non-Goals:
+- Deleting, moving, or breaking existing `~/.archon/` or `~/.curator/` live operator state.
+- Breaking external `github.com/relux-works/archon-pantheon` module dependency until upstream publishes its renamed Go module.
+- Introducing AI attribution trailers or private host/user strings in public repositories.
+
+## 2. Terminology & Numbered Rule Inventory
+Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, and MAY follow RFC 2119 and RFC 8174.
+- `HW-MIG-001` (decided): Module & CLI Surface — `go.mod` and all internal imports MUST use `github.com/relux-works/haligward`; primary CLI entrypoints MUST live at `cmd/haligward/` (byte-identical with `cmd/curator/`) and `cmd/haligward-configurator/`.
+- `HW-MIG-002` (decided): Zero-Downtime 3-Tier Config Resolution — `config.UserPath()` and `config.UserPathSource()` MUST resolve env vars in strict precedence `HALIGWARD_CONFIG > HALIGWARD_HOME > ARCHON_CONFIG > ARCHON_HOME > CURATOR_CONFIG > CURATOR_HOME`, and default config files in strict precedence `~/.haligward/config.json > ~/.archon/config.json > ~/.curator/config.json` (falling back ONLY on `os.ErrNotExist`, never downgrading on unreadable/permission errors). System config resolution MUST follow `/etc/haligward/config.json > /etc/archon/config.json > /etc/curator/config.json` (and `%ProgramData%` equivalents on Windows) with `HALIGWARD_SYSTEM_CONFIG > ARCHON_SYSTEM_CONFIG > CURATOR_SYSTEM_CONFIG`.
+- `HW-MIG-003` (decided): Shell Hook & Protected Bin Parity — `internal/shell` (POSIX & PowerShell), `internal/globalbins` (`HALIGWARD_GLOBAL_USER_BIN > ARCHON_GLOBAL_USER_BIN > CURATOR_GLOBAL_USER_BIN`, protected dirs `.haligward`, `.archon`, `.curator`), and `internal/buildrepo` MUST enforce the exact same 3-tier precedence and protection boundaries.
+- `HW-MIG-004` (decided): Agent-Facing API & Skill Rebrand — `haligward` and `haligward-configurator` MUST expose `guide`, `schema`, `q`, `m` branded for Haligward (`haligward q 'runtimes()'`, `haligward-configurator guide`) while reading Sanctuary sessions from `~/.haligward/sanctuary/sessions` with fallback to `~/.archon/sanctuary/sessions`. `skills/haligward-configurator/SKILL.md` MUST stay <= 45 lines, host-portable, and note legacy `archon`/`archon-configurator` symlink compatibility.
+- `HW-MIG-005` (decided): Backwards-Compatible Binary Parity — Both hosts MUST install ad-hoc codesigned `haligward` and `haligward-configurator` binaries with identical SHA-256 digests plus symlinks `archon -> haligward`, `curator -> haligward`, `archon-configurator -> haligward-configurator`.
+- `HW-MIG-006` (decided): Landing Site Rebrand & SEO — `relux-works/haligward-landing` MUST rename module to `github.com/relux-works/haligward-landing`, update all visible product copy, SEO `<title>`, `<meta name="description">`, Open Graph metadata, repo URLs (`relux-works/haligward*`), terminal examples, and docs to `Haligward`, with zero stale `relux-works/archon` links or broken JS/Go builds.
+- `HW-MIG-007` (decided): Zero Harness-Boundary Drift & Public Hygiene — Production code MUST NOT introduce new harness-ID literals; commits MUST be SSH-signed with zero personal paths, usernames, hostnames, secrets, or AI attribution trailers.
+- `HW-MIG-008` (decided): Live Verification — Both `haligward` and `archon` symlink invocations MUST resolve existing `~/.archon/config.json` cleanly with zero downtime (`haligward q 'runtimes()'`, `haligward-configurator guide`, and `haligward env resolve antigravity --repair`).
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit** (exit `0`): `HALIGWARD_*` selected when set; otherwise falls back cleanly through `ARCHON_*` -> `CURATOR_*` and `~/.haligward/config.json` -> `~/.archon/config.json` -> `~/.curator/config.json`.
+- **Refuse** (exit non-zero): unreadable primary config MUST NOT silently downgrade to legacy config; protected bin paths inside `.haligward`, `.archon`, or `.curator` MUST be rejected.
+- **Close** (exit `0`): zero-config `guide` / `status()` reports `exists: false` pointing at primary `~/.haligward/config.json` when no config exists anywhere.
+
+## 4. Wire / CLI / Config / Registry Contract
+- Binaries: `haligward`, `haligward-configurator` (+ compat symlinks `archon`, `curator`, `archon-configurator`).
+- Primary env vars: `HALIGWARD_CONFIG`, `HALIGWARD_HOME`, `HALIGWARD_SYSTEM_CONFIG`, `HALIGWARD_GLOBAL_USER_BIN`.
+- Legacy compat env vars: `ARCHON_*`, `CURATOR_*`.
+- Skill: `skills/haligward-configurator/SKILL.md`.
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- Never silently downgrade from an unreadable/corrupted `~/.haligward/config.json` to `~/.archon/config.json` (fail closed on non-`NotExist` stat errors).
+- Protect `.haligward`, `.archon`, and `.curator` bin roots identically in `globalbins` and `buildrepo.SelectTrustedExecutable`.
+- Never echo secrets or private paths; never touch or delete existing `~/.archon/` or `~/.curator/` data.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+Verified by `CONF-007` executed via `TOOL-001` (`go test -race -count=1` on `work-mac`) across `haligward` and `haligward-landing`, plus cross-host binary SHA-256 parity and live verification via both `haligward` and `archon` symlinks.
+
+---
+
+### SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007)
+
+- **Key:** `SPEC-015` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r5` (`rev_is6oe2e4lnbn2sgu7fzh4ikjw4`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`
+- **Supports:** `CONF-008`
+
+# SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007)
+## 1. Abstract, Scope & Non-Goals
+Governs harness-neutral interactive launch flags on `haligward run` backed by `haligward-pantheon/pkg/interactiverun` so operators select model, reasoning effort, permission posture, session continuation, and dry-run inspection without passing raw provider flags after `--`.
+
+Scope:
+- `haligward-pantheon/pkg/agentic`: `LaunchRequest.DefaultModel`, `LaunchRequest.InteractiveSession` (`Continue`, `ResumeID`), macOS `keychain` v7 Antigravity fragment acceptance (empty fragment `Env`), interactive session mapping across `agy`, `claude`, `codex`, `kimi`, `muse`, and fail-closed refusal on `pi` / `pi-native`.
+- `haligward-pantheon/pkg/interactiverun`: single public facade resolving canonical system IDs, probing `agy` runtime and `ToolRelease` when required, enforcing locked `HaligwardPermissions`, and computing secret-safe `EnvOverlay`.
+- `haligward/cmd/haligward/run_native.go` (byte-identical mirror in `cmd/curator/run_native.go`): CLI flags `--model`, `--effort` / `--reasoning`, `--permissions <native|yolo>`, `--continue` / `--resume <id>`, `--dry-run`, `--json`, preserving zero harness literals under `internal/harnessboundary`.
+
+Non-Goals:
+- Replacing `--` verbatim native passthrough arguments.
+- Hardcoding provider flag spellings inside `haligward`.
+
+## 2. Terminology & Numbered Rule Inventory
+Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, MAY follow RFC 2119 / RFC 8174.
+- `HW-RUN-001` (decided): Single-Source Flag Translation — `haligward` MUST delegate all provider flag mapping to `haligward-pantheon/pkg/interactiverun` and MUST NOT branch on harness IDs or spell provider flags (`internal/harnessboundary` enforced).
+- `HW-RUN-002` (decided): Default Model & Effort Transport — Empty `--model` MUST set `DefaultModel: true` and omit harness model flags; `--reasoning` MUST alias `--effort` (conflicting unequal values MUST exit 2); harnesses declaring `EffortTransportNone` MUST refuse non-empty effort.
+- `HW-RUN-003` (decided): Permission Posture & Release Probing — `--permissions` MUST admit only `native` or `yolo`; `yolo` MUST probe live `ToolRelease` when absent, MUST fail closed on locked global `native` policy (`ErrPermissionLocked`), and MUST fail closed on harnesses without a verified bypass flag.
+- `HW-RUN-004` (decided): Session Continuation — `--continue` and `--resume <id>` MUST be mutually exclusive (exit 2) and MUST refuse conflicting continuation selectors in `--` native passthrough args (`*agentic.ResumeInvalidError`).
+- `HW-RUN-005` (decided): Dry-Run Secret Hygiene — `--dry-run` (text and `--json`) MUST print only `EnvOverlay` (Pantheon/fragment-owned keys) and MUST NOT dump ambient parent environment variables; `--json` without `--dry-run` MUST exit 2.
+- `HW-RUN-006` (decided): macOS Keychain v7 Antigravity Contract — `ValidateHaligwardContext` MUST accept v7 flag-home fragments with `credential_store.selection=keychain` iff `len(Env) == 0`, and MUST keep requiring `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` for `file`.
+- `HW-RUN-007` (decided): Mirror & Refusal Inventory Integrity — `cmd/haligward/*.go` and `cmd/curator/*.go` MUST remain byte-identical; every new refusal site in `haligward-pantheon/pkg/agentic` MUST be inventoried with behavioral test coverage in `curator_refusal_guard_test.go`.
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit**: Valid flags, valid Haligward fragment, supported capability & verified release -> produce deterministic `interactiverun.Result` and either render dry-run report or exec child process.
+- **Refuse**: CLI usage violations (exit 2), policy/capability/continuation/lock/probe failures (exit 1), unknown system combined with neutral flags (exit 1) -> fail closed with zero child spawn.
+- **Close**: Unknown system with zero neutral flags falls back cleanly to fragment home/env launch (honoring `--dry-run`).
+
+## 4. Wire / CLI / Config / Registry Contract
+- CLI: `haligward run <env-id> [--profile <name>] [--repair] [--model <id>] [--effort|--reasoning <level>] [--permissions <native|yolo>] [--continue|--resume <id>] [--dry-run [--json]] [-- <passthrough arguments>]`.
+- Dry-run JSON fields: `environment`, `system`, `profile`, `binary`, `argv`, `home`, `permissions`, `tool_release`, `env`.
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- Never echo or serialize inherited parent secrets during `--dry-run`.
+- Never bypass globally locked `native` permissions or unverified release gates.
+- Strip forbidden ambient variables (`GEMINI_API_KEY`, `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=false`) in Antigravity child environments.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+- Pantheon: `pkg/agentic/interactive_session_test.go`, `pkg/agentic/curator_context_v7_test.go`, `pkg/agentic/curator_refusal_guard_test.go`, `pkg/interactiverun/interactiverun_test.go` under `go test -race -count=1`.
+- Haligward: `internal/harnessboundary`, `cmd/haligward/run_native_test.go`, `cmd/curator/run_native_test.go` under `go test -race -count=1`, plus live host E2E on `agy`, `claude`, `codex`.
+- Maturity: `live-verified`.
+
+> **Out-of-Scope Provider Boundary (`SPEC-007`):** Interactive flag compilation and banner synthesis are delegated to `providers.runtime_provider` (`launch-compile`); concrete runtime adapters (e.g., `haligward-pantheon`) are out of scope.
+
+---
+
+### SPEC-016: Declarative LaunchSpec, Fleet Up & Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007)
+
+- **Key:** `SPEC-016` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_6ppmsp2qjqxociavgarqsvwkuq`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`
+- **Supports:** `CONF-008`
+
+# SPEC-016: Declarative LaunchSpec, Fleet Up & Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007)
+## 1. Abstract, Scope & Non-Goals
+Governs declarative `LaunchSpec`, per-seat state (`seats/<name>/{launch.json,runtime.json}` unified cleanly with Sanctuary session directories), `haligward up` / `haligward-sanctuary up --all`, the Pantheon sliding CLI version-support window (`[current-2..current]` minors with clean major-bump cutover), explicit capability-drift diagnostics (`doctor`), native interactive backend default, and Sanctuary reminder coalescing & crash/revive guarantees.
+
+Scope:
+- `haligward-pantheon/pkg/launchspec`: declarative `LaunchSpec` (`launch-spec/v1`) and `RuntimeSnapshot` (`seat-runtime/v1`) schemas, atomic `0600` persistence, sticky override merger, compiler to `interactiverun.Build`, and 1-line startup banner.
+- `haligward-pantheon/pkg/capabilitydrift` & `docs/version-support-policy.md`: zero exact/minor upper-bound CLI pins, sliding `[current-2..current]` minor window + major cutover policy, live `--version`/`--help`/schema drift probes for `agy`, `claude`, `codex`, `kimi`.
+- `haligward`: `haligward run --seat <name>` (sticky override save unless `--once`/`--no-save`), `haligward up <seat>`, and `haligward doctor` (byte-identical `cmd/haligward`, zero harness-ID literals under `internal/harnessboundary`).
+- `haligward-sanctuary`: `haligward-sanctuary up <seat|--all|--tag>`, `interactive_backend: native` first-class default, capability-drift checks in `doctor`, and latest-wins reminder coalescing in both interactive (`PendingInteractive`) and headless (`state.Records`) queues with zero-loss `GoalChain`/`Reminders`/`WakeHooks` crash/revive persistence.
+
+Non-Goals:
+- Storing raw shell command strings inside `launch.json`.
+- Moving or breaking existing live `~/.haligward/sanctuary/sessions/*` or `~/.curator` state during rollout.
+
+## 2. Terminology & Numbered Rule Inventory
+Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, MAY follow RFC 2119 / RFC 8174.
+- `HW-SEAT-001` (decided): Environment vs Seat Separation — `environments/<env>/` MUST remain static (profile, skills, MCP); each launch instance MUST own its seat directory (`launch.json`, `runtime.json`, isolated harness home, Sanctuary `state.json`). Single-seat shortcut `haligward run <env>` MAY default `--seat` to `<env>` when seat mode is active.
+- `HW-SEAT-002` (decided): Declarative LaunchSpec Only — `launch.json` (`version: "launch-spec/v1"`) MUST contain only typed declarative fields (`seat`, `environment`, `harness`, `model`, `effort`, `permissions`, `cwd`, `workspaces`, `resume`, `supervisor`, `backend`, `tags`), MUST reject unknown fields, and MUST NOT store raw shell command strings.
+- `HW-SEAT-003` (decided): Sticky Overrides & Startup Banner — `haligward run --seat <name>` and `haligward up <seat>` with override flags MUST atomically persist updated `launch.json` (`0600`) unless `--once` or `--no-save` (or `--dry-run`) is set, and MUST emit a single-line startup banner (`seat=... harness=... model=... effort=... perms=... backend=... cwd=... resume=... [saved|once|up|dry-run]`).
+- `HW-SEAT-004` (decided): Fleet Boot (`up`) & Native Default — `haligward up <seat>` and `haligward-sanctuary up <seat|--all|--tag>` MUST compile declarative `launch.json` via Pantheon at launch time and default interactive seats to `interactive_backend: native` (reserving `tmux` for headless/background or explicit `--backend tmux`).
+- `HW-VER-001` (decided): Sliding Version-Support Policy — Pantheon adapters MUST NOT use exact or minor upper-bound CLI version pins on active ranges; active support MUST span `[current - 2 .. current]` minor versions within the current major, and on any major bump MUST cut over completely to the new major and drop the previous major plus all its minors.
+- `HW-VER-002` (decided): Explicit Capability-Drift Diagnostics — Capability probes MUST check live CLI `--version`, required flags/subcommands in `--help`, and bundled model schema (`codex debug models --bundled`), surfacing detected CLI release + exact missing flag/field in `haligward doctor`, `haligward-sanctuary doctor`, and unverified-release launch errors.
+- `HW-SAN-001` (decided): Reminder Coalescing (Latest Wins) & Zero-Loss Revive — Repeated firings of the same reminder ID while busy/fenced/frozen/dead MUST coalesce to the single latest pending entry in both `PendingInteractive` and headless `state.Records`; hard stop/revive MUST restore `GoalChain`, `Reminders`, and `WakeHooks` without loss and fire missed periodic intervals once.
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Admit**: Valid `launch.json` + compatible CLI release/flags -> compile via Pantheon, persist sticky overrides (unless `--once`), emit banner, launch/boot seat.
+- **Refuse**: Unknown JSON fields, raw shell fields, invalid seat name, missing `launch.json` on `up`, major version cutover, or missing required CLI flag -> fail closed with deterministic diagnostic.
+- **Close**: `--dry-run` renders compiled launch plan without mutating `launch.json` or spawning child processes; already-live seats in `sanctuary up --all` are skipped cleanly unless `--restart`.
+
+## 4. Wire / CLI / Config / Registry Contract
+- `launch.json`: `{"version":"launch-spec/v1","seat":"...","environment":"...","harness":"...","model":"...","effort":"...","permissions":"native|yolo","cwd":"...","workspaces":[],"resume":"last|new|<id>","supervisor":"...","backend":"native|tmux","tags":[]}`.
+- `runtime.json`: `{"version":"seat-runtime/v1","seat":"...","last_conversation_id":"...","profile_rev":"...","started_at":"...","exit_status":0}`.
+- CLI: `haligward up <seat> [...]`, `haligward doctor [--json] [--harness <id>]`, `haligward-sanctuary up [<seat>|--all] [--tag <tag>] [--dry-run] [--restart]`.
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- Reject path traversal in seat identifiers (`..`, `/`, `\`).
+- Write `launch.json` and `runtime.json` atomically with `0600` permissions; never persist ambient tokens or secrets.
+- Never follow directory symlinks or mutate existing live `~/.haligward` (and `SPEC-013` legacy fallback) directories destructively.
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+- Governed by `CONF-008` executed via `TOOL-001` (`go test -race -count=1` on `work-mac`) across `haligward-pantheon`, `haligward`, and `haligward-sanctuary`, plus live host E2E on `codex 0.172.0`, `claude 2.1.333`, and `agy 1.5.21`.
+- Maturity: `live-verified`.
+
+> **Out-of-Scope Provider Boundaries (`SPEC-007`):** Sliding CLI version policy & capability drift belong to `providers.runtime_provider` (out of scope); crash/revive session supervision belongs to `providers.session_host` (out of scope); OS seat isolation belongs to `providers.seat_provider` (`SPEC-017`).
+
+---
+
+### SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)
+
+- **Key:** `SPEC-017` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r2` (`rev_q5vqq72j3idkyxuwemipmoobfy`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`, `SPEC-007`
+- **Supports:** `CONF-010`, `REG-001`, `SPEC-018`, `SPEC-019`, `SPEC-020`
+
+# SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines the OS Seat Provider (`cmd/haligward-seat`, `internal/seatstore`, `internal/seatprobe`) implementing the `providers.seat_provider` contract (`SPEC-007`): per-seat OS user/home isolation (`/opt/haligward/seats/<seat>`), zero-secret seat provisioning (`zero_secrets_in_seat`), read-only SSH public-key distribution (`*.pub` only), `insteadOf` HTTPS routing through the capability proxy, and Copy-on-Write (`git-cow` / `git worktree`) workspace staging.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Token injection and host-side `sign.sock` SSH signing belong to `providers.capability_proxy` (`SPEC-018`, out of scope). Kernel packet filtering belongs to `providers.egress_firewall` (`SPEC-019`, out of scope). Supervised session lifecycle belongs to `providers.session_host` (out of scope).
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-SEAT-001` (`decided`): **Seat Configuration Schema (`seat-config/v1`):** Seat definitions MUST validate strictly (`DisallowUnknownFields`) with closed `seat_id` (`[a-z0-9][a-z0-9_-]{0,31}`), `os_user`, `seat_uid`, `home_dir`, `proxy_url`, `sign_sock`, `allowed_repos`, and `zero_secrets_in_seat` (`bool`, default `true`).
+- `HW-SEAT-002` (`decided`): **Dedicated OS UID & Private Home (`0700`):** Every seat MUST execute under a dedicated non-privileged OS UID whose home directory (`/opt/haligward/seats/<seat>`) is mode `0700` owned by that seat UID, with zero access to the operator's `$HOME`, macOS Keychain, or private keys.
+- `HW-SEAT-003` (`decided`): **`zero_secrets_in_seat` Pre-Flight Audit:** Before executing or provisioning a seat with `zero_secrets_in_seat == true`, the seat provider MUST scan the seat home and environment and FAIL CLOSED (`seat_secret_detected`) if any SSH private key (`id_ed25519`, `id_rsa`, `-----BEGIN * PRIVATE KEY-----`), real API token (`sk-*`, `ghp_*`, `gho_*`, `AIza*`), `.netrc`, or unmasked real auth token is present inside the seat filesystem or env.
+- `HW-SEAT-004` (`decided`): **Read-Only Public Keys Only (`*.pub`):** Seat provisioning MAY copy ONLY public keys (`*.pub`, mode `0444`) and `allowed_signers` into `<seat_home>/.ssh/` and configure `git config --global user.signingkey <pub>` + `gpg.format ssh` + `SSH_AUTH_SOCK=<sign.sock>`. Private keys MUST NEVER be copied or mounted into the seat.
+- `HW-SEAT-005` (`decided`): **HTTPS `insteadOf` Proxy Routing:** Seat Git configuration MUST rewrite SSH remotes (`git@github.com:` / `ssh://git@github.com/`) to HTTPS (`url."https://github.com/".insteadOf`) routed through the configured `capability_proxy` so Git push/fetch requires zero SSH private keys or PATs inside the seat.
+- `HW-SEAT-006` (`decided`): **Dummy Auth & Proxy Environment Binding:** Seat launch environments MUST bind `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS` (proxy leaf CA only, never private CA key), and non-secret dummy auth placeholders (preserving non-secret workspace/account UUID metadata when required by upstream routing discovery while keeping all bearer/refresh tokens 100% dummy macros).
+- `HW-SEAT-007` (`decided`): **Copy-on-Write Workspace Staging (`git-cow`):** When staging a repository workspace for a seat, the provider MUST prefer APFS/reflink `git cow add` (falling back to `git worktree add` when submodules or unsupported FS exist), enforce clean worktree teardown (`remove` + `prune`), and refuse dirty or symlink-escaping target paths.
+- `HW-SEAT-008` (`decided`): **Provider-Driven Binary & Probe Verification (`seatprobe`):** Seat preflight (`haligward-seat check` / `status`) MUST invoke `providers.session_host` and `providers.runtime_provider` via configured `providers.*` executables (`SPEC-007`), never hardcoded module imports or paths.
+- `HW-SEAT-009` (`decided`): **Closed CLI Contract (`seat-provider/v1`):** Any `providers.seat_provider` implementation MUST expose `init`, `status`, `check`, `stage`, `unstage`, `exec`, and `list` with `--json` structured output and deterministic non-zero refusal codes.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Seat Lifecycle:** `Declared -> Provisioned (0700 home + *.pub + insteadOf + dummy auth) -> Verified (zero_secrets_in_seat pass) -> Staged (worktree) -> Active -> Unstaged -> Retired`.
+- **Verdicts:** `Admit` (OS user exists, home `0700`, `zero_secrets_in_seat` clean, proxy & `sign.sock` reachable); `Refuse` (`invalid_seat_id`, `seat_not_found`, `seat_home_not_private`, `seat_secret_detected`, `seat_workspace_escape`, `seat_provider_failed`).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI:** `haligward-seat init|status|check|stage|unstage|exec|list [--seat <id>] [--json]`.
+- **Refusal Codes:** `invalid_seat_id`, `seat_not_found`, `seat_home_not_private`, `seat_secret_detected`, `seat_private_key_forbidden`, `seat_workspace_escape`, `seat_worktree_dirty`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Compromised Agent Inside Seat:** Even if a prompt-injected agent obtains arbitrary code execution inside its seat UID, it reads zero real bearer tokens, zero SSH private keys, zero Keychain items, and zero operator dotfiles; egress and signing remain mediated strictly by host-side `capability_proxy` and `egress_firewall`.
+- **Account Metadata vs Secret Distinction:** Copying non-secret workspace routing IDs (`account_id` UUID) into dummy auth files enables upstream routing discovery without exposing credentials; bearer/refresh/ID tokens MUST remain inert dummy strings.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-SEAT-001..006` | `internal/seatstore/*_test.go`, `cmd/haligward-seat/*_test.go` | `CONF-010` |
+| `HW-SEAT-007..009` | `internal/seatprobe/*_test.go`, `internal/providers/replaceability_test.go` (`figaseat` mock) | `CONF-010` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/seatstore/... ./internal/seatprobe/... ./cmd/haligward-seat/...`.
+
+---
+
+### SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)
+
+- **Key:** `SPEC-018` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_volruf4pwxcr7dt7i66uq3tcnu`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
+- **Supports:** `CONF-011`, `REG-001`
+
+# SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines the host-side Universal Zero-Secret Capability Proxy (`cmd/haligward-proxy`, `internal/seatproxy`, `internal/signsock`) implementing `providers.capability_proxy` (`SPEC-007`): Mode A direct reverse-proxy injection, Mode B selective TLS MITM forward proxy with strict per-host allowlist & blind passthrough for non-allowlisted hosts, WebSocket/HTTP upgrade support, host-side `sign.sock` (`SSH_AUTH_SOCK` agent) with kernel `LOCAL_PEERCRED` `(seat_uid, pubkey)` binding, strict `git`-only SSHSIG namespace filtering, and the `SignerBackend` seam for future Keyholder/HSM backends.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** OS seat creation belongs to `providers.seat_provider` (`SPEC-017`). Packet-level firewall blocking of direct non-proxy egress belongs to `providers.egress_firewall` (`SPEC-019`). Host VPN routing (`utun`) is managed externally by the host OS; the proxy MUST honor standard host routing tables without interface-binding overrides that bypass active VPN routes.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-PROXY-001` (`decided`): **Policy Schema (`haligward-proxy-policy/v1`):** Policy configuration MUST validate strictly (`DisallowUnknownFields`) with closed `listen_addr` (loopback or seat UDS), `ca_cert_path`, `ca_key_path`, `allow_hosts[]` (host, path prefixes, token source, header/macro injection rules), `passthrough_hosts[]`, `deny_private_ips` (default `true`), and `sign_sock` policy.
+- `HW-PROXY-002` (`decided`): **Strict Allowlist Injection & Zero Cross-Host Secret Leakage:** Real bearer tokens, API keys, or GitHub tokens MUST be injected ONLY when `(scheme == "https", normalized_host, path_prefix)` matches an explicit `allow_hosts` rule. Requests to any non-allowlisted or passthrough host (e.g., CDN/asset hosts) MUST NEVER receive injected secrets (`injected=false`) and MUST strip any dummy macro header before forwarding.
+- `HW-PROXY-003` (`decided`): **Mode A (Reverse Proxy) & Mode B (Selective TLS MITM + Blind Passthrough):** Mode A terminates local HTTP/HTTPS from the seat and forwards upstream over verified TLS. Mode B handles `HTTP CONNECT`: hosts in `allow_hosts` undergo on-the-fly leaf-cert MITM (signed by host-only local CA, private key strictly outside seat) for header/token injection and WebSocket upgrade forwarding; hosts in `passthrough_hosts` are tunneled blindly at TCP/TLS layer (`injected=false`); unlisted hosts MUST fail closed (`403 Forbidden`, `proxy_host_denied`).
+- `HW-PROXY-004` (`decided`): **SSRF & Loopback Dial Guard:** Before connecting upstream, the proxy dialer MUST resolve DNS and reject loopback (`127.0.0.0/8`, `::1`), RFC 1918 private ranges, link-local (`169.254.0.0/16`, `fe80::/10`), and cloud metadata endpoints (`169.254.169.254`) unless explicitly permitted in local test mode (`ssrf_target_denied`).
+- `HW-PROXY-005` (`decided`): **Host Routing Preservation:** The proxy MUST dial upstream using standard OS routing without forcing `SO_BINDTODEVICE` / `IP_BOUND_IF` that would bypass host VPN (`utun`) routing tables.
+- `HW-PROXY-006` (`decided`): **Response Secret Redaction & Audit Logging:** Proxy structured audit logs MUST record `(timestamp, seat_id, host, method, path, status, mode, injected: bool)` and MUST NEVER log bearer tokens, Authorization headers, cookies, or private keys.
+- `HW-PROXY-007` (`decided`): **Host-Side `sign.sock` (`SSH_AUTH_SOCK`) Kernel Peer Binding:** `sign.sock` MUST bind mode `0660` (or per-seat `0600`) and verify every connecting client via kernel `LOCAL_PEERCRED` (Darwin) / `SO_PEERCRED` (Linux), mapping `peerUID` to its exact authorized `(seat_uid, allowed_pubkey)` tuple. Any unregistered UID or key mismatch MUST fail closed (`sign_peer_denied` / `SSH_AGENT_FAILURE`).
+- `HW-PROXY-008` (`decided`): **Strict SSHSIG `git`-Only Namespace Filter (Phase 1):** `sign.sock` MUST inspect every `SSH_AGENTC_SIGN_REQUEST` payload and admit ONLY valid SSHSIG v1 blobs (`magic == "SSHSIG"`, `namespace == "git"`, valid hash algorithm `sha256`/`sha512`). Raw SSH login handshakes, `file` namespace, agent key add/remove (`SSH_AGENTC_ADD_IDENTITY`), or arbitrary blobs MUST be unconditionally refused (`sign_namespace_denied`).
+- `HW-PROXY-009` (`decided`): **Pluggable `SignerBackend` Seam:** Cryptographic signing inside `sign.sock` MUST sit behind the closed `SignerBackend` interface (`PublicKey`, `Sign(ctx, req)`) supporting Phase-1 host-side Ed25519 software keys (kept strictly in host `0600` memory/Keychain, never readable by seat UID) and Phase-2 external Keyholder/HSM backends without changing seat protocol or peer checks.
+- `HW-PROXY-010` (`decided`): **Proxy CA Key Custody:** The MITM root CA private key MUST reside exclusively in host-owned `0600` storage (never inside any seat directory); seats receive ONLY the public CA certificate PEM.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **CONNECT Decision:** `Host in allow_hosts` -> `MITM + Inject(rule) + Audit(injected=true)`; `Host in passthrough_hosts` -> `BlindTunnel + Audit(injected=false)`; `Otherwise` -> `403 proxy_host_denied`.
+- **`sign.sock` Decision:** `LOCAL_PEERCRED(uid) -> Lookup(uid, pubkey) -> ParseSSHSIG(namespace=="git") -> SignerBackend.Sign -> SSH_AGENT_SIGN_RESPONSE | SSH_AGENT_FAILURE`.
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI:** `haligward-proxy serve --policy <path> [--sign-sock <path>]`, `haligward-proxy health|status [--json]`.
+- **Refusal Codes:** `proxy_host_denied`, `proxy_path_denied`, `ssrf_target_denied`, `proxy_secret_unavailable`, `sign_peer_denied`, `sign_key_mismatch`, `sign_namespace_denied`, `sign_op_forbidden`, `sign_backend_failed`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Exfiltration via Malicious Redirect or Host Spoofing:** If an agent inside a seat tries to send its dummy bearer token to `attacker.example.com` or via an HTTP 302 redirect from an allowed host, the proxy evaluates the target host per-request and refuses non-allowlisted hosts (`injected=false` / `403`), keeping real credentials 100% unexposed.
+- **SSH Lateral Movement via `sign.sock`:** Strict `SSHSIG` + `namespace == "git"` verification ensures a compromised seat CANNOT use `sign.sock` to SSH-login to remote servers or `git push` over SSH.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-PROXY-001..006, 010` | `internal/seatproxy/*_test.go` (positive allowlist + negative leak/SSRF/passthrough/WebSocket tests) | `CONF-011` |
+| `HW-PROXY-007..009` | `internal/signsock/*_test.go` (incl. real `git commit -S` via `sign.sock` with 0 private keys + non-git SSHSIG rejection) | `CONF-011` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/seatproxy/... ./internal/signsock/... ./cmd/haligward-proxy/...`.
+
+---
+
+### SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)
+
+- **Key:** `SPEC-019` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_4ei3cla3f6orqx4wpugwnvga24`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
+- **Supports:** `CONF-011`, `REG-001`
+
+# SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines the Per-Seat Egress Firewall provider (`cmd/haligward-firewall`, `internal/seatfirewall`) implementing `providers.egress_firewall` (`SPEC-007`): deterministic per-UID egress rule planning and rendering for macOS PF anchors (`com.relux.haligward/*`) and Linux `nftables` (`table inet haligward_seats`) that block 100% of direct non-loopback egress from isolated agent seat UIDs while preserving host VPN (`utun`) routing tables and existing host firewall rules.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Host VPN tunnel setup, host-wide system firewall policies, and root privilege elevation are strictly **out of scope**. `haligward-firewall` defaults strictly to read-only dry-run planning/rendering unless explicitly invoked by an operator with administrative consent.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-FW-001` (`decided`): **Default-Deny Direct Non-Loopback Egress Per Seat UID:** For every governed `seat_uid`, rendered rules MUST allow ONLY loopback (`lo0`/`lo`) traffic to the configured local `capability_proxy` port(s) (and optional explicit loopback IPC ports) and MUST `block drop out quick` all other direct IPv4/IPv6 TCP, UDP (including raw DNS port 53), and ICMP egress originated by `seat_uid`.
+- `HW-FW-002` (`decided`): **Host VPN (`utun`) Routing Preservation:** Rendered PF and `nftables` rules MUST NEVER emit `route-to` or interface-pinning directives that bypass the host's active VPN (`utun`) routing table. Because all seat traffic traverses the local `capability_proxy` (running outside the seat UID), upstream egress naturally follows the host's active `utun` routes.
+- `HW-FW-003` (`decided`): **Non-Destructive Coexistence Anchor (macOS PF):** On macOS, rules MUST live strictly inside a dedicated sub-anchor (`anchor "com.relux.haligward/seats"`) and MUST NEVER flush, replace, or mutate `/etc/pf.conf`, `com.apple/*` anchors, or third-party host firewall anchors.
+- `HW-FW-004` (`decided`): **Non-Destructive Dedicated Table (Linux `nftables`):** On Linux, rules MUST live inside a dedicated `table inet haligward_seats` (`chain output { type filter hook output priority 0; policy accept; }` matching `meta skuid <seat_uid>`) so host and container firewall tables remain untouched.
+- `HW-FW-005` (`decided`): **Strict UID Safety Guard (`uid >= 500` / Non-Operator):** Firewall rule rendering MUST fail closed (`firewall_forbidden_uid`) if asked to block UID `0` (root), system daemon UIDs (`< 500` on macOS / `< 1000` on Linux unless explicitly allowlisted), or the active operator UID.
+- `HW-FW-006` (`decided`): **Dry-Run Default & Deterministic Diff:** `haligward-firewall plan` and `render` MUST execute purely in user-space with ZERO live kernel PF/`nftables` mutations, emitting canonical, diffable rulesets + SHA-256 digests.
+- `HW-FW-007` (`decided`): **Direct-DNS Exfiltration Prevention:** Blocking outbound UDP/TCP port 53 from `seat_uid` guarantees a compromised seat cannot exfiltrate data via DNS tunneling; DNS resolution occurs strictly inside the host-side `capability_proxy`.
+- `HW-FW-008` (`decided`): **Closed CLI Contract (`egress-firewall/v1`):** Implementations MUST expose `plan`, `render`, and `check` with `--platform darwin|linux`, `--dry-run` (default `true`), and `--json` output.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Pipeline:** `LoadSeatPolicy -> ValidateUIDs(non-root, non-operator) -> ValidateLoopbackPorts -> RenderRuleset(pf|nft) -> EmitDryRunPlan(sha256)`.
+- **Verdicts:** `Admit` (valid non-privileged seat UIDs, loopback proxy ports, zero `route-to`, clean dry-run render); `Refuse` (`firewall_forbidden_uid`, `firewall_invalid_port`, `firewall_unsafe_route_override`, `firewall_unsupported_platform`).
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **CLI:** `haligward-firewall plan|render|check --policy <path> [--platform darwin|linux] [--json]`.
+- **Refusal Codes:** `firewall_forbidden_uid`, `firewall_invalid_port`, `firewall_unsafe_route_override`, `firewall_unsupported_platform`, `firewall_live_apply_denied`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Proxy Bypass by Compromised Seat:** Without kernel-level UID filtering, a compromised seat could ignore `HTTP_PROXY` and connect directly to an attacker IP. `SPEC-019` enforces kernel-level `skuid`/`user <uid>` drop so only local proxy egress is physically possible.
+- **Operator Lockout & VPN Breakage Prevention:** Blocking UID 0 or operator UID, or flushing host PF anchors, would brick operator SSH/VPN access. Strict UID guards (`HW-FW-005`), isolated anchors (`HW-FW-003`), and zero `route-to` (`HW-FW-002`) eliminate lockout risk.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-FW-001..008` | `internal/seatfirewall/*_test.go`, `cmd/haligward-firewall/*_test.go` | `CONF-011` |
+- Gate: `go vet ./... && go test -race -count=1 ./internal/seatfirewall/... ./cmd/haligward-firewall/...` (zero live PF mutations in tests).
+
+---
+
+### SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)
+
+- **Key:** `SPEC-020` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_isokyhezzyzd64hffruqzqaeom`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
+- **Supports:** `CONF-012`, `REG-001`
+
+# SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines Haligward's transport-agnostic, cryptographically signed inter-seat messaging layer (`pkg/seatmail`): canonical signed `Envelope` (`seatmail-v1`), `Resolver` (mapping seat/agent identities to Ed25519 public keys and transport endpoints), `Transport` (including the `sanctuary-ipc` cross-UID transport), optional `CipherPlugin` confidentiality seam, replay/expiry bounds, and `shadow-pair` isolated peer verification.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Out-of-Scope Boundaries:** Underlying Unix socket delivery (`providers.session_host`), OS seat user isolation (`providers.seat_provider`), and external key-custody HSMs are **out of scope** and interact strictly via `Transport` and `Signer`/`Resolver` interfaces.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-MAIL-001` (`decided`): **Canonical Envelope (`seatmail-v1`):** Every message MUST carry `version: "seatmail-v1"`, `id` (unique non-empty nonce/UUID), `from` (sender seat/execution ID), `to` (recipient seat/execution ID), `issued_at` (RFC 3339 UTC), `expires_at` (RFC 3339 UTC, `> issued_at`), `payload` (UTF-8 or ciphertext), `cipher` (`"none"` or registered plugin ID), `key_id`, and `signature` (Ed25519 over canonical signing bytes).
+- `HW-MAIL-002` (`decided`): **Deterministic Canonical Signing Input:** Signature generation and verification MUST hash domain-separated canonical bytes (`"seatmail-v1\x00"` + deterministic canonical JSON of all header fields + payload) so field reordering, sender/recipient swapping, or cross-protocol replay fails signature verification unconditionally.
+- `HW-MAIL-003` (`decided`): **Fail-Closed Verification & Clock/Replay Guard:** Recipients MUST verify: (1) `version == "seatmail-v1"`, (2) `to == localIdentity`, (3) `now` within `[issued_at - clockSkew, expires_at]`, (4) sender `key_id` resolves via trusted `Resolver` to `from`'s authorized Ed25519 public key, (5) valid Ed25519 signature, and (6) `id` not previously seen within the replay window. Any failure MUST refuse (`mail_invalid_signature`, `mail_expired`, `mail_replay_detected`, `mail_recipient_mismatch`, `mail_unknown_sender`).
+- `HW-MAIL-004` (`decided`): **Pluggable `Resolver` Contract:** Identity resolution MUST sit behind a closed `Resolver` interface (`Resolve(ctx, identity) -> Endpoint{KeyID, PubKey, Transport, Address}`), preventing hardcoded host topology or socket paths inside `pkg/seatmail`.
+- `HW-MAIL-005` (`decided`): **Pluggable `Transport` & `sanctuary-ipc` Binding:** Delivery MUST sit behind `Transport` (`Send(ctx, endpoint, envelope)`). The `sanctuary-ipc` transport MUST invoke the configured `providers.session_host` cross-UID socket/CLI contract rather than bypassing host peer-credential ACLs.
+- `HW-MAIL-006` (`decided`): **Pluggable `CipherPlugin` Seam:** When `cipher != "none"`, payload encryption/decryption MUST execute through a registered `CipherPlugin` (`Seal`/`Open`) before signing / after signature verification (Encrypt-then-Sign), failing closed on unknown cipher IDs (`mail_unknown_cipher`).
+- `HW-MAIL-007` (`decided`): **Payload Size Bounds:** Serialized envelopes MUST NOT exceed `32,768` bytes (`mail_payload_too_large`), matching the cross-UID session-host notice ceiling.
+- `HW-MAIL-008` (`decided`): **`shadow-pair` Isolated Loopback Verification:** `pkg/seatmail` MUST provide deterministic `shadow-pair` verification scaffolding exercising two isolated seat identities exchanging signed (and optionally encrypted) envelopes with positive delivery and negative tamper/replay/impersonation checks.
+
+## 3. State Machine, Verdict Semantics & Data Model
+- **Send Path:** `BuildEnvelope -> OptionalCipherPlugin.Seal -> CanonicalSign(Ed25519) -> Resolve(to) -> Transport.Send`.
+- **Receive Path:** `Decode(<=32KiB) -> CheckVersionAndRecipient -> CheckTimestamps -> CheckReplayCache -> Resolve(from,key_id) -> VerifyEd25519 -> OptionalCipherPlugin.Open -> Admit`.
+
+## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
+- **Refusal Codes:** `mail_invalid_envelope`, `mail_payload_too_large`, `mail_recipient_mismatch`, `mail_expired`, `mail_not_yet_valid`, `mail_replay_detected`, `mail_unknown_sender`, `mail_invalid_signature`, `mail_unknown_cipher`, `mail_decrypt_failed`, `mail_transport_failed`.
+
+## 5. Honest Threat Model & Security Invariants
+- **Sender Impersonation Across Shared IPC Group:** Even if two seats share a Unix IPC group, a compromised seat A cannot forge a message claiming `from: "lead"` because Ed25519 verification binds `from` to the trusted `Resolver` public key.
+- **Tampering & Replay:** Encrypt-then-Sign + bounded `expires_at` + nonce replay cache prevent ciphertext malleability and delayed replay attacks.
+
+## 6. Conformance Matrix & Verification Gates
+| Rule IDs | Verification Target | Conformance Suite |
+|---|---|---|
+| `HW-MAIL-001..008` | `pkg/seatmail/*_test.go` (positive sign/verify/encrypt/sanctuary-ipc/shadow-pair + negative tamper/replay/expiry/wrong-recipient tests) | `CONF-012` |
+- Gate: `go vet ./... && go test -race -count=1 ./pkg/seatmail/...`.
+
+---
+
+## 5. SSOT Registries & Schemas
+
+### REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry
+
+- **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r3` (`rev_hjq6avfpouqvtl6ef774lgopwa`)
+- **Grounded On:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `SPEC-007`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
+- **Supports:** `CONF-001`, `CONF-009`, `CONF-010`, `CONF-011`, `CONF-012`
+
+# REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry
+
+## 1. Abstract & Registry Governance
+This closed registry is the authoritative SSOT for all admitted manifest schema versions, provider roles, `agentquery` operations, security diagnostic codes, and deterministic refusal codes implemented in live Haligward (`SPEC-004`..`SPEC-020`; compiled snapshot: `.spec/SPEC-COMPILED.md`). Implementations MUST fail closed on unlisted schema versions, unknown fields, or unrecognized enum values.
+
+## 2. Closed Live Schema Versions (Strictly Verified Against Live Code)
+- **`agent-context.json`:** `1, 2, 3, 4, 5` (v3=`startup_verification`, v4=`skill_capabilities`, v5=`skill_files`).
+- **`agent-mcp.json`:** `1`.
+- **`context.lock`:** `1` (`hash_version=1`), `2, 4, 5, 6` (`hash_version=2`; v3 rejected; v4=project-context/settings, v5=`skill_plan`, v6=skill integrity).
+- **`agent-skill.json` / `csk-skill.json`:** `1, 2, 3, 4, 5, 6, 7, 8, 9` (v8=`script-worker-v1`, v9=`draft-sources-v2`; v10+ rejected).
+- **`Skillfile.json` / `Skillfile.lock`:** `1, 2, 3` / `1`.
+- **`.csk-install.json`:** `1, 2, 3, 4, 5, 6`.
+- **`source-policy.json`:** `1, 2`.
+- **`.agent-environment.json`:** `1, 2, 3, 7` (v7=Codex Seed C; v4..6 and v8+ rejected).
+- **Machine `config.json`:** `1, 2, 3, 5, 7, 11, 12` (v2=`security_posture`, v3=hash waivers, v5=`environments`/`credential_store`/`runtimes`, v7=`launcher_extensions`, v11=`startup_verification`, v12=`providers`; v4,6,8,9,10 rejected).
+- **Launch & Snapshot Fragments:** launch `v2`, `v4` (Muse), `v7` (flag-home); snapshots `v1`, `snapshot-launch-v1`, `snapshot-launch-v2`.
+- **Seat / Proxy / Mail Contracts:** `seat-config/v1`, `haligward-proxy-policy/v1`, `seatmail-v1`, `runtime-provider/v1`, `session-host/v1`, `seat-provider/v1`, `egress-firewall/v1`.
+- **Canonical JSON (`CCJ-1`):** UTF-8 no BOM, bytewise sorted keys, zero whitespace, integers strictly in `[-(2^53-1), 2^53-1]`, no floats/exponents.
+
+## 3. Closed Provider Roles (`SPEC-007`) & `agentquery` Ops (`SPEC-012`)
+- **5 Provider Roles (`providers.*`):** `runtime_provider` (`HALIGWARD_RUNTIME_PROVIDER`, default `haligward-pantheon`), `session_host` (`HALIGWARD_SESSION_HOST`, default `haligward-sanctuary`), `seat_provider` (`HALIGWARD_SEAT_PROVIDER`, default `haligward-seat`), `capability_proxy` (`HALIGWARD_CAPABILITY_PROXY`, default `haligward-proxy`), `egress_firewall` (`HALIGWARD_EGRESS_FIREWALL`, default `haligward-firewall`).
+- **`haligward` `agentquery` ops:** read (`runtimes`, `tiers`, `profiles`, `environments`, `sessions`, `summary`); mutate (`use_profile`).
+- **`haligward-configurator` `agentquery` ops:** read (`status`, `vocabularies`, `knobs`, `runtimes`, `credential_stores`, `env`, `top`, `providers`, `validate`); mutate (`set_credential_store`, `unset_credential_store`, `set_runtime`, `enable_runtime`, `disable_runtime`, `unset_runtime`, `set_env`, `unset_env`, `set_top`, `unset_top`, `set_startup_verification`, `set_provider`, `unset_provider`).
+
+## 4. Closed Diagnostic & Refusal Code Families
+- **Context & Skill (`SPEC-004`, `SPEC-005`):** `unsupported_schema_version`, `dependency_cycle`, `relative_path_escape`, `lock_digest_mismatch`, `materialized_drift_detected`, `mcp_server_conflict`, `skill.broken_relative_reference`, `skill.skill_md_size_exceeded`, `skill.hidden_unicode_injection`, `skill.secret_detected`, `skill.script_missing_shebang`, `skill.script_not_executable`, `ccj1_invalid_number`, `ccj1_bom_forbidden`, `source_policy_denied`; `codex-quick-validate-v1` exit codes `0|1|2|3`.
+- **Environment & Provider (`SPEC-006`, `SPEC-007`):** `unsupported_env_marker`, `env_not_found`, `env_drift_detected`, `preflight_failed`, `snapshot_corrupt`, `unknown_provider_role`, `invalid_provider_executable`, `provider_disabled`, `provider_not_found`, `provider_timeout`, `provider_exec_failed`, `provider_invalid_response`.
+- **Seat, Proxy, Firewall & Mail (`SPEC-017`..`SPEC-020`):** `invalid_seat_id`, `seat_not_found`, `seat_home_not_private`, `seat_secret_detected`, `seat_private_key_forbidden`, `seat_workspace_escape`, `proxy_host_denied`, `proxy_path_denied`, `ssrf_target_denied`, `sign_peer_denied`, `sign_key_mismatch`, `sign_namespace_denied`, `sign_op_forbidden`, `firewall_forbidden_uid`, `firewall_invalid_port`, `firewall_unsafe_route_override`, `mail_invalid_signature`, `mail_expired`, `mail_replay_detected`, `mail_recipient_mismatch`, `mail_unknown_sender`, `mail_unknown_cipher`.
+
+---
+
+## 7. Executable Conformance Suites
+
+### CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)
+
+- **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
+- **Grounded On:** `REG-001`, `SPEC-004`, `SPEC-005`, `SPEC-006`
+
+# CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)
+
+- **Governing SPECs:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `REG-001`
+- **Vector Paths (`props.vector_path`):** `internal/contextpkg/contextpkg_test.go,internal/contextlock/contextlock_test.go,internal/contextmaterialize/contextmaterialize_test.go,internal/skillcheck/skillcheck_test.go,internal/ccj/ccj_test.go,internal/envmarker/envmarker_test.go,internal/crossconformance/crossconformance_test.go`
+- **Runner Tool (`props.runner_tool`):** `TOOL-001` (`go test -race -count=1 ./internal/contextpkg/... ./internal/contextlock/... ./internal/contextmaterialize/... ./internal/skillcheck/... ./internal/ccj/... ./internal/envmarker/... ./internal/crossconformance/...`)
+
+## Positive & Negative Test Vectors
+1. **Context Closure & Materialization (`SPEC-004`):** Relative requires containment, lock v1/2/4/5/6 determinism, Kahn order + precedence, `curator-root-context-v2` header/hash drift detection.
+2. **Skill Packaging & 4 Guards (`SPEC-005`):** Schema v1..9 admission (v10 refused), two-level filtering, broken links, `SKILL.md` size cap, hidden Unicode/secret rejection, script shebang/exec checks, `CCJ-1` safe integers & no floats, `codex-quick-validate-v1` exit codes `0..3`.
+3. **Managed Homes (`SPEC-006`):** `.agent-environment.json` v1/2/3/7 (Codex Seed C), flag-home transport v7, immutable snapshots v1/v2.
+
+---
+
+### CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
+
+- **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
+- **Grounded On:** `SPEC-009`
+
+# CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
+## Executable Conformance Vector Suite for SPEC-009 (HW-CRED-001..010)
+- **Runner Tool:** `TOOL-001` (`go test -race -count=1 ./...`)
+- **Vector Paths:**
+  - `internal/config/credential_store_test.go` — Schema 5/7 grammar for `"*"` machine defaults + per-profile overrides, alias rejection in raw config, non-lockable/user-owned enforcement, atomic refusal.
+  - `cmd/haligward/env_credential_store_test.go` (in `cmd/haligward/env_credential_store_test.go`) — CLI 2-segment shorthand (`credential_store.<harness>`), wildcard (`credential_store.*.<harness>`), per-profile override (`credential_store.<profile>.<harness>`), precedence (`profile > * > native`, explicit profile `native` overrides `*`), alias canonicalization (`agy`, `claude`, `codex`, `kimi`), profile-named collision safety (`codex`), malformed atomic refusal.
+  - `internal/envprofile/antigravity_test.go` & `internal/envprofile/credential_store_conformance_test.go` — Antigravity `darwin`/`linux` x `native`/`keychain`/`file` x `shared`/`isolated` matrix, plus dangling-vs-live stale link transition safety.
+  - `internal/envprofile/credential_policy_test.go` — Cross-harness matrix (`claude_code`, `codex_cli`, `opencode`, `pi`, `kimi_code`, `muse`): non-Muse adapters admit `native|keychain|file` without artificial refusal; `keychain` omits file-link passthrough; `muse` refuses `keychain` (`environment_credential_store_unsupported`); malformed/unreadable native Codex `config.toml` fails closed; Codex `isolated` under keyring/keychain refuses (`environment_isolated_unsupported`).
+  - `internal/envfragment/antigravity_test.go` — Flag-home boundary accepts `keychain` + `env: {}` and `file` + `env: {"AGY_CLI_FORCE_FILE_TOKEN_STORAGE":"true"}`, refuses every mismatch.
+  - `cmd/haligward/muse_credential_mutants_test.go` — All 14 Muse narrowing mutants killed.
+
+---
+
+### CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)
+
+- **Key:** `CONF-004` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r3` (`rev_icl22ffmax2bos5writbwu7eeq`)
+- **Grounded On:** `SPEC-010`
+
+# CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)
+## Executable Conformance Vector Suite for SPEC-010 (HW-RUN-001..009)
+- Runner Tool: TOOL-001 (go test -race -count=1)
+- Vector Paths:
+  - internal/config/runtimes_test.go — Schema 5/7/11 acceptance vs frozen schema 1-3 refusal, system-config refusal & non-lockable check, closed fields/tiers/reasoning/credential_store grammar, duplicate model ID & raw alias rejection, atomic file immutability on refusal, EffectiveJSON backwards compatibility for schema 1-3, ClaudeAuth config-equality compatibility.
+  - cmd/haligward/runtime_test.go — End-to-end CLI round-trip for runtime set (--enabled, --disabled, --binary, --adapter, --credential-store, repeatable --model, --models-json, --clear-models, --notes, --json), enable, disable, unset, list (--json, --enabled), guide (--json, --all), alias normalization (agy, claude, codex, kimi), zero-config guide behavior, hermetic PATH binary availability detection, credential_store sync with env config & env resolve, schema promotion preserving security posture, and atomic malformed refusals.
+  - cmd/haligward/command_help_test.go / cmd/curator/command_help_test.go — TestRegisteredSubcommandHelpNoWrites across all runtime subcommands.
+
+---
+
+### CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011)
+
+- **Key:** `CONF-005` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_sqtowy33vtld3gwcp5uycerqoq`)
+- **Grounded On:** `SPEC-011`
+
+# CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011)
+## Conformance Vector Suite for SPEC-011 (`haligward-configurator`)
+Executable Go test suites validating `HW-CFG-001..009`:
+1. **`internal/machineconfig/machineconfig_test.go`**:
+   - Positive & negative tests for `ShowEnv`/`SetEnv`/`UnsetEnv` (2-segment & 3-segment `credential_store`, bidirectional `runtimes` sync, `isolation`, `overlays`, `source_signers`, `mcp_package_allowlist`, system lock refusal).
+   - Positive & negative tests for `ShowTop`/`SetTop`/`UnsetTop` (`security_posture` schema `1->2` promotion, `adapter_mode`, `default_agents`, locked-key refusal, secret key `build_ssh`/`build_https` refusal, atomic disk preservation on error).
+   - `BuildConfiguratorGuide` with existing config, missing config (`config.exists=false`), locked system config, and secret-free projection checks.
+   - `BuildRuntimeGuide` and `SetRuntime`/`ToggleRuntime`/`UnsetRuntime` parity.
+2. **`cmd/haligward-configurator/main_test.go`**:
+   - CLI end-to-end tests for `guide` (Markdown & `--json` `haligward-configurator-guide/v1`, zero-config & configured), `show`, `validate`, `get`/`set`/`unset` (top-level & `environments.*` forwarding), `env show|set|unset`, `runtime guide|list|set|enable|disable|unset`, `startup-verification`, `--config <path>`, zero-write `-h`/`--help`/`help`, and stderr/exit-code contracts.
+   - Cross-CLI parity test verifying mutations made via `haligward-configurator` are immediately visible to `haligward runtime guide` and `haligward env config show` (and vice versa).
+3. **Regression & Boundary Gates**:
+   - CLI surface parity across compatibility aliases (`SPEC-013`).
+   - Zero harness-ID literals in `internal/machineconfig/*.go` and `cmd/haligward-configurator/*.go`.
+   - `skills/haligward-configurator/SKILL.md` exists, <= 45 lines, valid YAML frontmatter, zero hardcoded host paths/secrets.
+   - Full `-race -count=1` execution via `TOOL-001`.
+
+---
+
+### CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012)
+
+- **Key:** `CONF-006` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_sca33eui2u7kjrgvzg3lu4f5c4`)
+- **Grounded On:** `SPEC-012`
+
+# CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012)
+## Conformance Vector Suite for SPEC-012 (Agent-Facing API on `haligward` & `haligward-configurator`)
+Executable Go test suites validating `HW-API-001..008`:
+1. **`internal/agentapi/agentapi_test.go`**:
+   - Client schema (`haligward q` / `m` / `guide`): `schema()`, `guide()`, `guide(topic=...)`, `runtimes()` with filters (`enabled`, `harness`, `tier`, `available`), field projection (`{ id models }`), presets (`minimal`, `overview`, `full`), `tiers()`, `profiles()`, `environments()`, `sessions()` (with & without sanctuary state dir), `summary()`, semicolon batching (`runtimes(); tiers(); summary()`), `compact` vs `json` rendering, and `use_profile` dry-run/apply.
+   - Configurator schema (`haligward-configurator q` / `m` / `guide`): `schema()`, `guide()`, `status()` (zero-config & configured), `vocabularies()`, `knobs(group=...)`, `runtimes()`, `credential_stores()`, `env()`, `top()` (including secret refusal), `validate()`, and all mutations (`set_credential_store`, `unset_credential_store`, `set_runtime`, `enable_runtime`, `disable_runtime`, `unset_runtime`, `set_env`, `unset_env`, `set_top`, `unset_top`, `set_startup_verification`) including Layer-1 enum `AllowedValues` recovery hints, `--dry-run` zero-write proof, `--confirm` destructive guard, and system-lock refusal.
+2. **CLI Integration Tests (`cmd/haligward-configurator/main_test.go` & `cmd/haligward/agent_api_test.go`)**:
+   - End-to-end CLI execution of `haligward guide`, `haligward schema`, `haligward q 'runtimes()'`, `haligward q 'runtimes() { id models }; summary()' --format json`, `haligward-configurator guide`, `haligward-configurator q 'schema()'`, `haligward-configurator m 'set_credential_store(...)' --dry-run`, destructive `--confirm` refusal & acceptance, cross-CLI mutation visibility, `TestRegisteredSubcommandHelpNoWrites`, and `skills/haligward-configurator/SKILL.md` lint.
+3. **Boundary & Race Gates**:
+   - CLI surface parity across compatibility aliases (`SPEC-013`).
+   - Zero harness-ID literals in `internal/agentquery/`, `internal/agentapi/`, `cmd/haligward-configurator/`, and `cmd/haligward/agent_api.go`.
+   - Zero PII/personal paths/hostnames in Git.
+   - Full `-race -count=1` via `TOOL-001`.
+
+---
+
+### CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013)
+
+- **Key:** `CONF-007` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_pj5xnfjf6ru3ffkvgvyd3buvxm`)
+- **Grounded On:** `SPEC-013`
+
+# CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013)
+## Conformance Vector Suite for SPEC-013 (Haligward Brand Migration)
+1. **3-Tier Manager Path & Env Fallback (`internal/config/manager_paths_test.go`, `internal/globalbins/manager_env_test.go`, `internal/shell/manager_paths_test.go`, `internal/buildrepo/trustedexec_test.go`):**
+   - Precedence `HALIGWARD_CONFIG > HALIGWARD_HOME > ARCHON_CONFIG > ARCHON_HOME > CURATOR_CONFIG > CURATOR_HOME`.
+   - File fallback `~/.haligward/config.json > ~/.archon/config.json > ~/.curator/config.json` with fail-closed non-`NotExist` check.
+   - System config precedence `/etc/haligward/config.json > /etc/archon/config.json > /etc/curator/config.json`.
+   - Protected roots include `.haligward`, `.archon`, and `.curator`.
+   - POSIX & PowerShell shell hooks match exact 3-tier resolution.
+2. **CLI & Agent-Facing API (`internal/agentapi/agentapi_test.go`, `cmd/haligward-configurator/main_test.go`, `cmd/haligward/agent_api_test.go`):**
+   - `haligward guide`, `haligward q 'runtimes()'`, `haligward-configurator guide`, `haligward-configurator q 'schema()'`, `skills/haligward-configurator/SKILL.md` lint, Sanctuary sessions fallback (`~/.haligward/sanctuary/sessions` -> `~/.archon/sanctuary/sessions`), `diff -rq cmd/haligward cmd/curator` empty.
+3. **Landing Site (`relux-works/haligward-landing`):**
+   - `go vet ./...`, `go build ./tools/spec-sync`, `go test -race -count=1 ./...`, `node --check site/app.js`, zero stale `relux-works/archon` URLs or `Archon` visible copy.
+4. **Live Cross-Host Parity:**
+   - Identical SHA-256 for `haligward` & `haligward-configurator` on both Macs, compat symlinks verified, `haligward` + `archon` resolve live `~/.archon/config.json` cleanly.
+
+---
+
+### CONF-008: Declarative LaunchSpec, Fleet Up & Provider Integration Conformance Suite (SPEC-015, SPEC-016)
+
+- **Key:** `CONF-008` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_redyjwwteancftqlzqrwh5a7we`)
+- **Grounded On:** `SPEC-015`, `SPEC-016`
+
+# CONF-008: Declarative LaunchSpec, Fleet Up & Provider Integration Conformance Suite (SPEC-015, SPEC-016)
+## 1. Abstract, Scope & Non-Goals
+Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW-VER-001..002`, `HW-SAN-001`) across `haligward-pantheon`, `haligward`, and `haligward-sanctuary`.
+
+## 2. Vector Inventory & Runner Mapping
+- `props.runner_tool`: `TOOL-001` (`go test -race -count=1`)
+- `props.vector_path`: `pkg/launchspec/launchspec_test.go`, `pkg/capabilitydrift/drift_test.go`, `cmd/haligward/up_test.go`, `cmd/haligward/doctor_test.go`, `internal/sessionhost/reminders_test.go`, `internal/sanctuarycli/up_test.go`
+- Positive vectors: declarative `launch.json` round-trip & compile (`agy`/`claude`/`codex`), sticky override persistence vs `--once` non-mutation, 1-line banner formatting, `resume: "last"` using `runtime.json` `last_conversation_id` vs `--continue` fallback, `backend` defaulting to `native`, sliding window `[current-2..current]` admission, live CLI capability probe pass, `sanctuary up --all`/`--tag`, reminder latest-wins coalescing in interactive & headless queues, hard-stop/revive zero-loss `GoalChain`/`Reminders`/`WakeHooks`.
+- Negative vectors: unknown fields / raw `command` field rejected in `launch.json`, seat traversal (`../bad`) rejected, missing `launch.json` on `up`, major version cutover refusal, missing required flag drift detection (`capability_drift_missing_flag`), schema drift detection (`capability_drift_schema`).
+
+---
+
+### CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)
+
+- **Key:** `CONF-009` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_tlyvgjxp6hcolaujddkktkg5mq`)
+- **Grounded On:** `REG-001`, `SPEC-007`
+
+# CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)
+
+- **Governing SPEC:** `SPEC-007` (`HW-PROV-001..009`), `REG-001`
+- **Vector Paths (`props.vector_path`):** `internal/providers/providers_test.go,internal/providers/replaceability_test.go,internal/harnessboundary/check_test.go`
+- **Runner Tool (`props.runner_tool`):** `TOOL-002` (`go test -race -count=1 ./internal/providers/... ./internal/harnessboundary/...`)
+
+## Positive & Negative Test Vectors
+1. **Zero Compile-Time Coupling:** Verify `haligward/go.mod` has zero `haligward-pantheon` dependency and `harnessboundary` passes.
+2. **Closed 5-Role Config & Precedence:** Verify flag > env (`HALIGWARD_*`) > `config.json providers.*` > default `haligward-*`, unknown role refusal (`unknown_provider_role`), disabled provider refusal (`provider_disabled`), and `haligward-configurator` `providers`/`set_provider`/`unset_provider`.
+3. **Mock Drop-In Replaceability:** Verify mock `figantheon`, `figantuary`, `figaseat`, and `figaproxy` executables replace default providers end-to-end with zero Haligward code changes.
+
+---
+
+### CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)
+
+- **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
+- **Grounded On:** `REG-001`, `SPEC-017`
+
+# CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)
+
+- **Governing SPEC:** `SPEC-017` (`HW-SEAT-001..009`), `REG-001`
+- **Vector Paths (`props.vector_path`):** `internal/seatstore/seatstore_test.go,internal/seatprobe/seatprobe_test.go,cmd/haligward-seat/main_test.go`
+- **Runner Tool (`props.runner_tool`):** `TOOL-003` (`go test -race -count=1 ./internal/seatstore/... ./internal/seatprobe/... ./cmd/haligward-seat/...`)
+
+## Positive & Negative Test Vectors
+1. **Zero-Secret Guard:** Verify `zero_secrets_in_seat` passes on clean seat (`*.pub` + `insteadOf` + dummy auth) and fails closed (`seat_secret_detected`) when any private key or real bearer token is planted.
+2. **Worktree & Provider Boundary:** Verify `git-cow` / `git worktree` staging/cleanup and provider-driven `seatprobe` invocation via `providers.session_host` / `providers.runtime_provider`.
+
+---
+
+### CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)
+
+- **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
+- **Grounded On:** `REG-001`, `SPEC-018`, `SPEC-019`
+
+# CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)
+
+- **Governing SPECs:** `SPEC-018` (`HW-PROXY-001..010`), `SPEC-019` (`HW-FW-001..008`), `REG-001`
+- **Vector Paths (`props.vector_path`):** `internal/seatproxy/proxy_test.go,internal/signsock/signsock_test.go,internal/seatfirewall/firewall_test.go`
+- **Runner Tool (`props.runner_tool`):** `TOOL-004` (`go test -race -count=1 ./internal/seatproxy/... ./internal/signsock/... ./internal/seatfirewall/...`)
+
+## Positive & Negative Test Vectors
+1. **Allowlist vs Non-Allowlist Leak Tests:** Positive token injection on allowlisted HTTPS host/path; negative `injected=false` on passthrough CDN; negative `403 proxy_host_denied` on unlisted host; negative `ssrf_target_denied` on loopback/RFC1918/metadata targets.
+2. **Real `git commit -S` via `sign.sock`:** End-to-end signed commit with zero private keys in seat + negative refusal of non-`git` SSHSIG namespaces, raw SSH login blobs, wrong UID, and key-add ops.
+3. **Firewall Dry-Run & VPN Safety:** Verify macOS PF anchor + Linux `nftables` dry-run output blocks direct egress/DNS for seat UID, rejects UID 0/operator UID, and emits zero `route-to` overrides.
+
+---
+
+### CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)
+
+- **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`)
+- **Grounded On:** `REG-001`, `SPEC-020`
+
+# CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)
+
+- **Governing SPEC:** `SPEC-020` (`HW-MAIL-001..008`), `REG-001`
+- **Vector Paths (`props.vector_path`):** `pkg/seatmail/seatmail_test.go,pkg/seatmail/shadow_pair_test.go`
+- **Runner Tool (`props.runner_tool`):** `TOOL-001` (`go test -race -count=1 ./pkg/seatmail/...`)
+
+## Positive & Negative Test Vectors
+1. **Positive Sign, Encrypt & Shadow-Pair:** Verify Ed25519 sign/verify, `CipherPlugin` Encrypt-then-Sign, `Resolver`, `sanctuary-ipc` transport, and `shadow-pair` bidirectional exchange.
+2. **Negative Security Guards:** Verify refusal of tampered payload/headers (`mail_invalid_signature`), expired envelopes (`mail_expired`), replayed nonce IDs (`mail_replay_detected`), mismatched `to` (`mail_recipient_mismatch`), and unknown sender/cipher.
+
+---
+
