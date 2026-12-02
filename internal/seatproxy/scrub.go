@@ -9,82 +9,121 @@ import (
 
 const redactedMarker = "[REDACTED_BY_HALIGWARD_PROXY]"
 
+type replacePair struct {
+	from []byte
+	to   []byte
+}
+
 // scrubHeaders removes any occurrence of real host-RAM secrets from response
 // headers before returning them to the seat.
 func scrubHeaders(h http.Header, secrets []string) bool {
-	if len(secrets) == 0 || len(h) == 0 {
+	return rewriteHeaders(h, secretPairs(secrets))
+}
+
+func secretPairs(secrets []string) []replacePair {
+	var pairs []replacePair
+	for _, s := range secrets {
+		if len(s) >= 8 {
+			pairs = append(pairs, replacePair{from: []byte(s), to: []byte(redactedMarker)})
+		}
+	}
+	return pairs
+}
+
+// rewriteHeaders applies all ordered byte replacements to header values.
+func rewriteHeaders(h http.Header, pairs []replacePair) bool {
+	if len(pairs) == 0 || len(h) == 0 {
 		return false
 	}
-	scrubbed := false
+	changed := false
 	for k, vals := range h {
 		for i, v := range vals {
 			nv := v
-			for _, sec := range secrets {
-				if sec != "" && strings.Contains(nv, sec) {
-					nv = strings.ReplaceAll(nv, sec, redactedMarker)
-					scrubbed = true
+			for _, pair := range pairs {
+				fromStr := string(pair.from)
+				if fromStr != "" && strings.Contains(nv, fromStr) {
+					nv = strings.ReplaceAll(nv, fromStr, string(pair.to))
+					changed = true
 				}
 			}
 			vals[i] = nv
 		}
 		h[k] = vals
 	}
-	return scrubbed
+	return changed
+}
+
+// scrubString removes all occurrences of real secrets from diagnostic strings
+// (e.g., transport errors emitted to sanitized audit logs).
+func scrubString(s string, secrets []string) string {
+	out := s
+	for _, sec := range secrets {
+		if len(sec) >= 8 && strings.Contains(out, sec) {
+			out = strings.ReplaceAll(out, sec, redactedMarker)
+		}
+	}
+	return out
 }
 
 // scrubBytes replaces all occurrences of secrets in data with redactedMarker.
 func scrubBytes(data []byte, secrets []string) ([]byte, bool) {
-	if len(data) == 0 || len(secrets) == 0 {
+	return rewriteBytes(data, secretPairs(secrets))
+}
+
+// rewriteBytes applies all ordered byte replacements to data.
+func rewriteBytes(data []byte, pairs []replacePair) ([]byte, bool) {
+	if len(data) == 0 || len(pairs) == 0 {
 		return data, false
 	}
 	out := data
-	scrubbed := false
-	for _, sec := range secrets {
-		if sec == "" {
+	changed := false
+	for _, pair := range pairs {
+		if len(pair.from) == 0 {
 			continue
 		}
-		sb := []byte(sec)
-		if bytes.Contains(out, sb) {
-			out = bytes.ReplaceAll(out, sb, []byte(redactedMarker))
-			scrubbed = true
+		if bytes.Contains(out, pair.from) {
+			out = bytes.ReplaceAll(out, pair.from, pair.to)
+			changed = true
 		}
 	}
-	return out, scrubbed
+	return out, changed
 }
 
-// secretScrubReader wraps an upstream response body and scrubs real secrets on
-// the fly with prefix-match tail holdback:
-//   - Guarantees zero secret leakage even when a secret is split across
-//     arbitrary 1-byte read chunks.
+// streamReplacer wraps an upstream response body and applies ordered byte
+// replacements on the fly with prefix-match tail holdback:
+//   - Guarantees zero secret/ID leakage even when a target string is split
+//     across arbitrary 1-byte read chunks.
 //   - Adds zero streaming latency for SSE/chunked data that does not end with a
-//     prefix of any held real secret.
-type secretScrubReader struct {
-	src     io.ReadCloser
-	secrets [][]byte
-	marker  []byte
-	buf     []byte
-	ready   []byte
-	eof     bool
+//     prefix of any replacement target.
+type streamReplacer struct {
+	src   io.ReadCloser
+	pairs []replacePair
+	buf   []byte
+	ready []byte
+	eof   bool
 }
 
 func newSecretScrubReader(src io.ReadCloser, secrets []string) io.ReadCloser {
-	var raw [][]byte
-	for _, s := range secrets {
-		if len(s) >= 8 {
-			raw = append(raw, []byte(s))
+	return newStreamReplacer(src, secretPairs(secrets))
+}
+
+func newStreamReplacer(src io.ReadCloser, pairs []replacePair) io.ReadCloser {
+	var active []replacePair
+	for _, p := range pairs {
+		if len(p.from) >= 8 {
+			active = append(active, p)
 		}
 	}
-	if len(raw) == 0 {
+	if len(active) == 0 {
 		return src
 	}
-	return &secretScrubReader{
-		src:     src,
-		secrets: raw,
-		marker:  []byte(redactedMarker),
+	return &streamReplacer{
+		src:   src,
+		pairs: active,
 	}
 }
 
-func (r *secretScrubReader) Read(p []byte) (int, error) {
+func (r *streamReplacer) Read(p []byte) (int, error) {
 	for len(r.ready) == 0 {
 		if r.eof {
 			return 0, io.EOF
@@ -93,9 +132,9 @@ func (r *secretScrubReader) Read(p []byte) (int, error) {
 		n, err := r.src.Read(tmp)
 		if n > 0 {
 			r.buf = append(r.buf, tmp[:n]...)
-			for _, sec := range r.secrets {
-				if bytes.Contains(r.buf, sec) {
-					r.buf = bytes.ReplaceAll(r.buf, sec, r.marker)
+			for _, pair := range r.pairs {
+				if bytes.Contains(r.buf, pair.from) {
+					r.buf = bytes.ReplaceAll(r.buf, pair.from, pair.to)
 				}
 			}
 			if err == io.EOF {
@@ -103,7 +142,7 @@ func (r *secretScrubReader) Read(p []byte) (int, error) {
 				r.buf = nil
 				r.eof = true
 			} else {
-				hold := longestPrefixSuffix(r.buf, r.secrets)
+				hold := longestPairPrefixSuffix(r.buf, r.pairs)
 				emitLen := len(r.buf) - hold
 				if emitLen > 0 {
 					r.ready = append(r.ready, r.buf[:emitLen]...)
@@ -139,18 +178,18 @@ func (r *secretScrubReader) Read(p []byte) (int, error) {
 	return copied, nil
 }
 
-func (r *secretScrubReader) Close() error {
+func (r *streamReplacer) Close() error {
 	return r.src.Close()
 }
 
-// longestPrefixSuffix returns the length of the longest non-empty suffix of
-// buf that equals a proper prefix of any secret in secrets.
-func longestPrefixSuffix(buf []byte, secrets [][]byte) int {
+// longestPairPrefixSuffix returns the length of the longest non-empty suffix of
+// buf that equals a proper prefix of any pair.from.
+func longestPairPrefixSuffix(buf []byte, pairs []replacePair) int {
 	best := 0
-	for _, sec := range secrets {
-		limit := min(len(buf), len(sec)-1)
+	for _, pair := range pairs {
+		limit := min(len(buf), len(pair.from)-1)
 		for k := limit; k > best; k-- {
-			if bytes.Equal(buf[len(buf)-k:], sec[:k]) {
+			if bytes.Equal(buf[len(buf)-k:], pair.from[:k]) {
 				best = k
 				break
 			}

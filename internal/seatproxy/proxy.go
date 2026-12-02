@@ -1,10 +1,13 @@
 package seatproxy
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -30,6 +33,7 @@ type AuditEvent struct {
 	Path      string    `json:"path,omitempty"`
 	Injected  bool      `json:"injected"`
 	Status    int       `json:"status,omitempty"`
+	Error     string    `json:"error,omitempty"`
 }
 
 // BrokerConfig configures a host-side zero-secret credential-injecting proxy.
@@ -264,6 +268,14 @@ func (b *Broker) allRealSecrets() []string {
 	return out
 }
 
+func (b *Broker) responseReplacePairs() []replacePair {
+	pairs := secretPairs(b.allRealSecrets())
+	for _, bind := range b.cfg.Bindings {
+		pairs = append(pairs, bind.AccountIDReplacePairs()...)
+	}
+	return pairs
+}
+
 // ServeHTTP dispatches Mode B CONNECT tunnels and Mode A BASE_URL reverse-proxy
 // requests.
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -316,7 +328,13 @@ func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *Secre
 			req.URL.Path = restPath
 			req.URL.RawPath = ""
 			req.Host = upstream.Host
-			if substituteHeaders(req.Header, bind) {
+			if !isWebSocketRequest(req) && !isGRPCRequest(req) {
+				// Let Go's http.Transport negotiate gzip on the wire and transparently
+				// decompress before ModifyResponse so secret scrubbing and account-ID
+				// aliasing always operate on plaintext streams.
+				req.Header.Del("Accept-Encoding")
+			}
+			if substituteRequest(req, bind) {
 				injected = true
 			}
 		},
@@ -344,6 +362,7 @@ func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *Secre
 				Path:     restPath,
 				Injected: injected,
 				Status:   http.StatusBadGateway,
+				Error:    scrubString(err.Error(), b.allRealSecrets()),
 			})
 			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
 		},
@@ -351,30 +370,103 @@ func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *Secre
 	rp.ServeHTTP(w, r)
 }
 
+func isWebSocketRequest(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket")
+}
+
+func isGRPCRequest(r *http.Request) bool {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	return strings.HasPrefix(ct, "application/grpc")
+}
+
 func (b *Broker) selectTransport(r *http.Request) http.RoundTripper {
-	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+	if isWebSocketRequest(r) {
 		return b.wsTransport
 	}
 	return b.transport
 }
 
 func (b *Broker) scrubResponse(resp *http.Response) {
-	secrets := b.allRealSecrets()
-	if len(secrets) == 0 {
+	pairs := b.responseReplacePairs()
+	if len(pairs) == 0 {
 		return
 	}
-	scrubHeaders(resp.Header, secrets)
+	rewriteHeaders(resp.Header, pairs)
+	// CRITICAL: preserve io.ReadWriteCloser on 101 Switching Protocols (WebSocket
+	// upgrade) and avoid wrapping empty 204/304 bodies.
+	if resp.StatusCode == http.StatusSwitchingProtocols ||
+		resp.StatusCode == http.StatusNoContent ||
+		resp.StatusCode == http.StatusNotModified {
+		return
+	}
 	if resp.Body == nil || resp.Body == http.NoBody {
 		return
 	}
 	ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
-	if ce == "" || ce == "identity" {
-		resp.Body = newSecretScrubReader(resp.Body, secrets)
-		if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
-			resp.ContentLength = -1
-			resp.Header.Del("Content-Length")
+	if ce == "gzip" {
+		if gz, err := gzip.NewReader(resp.Body); err == nil {
+			resp.Body = &gzipBodyCloser{Reader: gz, raw: resp.Body}
+			resp.Header.Del("Content-Encoding")
+			ce = ""
 		}
 	}
+	if ce == "" || ce == "identity" {
+		resp.Body = newStreamReplacer(resp.Body, pairs)
+		resp.ContentLength = -1
+		resp.Header.Del("Content-Length")
+	}
+}
+
+type gzipBodyCloser struct {
+	*gzip.Reader
+	raw io.Closer
+}
+
+func (g *gzipBodyCloser) Close() error {
+	err1 := g.Reader.Close()
+	err2 := g.raw.Close()
+	if err1 != nil {
+		return err1
+	}
+	return err2
+}
+
+const maxAccountRewriteBodyBytes = 256 * 1024
+
+// substituteRequest applies host-RAM macro->real substitution on allowlisted
+// headers, URL path/query account-ID references, and small JSON bodies.
+func substituteRequest(req *http.Request, bind *SecretBinding) bool {
+	injected := substituteHeaders(req.Header, bind)
+	_, _, realAcct := bind.SnapshotReal()
+	if bind.AccountIDMacro == "" || realAcct == "" || bind.AccountIDMacro == realAcct {
+		return injected
+	}
+	if strings.Contains(req.URL.Path, bind.AccountIDMacro) {
+		req.URL.Path = strings.ReplaceAll(req.URL.Path, bind.AccountIDMacro, realAcct)
+		req.URL.RawPath = ""
+		injected = true
+	}
+	if strings.Contains(req.URL.RawQuery, bind.AccountIDMacro) {
+		req.URL.RawQuery = strings.ReplaceAll(req.URL.RawQuery, bind.AccountIDMacro, realAcct)
+		injected = true
+	}
+	ct := strings.ToLower(strings.TrimSpace(req.Header.Get("Content-Type")))
+	if req.Body != nil && req.Body != http.NoBody &&
+		req.ContentLength > 0 && req.ContentLength <= maxAccountRewriteBodyBytes &&
+		strings.Contains(ct, "json") {
+		raw, err := io.ReadAll(io.LimitReader(req.Body, maxAccountRewriteBodyBytes+1))
+		_ = req.Body.Close()
+		if err == nil && len(raw) <= maxAccountRewriteBodyBytes {
+			if bytes.Contains(raw, []byte(bind.AccountIDMacro)) {
+				raw = bytes.ReplaceAll(raw, []byte(bind.AccountIDMacro), []byte(realAcct))
+				injected = true
+			}
+		}
+		req.Body = io.NopCloser(bytes.NewReader(raw))
+		req.ContentLength = int64(len(raw))
+		req.Header.Del("Content-Length")
+	}
+	return injected
 }
 
 // substituteHeaders replaces worthless seat macros in allowlisted request

@@ -73,6 +73,30 @@ func (b *SecretBinding) AllRealSecrets() []string {
 	return out
 }
 
+// AccountIDReplacePairs returns response-side replacement pairs mapping the
+// real workspace/account ID (preserving lowercase/uppercase UUID forms) back
+// to the seat's worthless AccountIDMacro so routing/account discovery responses
+// match the seat's dummy identity while keeping real workspace IDs strictly
+// in host RAM.
+func (b *SecretBinding) AccountIDReplacePairs() []replacePair {
+	b.mu.RLock()
+	realAcct := b.RealAccountID
+	macroAcct := b.AccountIDMacro
+	b.mu.RUnlock()
+	if len(realAcct) < 8 || macroAcct == "" || realAcct == macroAcct {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []replacePair
+	for _, variant := range []string{realAcct, strings.ToLower(realAcct), strings.ToUpper(realAcct)} {
+		if variant != "" && !seen[variant] {
+			seen[variant] = true
+			out = append(out, replacePair{from: []byte(variant), to: []byte(macroAcct)})
+		}
+	}
+	return out
+}
+
 // LoadOptions specifies where the host-side broker loads real credentials from
 // into host RAM (explicit 0600 files or env vars; NEVER reads macOS Keychain).
 type LoadOptions struct {
@@ -138,11 +162,13 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 		if strings.TrimSpace(doc.Tokens.AccessToken) == "" {
 			return nil, false, nil
 		}
-		randID, err := randomHex(10)
+		randNode, err := randomHex(6)
 		if err != nil {
 			return nil, false, err
 		}
-		acctMacro := "acct_hwproxy_" + randID
+		// Valid RFC 4122 UUIDv4 with unmistakably synthetic zero prefix (contains
+		// zero real workspace ID bytes while passing strict UUID parsers).
+		acctMacro := "00000000-0000-4000-8000-" + randNode
 		dummyJWT, err := MintDummyJWT(p, acctMacro)
 		if err != nil {
 			return nil, false, err
@@ -151,6 +177,10 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 		if err != nil {
 			return nil, false, err
 		}
+		realAcct := strings.TrimSpace(doc.Tokens.AccountID)
+		if realAcct == "" {
+			realAcct = extractJWTAccountID(doc.Tokens.AccessToken, p)
+		}
 		return &SecretBinding{
 			Profile:        p,
 			AccessMacro:    dummyJWT,
@@ -158,7 +188,7 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 			AccountIDMacro: acctMacro,
 			RealAccess:     strings.TrimSpace(doc.Tokens.AccessToken),
 			RealRefresh:    strings.TrimSpace(doc.Tokens.RefreshToken),
-			RealAccountID:  strings.TrimSpace(doc.Tokens.AccountID),
+			RealAccountID:  realAcct,
 		}, true, nil
 
 	case "oauth-token-json":
@@ -391,4 +421,28 @@ func randomHex(numBytes int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+func extractJWTAccountID(jwt string, p harnessregistry.SeatProxyProfile) string {
+	if p.JWTAuthClaimURL == "" || p.JWTAccountIDField == "" {
+		return ""
+	}
+	parts := strings.Split(strings.TrimSpace(jwt), ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	payBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payBytes, &claims); err != nil {
+		return ""
+	}
+	authObj, ok := claims[p.JWTAuthClaimURL].(map[string]any)
+	if !ok {
+		return ""
+	}
+	acct, _ := authObj[p.JWTAccountIDField].(string)
+	return strings.TrimSpace(acct)
 }

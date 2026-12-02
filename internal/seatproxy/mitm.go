@@ -209,7 +209,13 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 			req.URL.Host = authority
 			req.Host = authority
 			if allowed && bind != nil {
-				if substituteHeaders(req.Header, bind) {
+				if !isWebSocketRequest(req) && !isGRPCRequest(req) {
+					// Let Go's http.Transport negotiate gzip on the wire and transparently
+					// decompress before ModifyResponse so secret scrubbing and account-ID
+					// aliasing always operate on plaintext streams.
+					req.Header.Del("Accept-Encoding")
+				}
+				if substituteRequest(req, bind) {
 					injected = true
 				}
 			}
@@ -249,6 +255,7 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 				Path:     req.URL.Path,
 				Injected: injected,
 				Status:   http.StatusBadGateway,
+				Error:    scrubString(err.Error(), b.allRealSecrets()),
 			})
 			http.Error(rw, "haligward_proxy_upstream_error", http.StatusBadGateway)
 		},
@@ -306,6 +313,7 @@ func (b *Broker) handleRefreshIntercept(w http.ResponseWriter, r *http.Request, 
 			Path:     r.URL.Path,
 			Injected: injected,
 			Status:   http.StatusBadGateway,
+			Error:    scrubString(err.Error(), b.allRealSecrets()),
 		})
 		http.Error(w, "haligward_proxy_upstream_error", http.StatusBadGateway)
 		return
@@ -341,10 +349,10 @@ func (b *Broker) handleRefreshIntercept(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 
-	secrets := b.allRealSecrets()
+	pairs := b.responseReplacePairs()
 	respHeaders := resp.Header.Clone()
-	scrubHeaders(respHeaders, secrets)
-	respBody, _ = scrubBytes(respBody, secrets)
+	rewriteHeaders(respHeaders, pairs)
+	respBody, _ = rewriteBytes(respBody, pairs)
 	respHeaders.Del("Content-Length")
 	respHeaders.Del("Content-Encoding")
 

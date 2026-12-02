@@ -1,7 +1,9 @@
 package seatproxy
 
 import (
+	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -392,5 +394,307 @@ func TestUnixSocketPeerUIDEnforcement(t *testing.T) {
 	}
 	if !denied {
 		t.Fatalf("expected peer_uid_denied audit event, got %+v", bDeny.AuditEvents())
+	}
+}
+
+func TestModeBWebSocketUpgradeAndInject(t *testing.T) {
+	prof, ok := harnessregistry.ResolveSeatProxyProfile("codex")
+	if !ok {
+		t.Fatal("codex profile missing")
+	}
+	const (
+		realAccess = "eyJhbGciOiJSUzI1NiJ9.REAL_WS_JWT_SECRET_123456.sig"
+		realAcct   = "11111111-2222-4333-8444-555555555555"
+		macroAcct  = "00000000-0000-4000-8000-abcdef012345"
+	)
+	macroJWT, err := MintDummyJWT(prof, macroAcct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := &SecretBinding{
+		Profile:        prof,
+		AccessMacro:    macroJWT,
+		AccountIDMacro: macroAcct,
+		RealAccess:     realAccess,
+		RealAccountID:  realAcct,
+	}
+
+	var gotAuth, gotAcct string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAcct = r.Header.Get("Chatgpt-Account-Id")
+		if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(w, "expected websocket upgrade", http.StatusBadRequest)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+			return
+		}
+		conn, bufrw, herr := hj.Hijack()
+		if herr != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte(
+			"HTTP/1.1 101 Switching Protocols\r\n" +
+				"Connection: Upgrade\r\n" +
+				"Upgrade: websocket\r\n" +
+				"Sec-WebSocket-Accept: dummy-accept\r\n" +
+				"X-Workspace-Id: " + realAcct + "\r\n\r\n",
+		))
+		line, rerr := bufrw.ReadString('\n')
+		if rerr == nil && strings.TrimSpace(line) == "ping-from-seat" {
+			_, _ = conn.Write([]byte("pong-from-upstream\n"))
+		}
+	}))
+	defer up.Close()
+
+	upAddr := strings.TrimPrefix(up.URL, "https://")
+	broker, err := NewBroker(BrokerConfig{
+		Bindings: []*SecretBinding{bind},
+		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)
+		},
+		UpstreamTLSConfig: &tls.Config{InsecureSkipVerify: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	proxyAddr, err := broker.StartTCP("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rawConn, err := net.DialTimeout("tcp", proxyAddr, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawConn.Close()
+	_, _ = fmt.Fprintf(rawConn, "CONNECT chatgpt.com:443 HTTP/1.1\r\nHost: chatgpt.com:443\r\n\r\n")
+	br := bufio.NewReader(rawConn)
+	connectStatus, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(connectStatus, "200") {
+		t.Fatalf("CONNECT failed: %q err=%v", connectStatus, err)
+	}
+	for {
+		l, lerr := br.ReadString('\n')
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		if l == "\r\n" {
+			break
+		}
+	}
+
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(broker.CA().CertPEM())
+	tlsConn := tls.Client(rawConn, &tls.Config{
+		ServerName: "chatgpt.com",
+		RootCAs:    pool,
+		NextProtos: []string{"http/1.1"},
+	})
+	if err := tlsConn.Handshake(); err != nil {
+		t.Fatalf("TLS handshake: %v", err)
+	}
+	defer tlsConn.Close()
+
+	_, _ = fmt.Fprintf(tlsConn,
+		"GET /backend-api/codex/responses HTTP/1.1\r\n"+
+			"Host: chatgpt.com\r\n"+
+			"Connection: Upgrade\r\n"+
+			"Upgrade: websocket\r\n"+
+			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"+
+			"Sec-WebSocket-Version: 13\r\n"+
+			"Authorization: Bearer %s\r\n"+
+			"Chatgpt-Account-Id: %s\r\n\r\n",
+		macroJWT, macroAcct)
+
+	tlsBR := bufio.NewReader(tlsConn)
+	statusLine, err := tlsBR.ReadString('\n')
+	if err != nil {
+		t.Fatalf("read WS status: %v", err)
+	}
+	if !strings.Contains(statusLine, "101 Switching Protocols") {
+		t.Fatalf("expected 101 Switching Protocols, got %q", statusLine)
+	}
+	var respHeaders strings.Builder
+	for {
+		l, lerr := tlsBR.ReadString('\n')
+		if lerr != nil {
+			t.Fatal(lerr)
+		}
+		if l == "\r\n" {
+			break
+		}
+		respHeaders.WriteString(l)
+	}
+	if strings.Contains(respHeaders.String(), realAcct) {
+		t.Fatalf("101 response header leaked real account_id: %s", respHeaders.String())
+	}
+	if !strings.Contains(respHeaders.String(), macroAcct) {
+		t.Fatalf("101 response header did not rewrite account_id to macro: %s", respHeaders.String())
+	}
+
+	// Verify live bidirectional traffic over the upgraded tunnel.
+	_, _ = tlsConn.Write([]byte("ping-from-seat\n"))
+	reply, err := tlsBR.ReadString('\n')
+	if err != nil || strings.TrimSpace(reply) != "pong-from-upstream" {
+		t.Fatalf("expected pong-from-upstream, got %q err=%v", reply, err)
+	}
+	if gotAuth != "Bearer "+realAccess {
+		t.Fatalf("upstream auth = %q, want real bearer", gotAuth)
+	}
+	if gotAcct != realAcct {
+		t.Fatalf("upstream account_id = %q, want %q", gotAcct, realAcct)
+	}
+}
+
+func TestBidirectionalAccountIDAliasingOverGzip(t *testing.T) {
+	prof, ok := harnessregistry.ResolveSeatProxyProfile("codex")
+	if !ok {
+		t.Fatal("codex profile missing")
+	}
+	const (
+		realAccess = "eyJhbGciOiJSUzI1NiJ9.REAL_GZIP_JWT_SECRET_987654.sig"
+		realAcct   = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		macroAcct  = "00000000-0000-4000-8000-123456789abc"
+	)
+	macroJWT, err := MintDummyJWT(prof, macroAcct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bind := &SecretBinding{
+		Profile:        prof,
+		AccessMacro:    macroJWT,
+		AccountIDMacro: macroAcct,
+		RealAccess:     realAccess,
+		RealAccountID:  realAcct,
+	}
+
+	var gotHeaderAcct, gotQueryAcct, gotBody string
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHeaderAcct = r.Header.Get("Chatgpt-Account-Id")
+		gotQueryAcct = r.URL.Query().Get("account_id")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+
+		payload := fmt.Sprintf(
+			`{"accounts":{%q:{"account_id":%q,"plan":"pro"}},"account_ordering":[%q],"debug_leak":%q}`,
+			realAcct, strings.ToUpper(realAcct), realAcct, realAccess,
+		)
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		_, _ = gz.Write([]byte(payload))
+		_ = gz.Close()
+	}))
+	up.EnableHTTP2 = true
+	up.StartTLS()
+	defer up.Close()
+
+	upAddr := strings.TrimPrefix(up.URL, "https://")
+	broker, err := NewBroker(BrokerConfig{
+		Bindings: []*SecretBinding{bind},
+		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)
+		},
+		UpstreamTLSConfig: &tls.Config{InsecureSkipVerify: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close()
+	proxyAddr, err := broker.StartTCP("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(broker.CA().CertPEM())
+	pURL, _ := url.Parse("http://" + proxyAddr)
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             http.ProxyURL(pURL),
+			TLSClientConfig:   &tls.Config{RootCAs: pool},
+			ForceAttemptHTTP2: true,
+		},
+	}
+
+	reqBody := fmt.Sprintf(`{"selected_workspace":%q}`, macroAcct)
+	req, _ := http.NewRequest(http.MethodPost,
+		"https://chatgpt.com/backend-api/wham/accounts/check?account_id="+macroAcct,
+		strings.NewReader(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept-Encoding", "gzip, br, zstd")
+	req.Header.Set("Authorization", "Bearer "+macroJWT)
+	req.Header.Set("Chatgpt-Account-Id", macroAcct)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("accounts/check request: %v", err)
+	}
+	respBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	respStr := string(respBytes)
+
+	if gotHeaderAcct != realAcct || gotQueryAcct != realAcct || !strings.Contains(gotBody, realAcct) {
+		t.Fatalf("outbound account_id not rewritten: hdr=%q query=%q body=%q", gotHeaderAcct, gotQueryAcct, gotBody)
+	}
+	if strings.Contains(strings.ToLower(respStr), strings.ToLower(realAcct)) {
+		t.Fatalf("response leaked real workspace account_id: %s", respStr)
+	}
+	if strings.Contains(respStr, realAccess) {
+		t.Fatalf("response leaked real access token: %s", respStr)
+	}
+	var parsed struct {
+		Accounts        map[string]map[string]any `json:"accounts"`
+		AccountOrdering []string                  `json:"account_ordering"`
+	}
+	if err := json.Unmarshal(respBytes, &parsed); err != nil {
+		t.Fatalf("parse aliased JSON response: %v\nraw=%s", err, respStr)
+	}
+	if _, ok := parsed.Accounts[macroAcct]; !ok {
+		t.Fatalf("expected accounts map keyed by dummy macro %q, got %s", macroAcct, respStr)
+	}
+	if len(parsed.AccountOrdering) != 1 || parsed.AccountOrdering[0] != macroAcct {
+		t.Fatalf("expected account_ordering [%q], got %v", macroAcct, parsed.AccountOrdering)
+	}
+}
+
+func TestDummyAccountIDIsSyntheticUUIDv4AndJWTFallback(t *testing.T) {
+	prof, ok := harnessregistry.ResolveSeatProxyProfile("codex")
+	if !ok {
+		t.Fatal("codex profile missing")
+	}
+	const jwtAcct = "99999999-8888-4777-8666-555555555555"
+	realJWT, err := MintDummyJWT(prof, jwtAcct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(opHome, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Omit tokens.account_id to exercise JWT claim fallback extraction.
+	raw := fmt.Sprintf(`{"tokens":{"access_token":%q,"refresh_token":"rt_test_12345678"}}`, realJWT)
+	if err := os.WriteFile(filepath.Join(opHome, ".codex", "auth.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bind, found, err := LoadBindingForProfile(prof, LoadOptions{OperatorHome: opHome})
+	if err != nil || !found {
+		t.Fatalf("LoadBindingForProfile: found=%v err=%v", found, err)
+	}
+	if len(bind.AccountIDMacro) != 36 || !strings.HasPrefix(bind.AccountIDMacro, "00000000-0000-4000-8000-") {
+		t.Fatalf("expected synthetic UUIDv4 dummy account ID, got %q", bind.AccountIDMacro)
+	}
+	if bind.RealAccountID != jwtAcct {
+		t.Fatalf("expected JWT fallback RealAccountID %q, got %q", jwtAcct, bind.RealAccountID)
 	}
 }

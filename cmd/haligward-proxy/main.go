@@ -173,6 +173,11 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	var auditSink func(seatproxy.AuditEvent)
 	if *auditStderr {
 		auditSink = func(ev seatproxy.AuditEvent) {
+			if ev.Error != "" {
+				fmt.Fprintf(stderr, "[haligward-proxy] %s %s harness=%s host=%s path=%s injected=%v status=%d err=%q\n",
+					ev.Mode, ev.Action, ev.Harness, ev.Host, ev.Path, ev.Injected, ev.Status, ev.Error)
+				return
+			}
 			fmt.Fprintf(stderr, "[haligward-proxy] %s %s harness=%s host=%s path=%s injected=%v status=%d\n",
 				ev.Mode, ev.Action, ev.Harness, ev.Host, ev.Path, ev.Injected, ev.Status)
 		}
@@ -298,6 +303,11 @@ func cmdExec(args []string, stdout, stderr io.Writer) int {
 	var auditSink func(seatproxy.AuditEvent)
 	if *auditStderr {
 		auditSink = func(ev seatproxy.AuditEvent) {
+			if ev.Error != "" {
+				fmt.Fprintf(stderr, "[haligward-proxy] %s %s harness=%s host=%s path=%s injected=%v status=%d err=%q\n",
+					ev.Mode, ev.Action, ev.Harness, ev.Host, ev.Path, ev.Injected, ev.Status, ev.Error)
+				return
+			}
 			fmt.Fprintf(stderr, "[haligward-proxy] %s %s harness=%s host=%s path=%s injected=%v status=%d\n",
 				ev.Mode, ev.Action, ev.Harness, ev.Host, ev.Path, ev.Injected, ev.Status)
 		}
