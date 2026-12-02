@@ -175,6 +175,7 @@ type CheckIsolationOptions struct {
 	LookupUser      func(string) UserAccount
 	StatHome        func(string) HomeMeta
 	PathExists      func(string) bool
+	LegacyHomeExist func(string) bool
 }
 
 // IsolationCheck records a single pass/fail/skip check.
@@ -383,6 +384,28 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 			add(IsolationCheck{Name: "seat_home_owner", Path: rep.SeatHome, Status: "fail", Detail: fmt.Sprintf("owner_uid=%d (want %d)", meta.UID, rep.SeatUID)})
 		} else if rep.SeatUID > 0 {
 			add(IsolationCheck{Name: "seat_home_owner", Path: rep.SeatHome, Status: "pass", Detail: fmt.Sprintf("owner_uid=%d", meta.UID)})
+		}
+	}
+
+	// 2b. When using a dedicated agent home outside /Users, verify no stray
+	// directory was created under /Users/<seat>.
+	if !isUnderDir(rep.SeatHome, "/Users") {
+		legacyUsersPath := filepath.Join("/Users", opts.User)
+		if legacyUsersPath != rep.OperatorHome {
+			legacyCheck := opts.LegacyHomeExist
+			if legacyCheck == nil && opts.StatHome == nil {
+				legacyCheck = func(p string) bool {
+					_, err := os.Stat(p)
+					return err == nil
+				}
+			}
+			if legacyCheck != nil {
+				if !legacyCheck(legacyUsersPath) {
+					add(IsolationCheck{Name: "no_legacy_users_home", Path: legacyUsersPath, Status: "pass", Detail: "no directory created under /Users"})
+				} else {
+					add(IsolationCheck{Name: "no_legacy_users_home", Path: legacyUsersPath, Status: "fail", Detail: fmt.Sprintf("unexpected legacy directory exists at %s", legacyUsersPath)})
+				}
+			}
 		}
 	}
 

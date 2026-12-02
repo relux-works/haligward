@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,6 +30,7 @@ type ProvisionOptions struct {
 	SkipSyncBins       bool
 	SkipIsolationCheck bool
 	SharedBinDir       string
+	RunDir             string
 	SharedSystemDirs   []string
 	Timeout            time.Duration
 	Runner             Runner
@@ -112,6 +116,13 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 		operatorMember = sctx.CurrentUser
 	}
 
+	runDir := strings.TrimSpace(opts.RunDir)
+	if runDir == "" {
+		runDir = DefaultRunDir
+	}
+	runDir = filepath.Clean(runDir)
+	seatsParent := filepath.Dir(cfg.Home)
+
 	if !opts.Apply {
 		if cfg.Group != "" {
 			rep.Steps = append(rep.Steps, LifecycleStep{
@@ -119,6 +130,22 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 				Status:  "planned",
 				Command: []string{"dseditgroup", "-o", "create", cfg.Group},
 				Detail:  "create shared IPC group if absent",
+			})
+		}
+		if !isUnderDir(cfg.Home, "/Users") {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "ensure_seats_root",
+				Status:  "planned",
+				Command: []string{"mkdir", "-p", seatsParent},
+				Detail:  fmt.Sprintf("ensure dedicated seats root %s (0755, root:wheel)", seatsParent),
+			})
+		}
+		if cfg.Group != "" {
+			rep.Steps = append(rep.Steps, LifecycleStep{
+				Name:    "ensure_run_dir",
+				Status:  "planned",
+				Command: []string{"chmod", "2770", runDir},
+				Detail:  fmt.Sprintf("mkdir -p %s && chown root:%s %s && chmod 2770 %s", runDir, cfg.Group, runDir, runDir),
 			})
 		}
 		rep.Steps = append(rep.Steps, LifecycleStep{
@@ -259,6 +286,26 @@ func Provision(ctx context.Context, opts ProvisionOptions) (ProvisionReport, err
 		} else if err := runCmd("ensure_group", "dseditgroup", "-o", "create", cfg.Group); err != nil {
 			return rep, err
 		}
+	}
+
+	// 1b. Ensure dedicated seats root (0755, root:wheel) and shared IPC run dir (2770, root:<group>).
+	if !isUnderDir(cfg.Home, "/Users") {
+		if err := ensureRootOwnedDir(seatsParent, 0o755); err != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("ensure_seats_root failed: %v", err)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_seats_root", Status: "failed", Detail: err.Error()})
+			return rep, err
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_seats_root", Status: "applied", Detail: seatsParent})
+	}
+	if cfg.Group != "" {
+		if err := ensureSharedRunDir(runDir, cfg.Group); err != nil {
+			rep.OK = false
+			rep.Error = fmt.Sprintf("ensure_run_dir failed: %v", err)
+			rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_run_dir", Status: "failed", Detail: err.Error()})
+			return rep, err
+		}
+		rep.Steps = append(rep.Steps, LifecycleStep{Name: "ensure_run_dir", Status: "applied", Detail: fmt.Sprintf("%s (2770, root:%s)", runDir, cfg.Group)})
 	}
 
 	// 2. Idempotently ensure unprivileged seat user exists (non-interactive password, then locked).
@@ -608,6 +655,45 @@ func Destroy(ctx context.Context, opts DestroyOptions) (DestroyReport, error) {
 	}
 
 	return rep, nil
+}
+
+func ensureRootOwnedDir(dir string, mode os.FileMode) error {
+	clean := filepath.Clean(dir)
+	if filepath.Dir(clean) == "/opt/haligward" {
+		if err := os.MkdirAll("/opt/haligward", 0o755); err != nil {
+			return err
+		}
+		_ = os.Chmod("/opt/haligward", 0o755)
+		if os.Geteuid() == 0 {
+			_ = os.Chown("/opt/haligward", 0, 0)
+		}
+	}
+	if err := os.MkdirAll(clean, mode); err != nil {
+		return err
+	}
+	if err := os.Chmod(clean, mode); err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 {
+		_ = os.Chown(clean, 0, 0)
+	}
+	return nil
+}
+
+func ensureSharedRunDir(runDir, groupName string) error {
+	if err := ensureRootOwnedDir(runDir, 0o770); err != nil {
+		return err
+	}
+	if os.Geteuid() == 0 && strings.TrimSpace(groupName) != "" {
+		if grp, err := user.LookupGroup(strings.TrimSpace(groupName)); err == nil {
+			if gid, perr := strconv.Atoi(grp.Gid); perr == nil {
+				if cerr := os.Chown(runDir, 0, gid); cerr != nil {
+					return cerr
+				}
+			}
+		}
+	}
+	return os.Chmod(runDir, os.ModeSetgid|0o770)
 }
 
 func randomHexSecret(numBytes int) (string, error) {

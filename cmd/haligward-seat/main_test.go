@@ -15,13 +15,35 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "seat.json")
 	var out, errBuf bytes.Buffer
 
-	// 1. init writes starter SeatConfig JSON.
+	// 1. init writes starter SeatConfig JSON (defaults home to /opt/haligward/seats/<seat>).
 	if code := run([]string{"init", "--user", "fleettest", "--out", cfgPath}, &out, &errBuf); code != 0 {
 		t.Fatalf("init exit=%d stderr=%s", code, errBuf.String())
 	}
 	loaded, err := seatprobe.LoadSeatConfig(cfgPath)
-	if err != nil || loaded.User != "fleettest" || loaded.Home != "/Users/fleettest" {
+	if err != nil || loaded.User != "fleettest" || loaded.Home != "/opt/haligward/seats/fleettest" {
 		t.Fatalf("loaded config err=%v cfg=%+v", err, loaded)
+	}
+
+	// 1b. init --seat defaults user=hw-<seat> and home=/opt/haligward/seats/<seat> (plus --seats-root override).
+	seatCfgPath := filepath.Join(t.TempDir(), "hw-seat.json")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"init", "--seat", "fleettest", "--out", seatCfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("init --seat exit=%d stderr=%s", code, errBuf.String())
+	}
+	seatLoaded, err := seatprobe.LoadSeatConfig(seatCfgPath)
+	if err != nil || seatLoaded.Seat != "fleettest" || seatLoaded.User != "hw-fleettest" || seatLoaded.Home != "/opt/haligward/seats/fleettest" {
+		t.Fatalf("loaded --seat config err=%v cfg=%+v", err, seatLoaded)
+	}
+	customSeatCfgPath := filepath.Join(t.TempDir(), "custom-seat.json")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"init", "--seat", "lab", "--seats-root", "/srv/haligward/seats", "--out", customSeatCfgPath}, &out, &errBuf); code != 0 {
+		t.Fatalf("init --seat --seats-root exit=%d stderr=%s", code, errBuf.String())
+	}
+	customLoaded, err := seatprobe.LoadSeatConfig(customSeatCfgPath)
+	if err != nil || customLoaded.User != "hw-lab" || customLoaded.Home != "/srv/haligward/seats/lab" {
+		t.Fatalf("loaded custom --seats-root config err=%v cfg=%+v", err, customLoaded)
 	}
 
 	// 2. create (primary) + provision (alias) --config (dry-run by default).
@@ -157,7 +179,7 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	}{
 		{"codex", "login --device-auth"},
 		{"claude", "auth login"},
-		{"agy", "--gemini_dir /Users/fleettest/.haligward-seat/agy"},
+		{"agy", "--gemini_dir /opt/haligward/seats/fleettest/.haligward-seat/agy"},
 	} {
 		out.Reset()
 		errBuf.Reset()
@@ -218,5 +240,25 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "claude setup-token") || !strings.Contains(out.String(), "--claude-token-file") {
 		t.Fatalf("expected setup-token hint in sync-auth text output:\n%s", out.String())
+	}
+
+	// 11. sanctuary start --config --dry-run --json + legacy /Users/fleettest delete dry-run compatibility.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"sanctuary", "start", "--config", seatCfgPath, "--dry-run", "--json"}, &out, &errBuf); code != 0 {
+		t.Fatalf("sanctuary start --dry-run --json exit=%d stderr=%s", code, errBuf.String())
+	}
+	var sancRes seatprobe.SanctuaryStartResult
+	if err := json.Unmarshal(out.Bytes(), &sancRes); err != nil || !sancRes.DryRun || sancRes.User != "hw-fleettest" || sancRes.Socket != "/opt/haligward/run/fleettest/host.sock" {
+		t.Fatalf("unexpected sanctuary dry-run result: err=%v res=%+v raw=%s", err, sancRes, out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"delete", "--user", "fleettest", "--home", "/Users/fleettest"}, &out, &errBuf); code != 0 {
+		t.Fatalf("legacy delete dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "home=/Users/fleettest") {
+		t.Fatalf("expected legacy /Users/fleettest preserved on delete:\n%s", out.String())
 	}
 }

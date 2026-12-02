@@ -44,9 +44,11 @@ func ValidateGroupName(group string) error {
 
 // PlanOptions configures read-only macOS user creation/removal plan rendering.
 type PlanOptions struct {
-	User  string
-	Home  string
-	Group string
+	Seat      string
+	User      string
+	Home      string
+	SeatsRoot string
+	Group     string
 }
 
 // PlanResult holds deterministic copy-paste macOS commands for creating,
@@ -63,10 +65,10 @@ type PlanResult struct {
 // BuildPlan validates opts and generates read-only copy-paste macOS commands.
 // It performs zero OS mutations.
 func BuildPlan(opts PlanOptions) (PlanResult, error) {
-	if err := ValidateUserName(opts.User); err != nil {
+	_, user, home := NormalizeSeatIdentity(opts.Seat, opts.User, opts.Home, opts.SeatsRoot)
+	if err := ValidateUserName(user); err != nil {
 		return PlanResult{}, err
 	}
-	user := strings.TrimSpace(opts.User)
 	group := strings.TrimSpace(opts.Group)
 	if group == "" {
 		group = DefaultIPCGroup
@@ -74,20 +76,15 @@ func BuildPlan(opts PlanOptions) (PlanResult, error) {
 	if err := ValidateGroupName(group); err != nil {
 		return PlanResult{}, err
 	}
-	home := strings.TrimSpace(opts.Home)
-	if home == "" {
-		home = filepath.Join("/Users", user)
+	if err := ValidateSeatHome(home, ""); err != nil {
+		return PlanResult{}, err
 	}
-	if !filepath.IsAbs(home) || strings.ContainsAny(home, " \t\r\n'\"`$;&|") {
-		return PlanResult{}, fmt.Errorf("seatprobe: invalid absolute home path %q", home)
-	}
-	home = filepath.Clean(home)
-	if home == "/" || home == "/Users" {
-		return PlanResult{}, fmt.Errorf("seatprobe: refusing unsafe home path %q", home)
-	}
+	seatsParent := filepath.Dir(home)
 
 	createCmds := []string{
 		fmt.Sprintf("sudo dseditgroup -o create %s 2>/dev/null || true", group),
+		fmt.Sprintf("sudo mkdir -p %s && sudo chmod 0755 %s", seatsParent, seatsParent),
+		fmt.Sprintf("sudo mkdir -p %s && sudo chown root:%s %s && sudo chmod 2770 %s", DefaultRunDir, group, DefaultRunDir, DefaultRunDir),
 		fmt.Sprintf("sudo sysadminctl -addUser %s -fullName %q -home %s -shell /bin/zsh -password -", user, "Haligward Seat "+user, home),
 		fmt.Sprintf("sudo dscl . -create /Users/%s IsHidden 1", user),
 		fmt.Sprintf("sudo mkdir -p %s", home),

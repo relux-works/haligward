@@ -18,19 +18,20 @@ import (
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
 
-const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins, and credential probe CLI
+const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins, Sanctuary launcher, and credential probe CLI
 
 Usage:
-  haligward-seat init --user <name> [--home /Users/<name>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
-  haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
-  haligward-seat verify (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
+  haligward-seat init (--seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
+  haligward-seat create (--config seat.json | --seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
+  haligward-seat verify (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
-  haligward-seat sync-auth (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--<harness>-token-file <0600-path>] [--apply] [--json]
-  haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
-  haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
-  haligward-seat login (--config seat.json | --user <name>) --harness <name> [--home <path>] [--exec-mode sudo|asuser] [--interactive-sudo] [--dry-run] [--json]
-  haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--force-unauth-probe] [--call-timeout 25s] [--quiet] [--dry-run] [--json]
-  haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
+  haligward-seat sync-auth (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--harnesses <csv>] [--<harness>-token-file <0600-path>] [--apply] [--json]
+  haligward-seat sanctuary start|status|stop|attach (--config seat.json | --seat <name> | --user <name>) [--execution <id>] [--harness <name> | --cmd <cmd>] [--socket <path>] [--socket-group haligward-ipc] [--socket-mode 0660] [--supervisor <exec>] [--supervisor-socket <path>] [--fresh] [--interactive-sudo] [--dry-run] [--json]
+  haligward-seat delete (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
+  haligward-seat check-isolation (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
+  haligward-seat login (--config seat.json | --seat <name> | --user <name>) --harness <name> [--home <path>] [--exec-mode sudo|asuser] [--interactive-sudo] [--dry-run] [--json]
+  haligward-seat probe (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--force-unauth-probe] [--call-timeout 25s] [--quiet] [--dry-run] [--json]
+  haligward-seat plan (--config seat.json | --seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--json]
 `
 
 func main() {
@@ -56,6 +57,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSyncBins(args[1:], stdout, stderr)
 	case "sync-auth":
 		return runSyncAuth(args[1:], stdout, stderr)
+	case "sanctuary":
+		return runSanctuary(args[1:], stdout, stderr)
 	case "delete", "destroy":
 		return runDestroy(args[1:], stdout, stderr)
 	case "plan":
@@ -82,7 +85,7 @@ func splitCSV(csv string) []string {
 	return out
 }
 
-func loadAndMergeSeatConfig(fs *flag.FlagSet, configPath, user, home, group, fullName string, hidden bool, harnessesCSV string) (seatprobe.SeatConfig, error) {
+func loadAndMergeSeatConfig(fs *flag.FlagSet, configPath, seat, user, home, seatsRoot, group, fullName string, hidden bool, harnessesCSV string) (seatprobe.SeatConfig, error) {
 	var cfg seatprobe.SeatConfig
 	if strings.TrimSpace(configPath) != "" {
 		loaded, err := seatprobe.LoadSeatConfig(strings.TrimSpace(configPath))
@@ -97,8 +100,20 @@ func loadAndMergeSeatConfig(fs *flag.FlagSet, configPath, user, home, group, ful
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 
+	if setFlags["seat"] {
+		cfg.Seat = strings.TrimSpace(seat)
+		if !setFlags["user"] {
+			cfg.User = ""
+		}
+		if !setFlags["home"] {
+			cfg.Home = ""
+		}
+	}
 	if setFlags["user"] {
 		cfg.User = strings.TrimSpace(user)
+		if !setFlags["seat"] {
+			cfg.Seat = ""
+		}
 	}
 	if setFlags["home"] {
 		cfg.Home = strings.TrimSpace(home)
@@ -115,16 +130,23 @@ func loadAndMergeSeatConfig(fs *flag.FlagSet, configPath, user, home, group, ful
 	if setFlags["harnesses"] {
 		cfg.Harnesses = splitCSV(harnessesCSV)
 	}
+	if strings.TrimSpace(seatsRoot) != "" && !setFlags["home"] && strings.TrimSpace(configPath) == "" {
+		cfg.Seat, cfg.User, cfg.Home = seatprobe.NormalizeSeatIdentity(cfg.Seat, cfg.User, "", seatsRoot)
+	} else if strings.TrimSpace(seatsRoot) != "" && setFlags["seats-root"] && !setFlags["home"] {
+		cfg.Seat, cfg.User, cfg.Home = seatprobe.NormalizeSeatIdentity(cfg.Seat, cfg.User, "", seatsRoot)
+	}
 	return cfg.WithDefaults(), nil
 }
 
 func runInit(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var user, home, group, fullName, harnessesCSV, outPath string
+	var seat, user, home, seatsRoot, group, fullName, harnessesCSV, outPath string
 	var hidden, force bool
-	fs.StringVar(&user, "user", "", "unprivileged macOS seat username (required)")
-	fs.StringVar(&home, "home", "", "shifted home directory (defaults to /Users/<user>)")
+	fs.StringVar(&seat, "seat", "", "logical seat name (defaults OS user to hw-<seat> and home to <seats-root>/<seat>)")
+	fs.StringVar(&user, "user", "", "explicit OS seat username (backward-compatible alternative to --seat)")
+	fs.StringVar(&seatsRoot, "seats-root", seatprobe.DefaultSeatsRoot, "dedicated agent homes root directory")
+	fs.StringVar(&home, "home", "", "shifted home directory (defaults to <seats-root>/<seat>)")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
 	fs.StringVar(&fullName, "full-name", "", "account display name")
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window (IsHidden=1)")
@@ -138,7 +160,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: init accepts flags only")
 		return 2
 	}
-	cfg, err := seatprobe.NewStarterSeatConfig(user, home, group, fullName, hidden, splitCSV(harnessesCSV))
+	cfg, err := seatprobe.NewStarterSeatConfigWithSeat(seat, user, home, seatsRoot, group, fullName, hidden, splitCSV(harnessesCSV))
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -150,7 +172,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(stdout, "Wrote starter SeatConfig to %s (user=%s home=%s group=%s)\n", outPath, cfg.User, cfg.Home, cfg.Group)
+	_, _ = fmt.Fprintf(stdout, "Wrote starter SeatConfig to %s (seat=%s user=%s home=%s group=%s)\n", outPath, cfg.Seat, cfg.User, cfg.Home, cfg.Group)
 	return 0
 }
 
@@ -173,11 +195,13 @@ type verifyCLIReport struct {
 func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, group, fullName, sharedBinDir string
+	var configPath, seat, user, home, seatsRoot, group, fullName, sharedBinDir string
 	var hidden, apply, skipSync, skipPlugins, skipIso, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name (defaults user=hw-<seat>, home=<seats-root>/<seat>)")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&seatsRoot, "seats-root", seatprobe.DefaultSeatsRoot, "dedicated agent homes root directory")
 	fs.StringVar(&home, "home", "", "shifted home directory")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
 	fs.StringVar(&fullName, "full-name", "", "account display name")
@@ -196,7 +220,7 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: create accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, group, fullName, hidden, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, seatsRoot, group, fullName, hidden, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -254,10 +278,11 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, operatorHome string
+	var configPath, seat, user, home, operatorHome string
 	var interactiveSudo, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
@@ -272,7 +297,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: verify accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -383,9 +408,10 @@ func runSyncBins(args []string, stdout, stderr io.Writer) int {
 func runSyncAuth(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("sync-auth", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, operatorHome, harnessesCSV string
+	var configPath, seat, user, home, operatorHome, harnessesCSV string
 	var apply, jsonOut bool
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory (defaults to SUDO_USER or current home)")
@@ -411,7 +437,7 @@ func runSyncAuth(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: sync-auth accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, harnessesCSV)
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, harnessesCSV)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -453,13 +479,131 @@ func runSyncAuth(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runSanctuary(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: sanctuary requires an action: start | status | stop | attach")
+		return 2
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("sanctuary "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var configPath, seat, user, home, execution, harness, cmdStr, socket, socketGroup, socketMode, supervisor, supervisorSocket string
+	var fresh, interactiveSudo, dryRun, quiet, jsonOut bool
+	var timeout time.Duration
+	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
+	fs.StringVar(&user, "user", "", "unprivileged seat username")
+	fs.StringVar(&home, "home", "", "expected seat home directory")
+	fs.StringVar(&execution, "execution", "", "sanctuary execution ID (defaults to logical seat name)")
+	fs.StringVar(&socket, "socket", "", "shared cross-UID host.sock path (defaults to /opt/haligward/run/<execution>/host.sock)")
+	fs.DurationVar(&timeout, "timeout", 20*time.Second, "command timeout")
+	if action == "start" {
+		fs.StringVar(&harness, "harness", "", "optional registered harness to run inside native PTY (alternative to --cmd)")
+		fs.StringVar(&cmdStr, "cmd", "", "interactive command line to run in native PTY (defaults to /bin/zsh or --harness)")
+		fs.StringVar(&socketGroup, "socket-group", "", "shared IPC group for host.sock (defaults to config group, haligward-ipc)")
+		fs.StringVar(&socketMode, "socket-mode", "0660", "Unix socket mode: 0660 (shared IPC group) or 0600")
+		fs.StringVar(&supervisor, "supervisor", "", "optional supervisor execution ID for auto WakeHook")
+		fs.StringVar(&supervisorSocket, "supervisor-socket", "", "optional supervisor host.sock path for cross-UID auto WakeHook")
+		fs.BoolVar(&fresh, "fresh", false, "clear stale session state/socket before starting")
+		fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then launch with sudo -n")
+		fs.BoolVar(&dryRun, "dry-run", false, "print planned zero-root per-seat Sanctuary launch without executing")
+		fs.BoolVar(&quiet, "quiet", false, "suppress progress logging on stderr")
+		fs.BoolVar(&jsonOut, "json", false, "emit structured JSON result")
+	} else if action == "status" || action == "stop" {
+		fs.BoolVar(&jsonOut, "json", false, "emit raw JSON response")
+	} else if action != "attach" {
+		_, _ = fmt.Fprintf(stderr, "haligward-seat: unknown sanctuary action %q (want start, status, stop, or attach)\n", action)
+		return 2
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "haligward-seat: sanctuary accepts flags only")
+		return 2
+	}
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, "")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+	ctx := context.Background()
+	switch action {
+	case "start":
+		if strings.TrimSpace(socketGroup) == "" {
+			socketGroup = cfg.Group
+		}
+		var progress io.Writer
+		if !quiet && !dryRun {
+			progress = stderr
+		}
+		res, serr := seatprobe.SanctuaryStart(ctx, seatprobe.SanctuaryStartOptions{
+			User:             cfg.User,
+			Seat:             cfg.Seat,
+			ConfigPath:       configPath,
+			SeatHome:         cfg.Home,
+			Execution:        execution,
+			Harness:          harness,
+			Command:          cmdStr,
+			Socket:           socket,
+			SocketGroup:      socketGroup,
+			SocketMode:       socketMode,
+			Supervisor:       supervisor,
+			SupervisorSocket: supervisorSocket,
+			Fresh:            fresh,
+			InteractiveSudo:  interactiveSudo,
+			DryRun:           dryRun,
+			Timeout:          timeout,
+			Progress:         progress,
+		})
+		if serr != nil {
+			if res.Execution != "" && jsonOut {
+				_ = writeJSON(stdout, stderr, res)
+				return 1
+			}
+			_, _ = fmt.Fprintln(stderr, serr)
+			if errors.Is(serr, seatprobe.ErrSeatUserNotFound) || !dryRun {
+				return 1
+			}
+			return 2
+		}
+		if jsonOut {
+			return writeJSON(stdout, stderr, res)
+		}
+		_, _ = fmt.Fprint(stdout, seatprobe.RenderSanctuaryStartResult(res))
+		return 0
+	case "status", "stop":
+		_, sockPath := seatprobe.ResolveSeatSanctuarySocket(cfg.Seat, cfg.User, execution, "", socket)
+		res, cerr := seatprobe.SanctuaryControl(ctx, action, sockPath, nil, timeout)
+		if cerr != nil {
+			_, _ = fmt.Fprintln(stderr, cerr)
+			return 1
+		}
+		_, _ = fmt.Fprint(stdout, res.Stdout)
+		return 0
+	case "attach":
+		_, sockPath := seatprobe.ResolveSeatSanctuarySocket(cfg.Seat, cfg.User, execution, "", socket)
+		code, aerr := seatprobe.SanctuaryAttach(ctx, sockPath, os.Stdin, stdout, stderr, nil)
+		if aerr != nil {
+			_, _ = fmt.Fprintln(stderr, aerr)
+			if code != 0 {
+				return code
+			}
+			return 1
+		}
+		return code
+	}
+	return 2
+}
+
 func runDestroy(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, group string
+	var configPath, seat, user, home, group string
 	var apply, removeGroup, skipPlugins, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "seat home directory")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
@@ -475,7 +619,7 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: delete accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, group, "", true, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", group, "", true, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -556,11 +700,13 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 func runPlan(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, group string
+	var configPath, seat, user, home, seatsRoot, group string
 	var jsonOut bool
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name (defaults user=hw-<seat>, home=<seats-root>/<seat>)")
 	fs.StringVar(&user, "user", "", "unprivileged macOS seat username")
-	fs.StringVar(&home, "home", "", "shifted home directory (defaults to /Users/<user>)")
+	fs.StringVar(&seatsRoot, "seats-root", seatprobe.DefaultSeatsRoot, "dedicated agent homes root directory")
+	fs.StringVar(&home, "home", "", "shifted home directory (defaults to <seats-root>/<seat>)")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "optional shared IPC group")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON plan")
 	if err := fs.Parse(args); err != nil {
@@ -570,15 +716,17 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: plan accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, group, "", true, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, seatsRoot, group, "", true, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
 	res, err := seatprobe.BuildPlan(seatprobe.PlanOptions{
-		User:  cfg.User,
-		Home:  cfg.Home,
-		Group: cfg.Group,
+		Seat:      cfg.Seat,
+		User:      cfg.User,
+		Home:      cfg.Home,
+		SeatsRoot: seatsRoot,
+		Group:     cfg.Group,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -594,10 +742,11 @@ func runPlan(args []string, stdout, stderr io.Writer) int {
 func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check-isolation", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, operatorHome string
+	var configPath, seat, user, home, operatorHome string
 	var interactiveSudo, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
@@ -612,7 +761,7 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: check-isolation accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -653,9 +802,10 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 func runLogin(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, harness, execMode string
+	var configPath, seat, user, home, harness, execMode string
 	var interactiveSudo, dryRun, jsonOut bool
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&harness, "harness", "", "registered harness name to authenticate (required)")
@@ -670,7 +820,7 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: login accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, "")
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, "")
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -709,10 +859,11 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, user, home, harnessesCSV, outDir, execMode string
+	var configPath, seat, user, home, harnessesCSV, outDir, execMode string
 	var interactiveSudo, dryRun, skipCall, forceUnauth, quiet, jsonOut bool
 	var timeout, callTimeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
+	fs.StringVar(&seat, "seat", "", "logical seat name")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to config or registered Step-0 matrix)")
@@ -733,7 +884,7 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "haligward-seat: probe accepts flags only")
 		return 2
 	}
-	cfg, err := loadAndMergeSeatConfig(fs, configPath, user, home, "", "", true, harnessesCSV)
+	cfg, err := loadAndMergeSeatConfig(fs, configPath, seat, user, home, "", "", "", true, harnessesCSV)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2

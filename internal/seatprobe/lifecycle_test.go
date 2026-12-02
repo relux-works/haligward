@@ -55,6 +55,11 @@ func TestSafetyGuardsRefuseInvalidReservedOperatorAndLowUID(t *testing.T) {
 		{"operator-home", "fleettest", "/Users/realop"},
 		{"root-slash-home", "fleettest", "/"},
 		{"users-parent-home", "fleettest", "/Users"},
+		{"opt-root-home", "fleettest", "/opt"},
+		{"opt-haligward-home", "fleettest", "/opt/haligward"},
+		{"opt-seats-root-home", "fleettest", "/opt/haligward/seats"},
+		{"opt-bin-root-home", "fleettest", "/opt/haligward/bin"},
+		{"opt-run-root-home", "fleettest", "/opt/haligward/run"},
 		{"tmp-home", "fleettest", "/tmp"},
 	}
 	for _, tc := range badCases {
@@ -85,8 +90,22 @@ func TestSeatConfigSaveLoadAndStrictSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSeatConfig err = %v", err)
 	}
-	if loaded.User != "fleettest" || loaded.Home != "/Users/fleettest" || !loaded.Hidden || len(loaded.Harnesses) != 3 {
+	if loaded.User != "fleettest" || loaded.Home != "/opt/haligward/seats/fleettest" || !loaded.Hidden || len(loaded.Harnesses) != 3 {
 		t.Fatalf("unexpected loaded config: %+v", loaded)
+	}
+
+	// Logical --seat defaults OS user to hw-<seat> and home to /opt/haligward/seats/<seat>.
+	seatCfg, err := seatprobe.NewStarterSeatConfigWithSeat("fleettest", "", "", "", "", "", true, nil)
+	if err != nil {
+		t.Fatalf("NewStarterSeatConfigWithSeat err = %v", err)
+	}
+	if seatCfg.Seat != "fleettest" || seatCfg.User != "hw-fleettest" || seatCfg.Home != "/opt/haligward/seats/fleettest" {
+		t.Fatalf("unexpected seat config defaults: %+v", seatCfg)
+	}
+	// Explicit legacy --home /Users/fleettest is preserved cleanly for backward-compatible delete/probe.
+	legacyCfg, err := seatprobe.NewStarterSeatConfig("fleettest", "/Users/fleettest", "", "", true, nil)
+	if err != nil || legacyCfg.User != "fleettest" || legacyCfg.Home != "/Users/fleettest" {
+		t.Fatalf("legacy explicit home not preserved: err=%v cfg=%+v", err, legacyCfg)
 	}
 
 	// Unknown JSON field rejected.
@@ -176,6 +195,7 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 	}
 
 	sharedDir := t.TempDir()
+	runDir := filepath.Join(t.TempDir(), "run")
 	opBin := filepath.Join(t.TempDir(), "op-bin")
 	_ = os.MkdirAll(opBin, 0o755)
 	for _, bin := range []string{"codex", "claude", "agy", "haligward", "haligward-sanctuary"} {
@@ -187,6 +207,7 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 		Config:           cfg,
 		Apply:            true,
 		SharedBinDir:     sharedDir,
+		RunDir:           runDir,
 		SharedSystemDirs: []string{filepath.Join(t.TempDir(), "empty-sys")},
 		Runner:           applyRunner,
 		Safety:           safety,
@@ -203,6 +224,9 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 	}
 	if !rep.Applied || !rep.OK || rep.Isolation == nil || !rep.Isolation.Passed || rep.SyncBins == nil || !rep.SyncBins.OK {
 		t.Fatalf("expected successful provision with passing sync-bins & isolation, got %+v", rep)
+	}
+	if rinfo, rerr := os.Stat(runDir); rerr != nil || !rinfo.IsDir() || rinfo.Mode().Perm() != 0o770 {
+		t.Fatalf("expected runDir %s mode 0770 (with setgid), err=%v info=%v", runDir, rerr, rinfo)
 	}
 	// Verify 0700 isolated harness directories were created during create --apply.
 	for _, rel := range []string{
@@ -254,6 +278,7 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 		Config:           cfg,
 		Apply:            true,
 		SharedBinDir:     sharedDir,
+		RunDir:           runDir,
 		SharedSystemDirs: []string{filepath.Join(t.TempDir(), "empty-sys")},
 		Runner:           applyRunner,
 		Safety:           safety,
@@ -268,8 +293,17 @@ func TestProvisionDryRunApplyIdempotencyAndMarkerGuard(t *testing.T) {
 	if err != nil || !rep2.OK {
 		t.Fatalf("idempotent re-provision failed: err=%v rep=%+v", err, rep2)
 	}
-	if rep2.Steps[0].Status != "skipped" || rep2.Steps[1].Status != "skipped" {
-		t.Fatalf("expected ensure_group and ensure_user to skip on re-run, got %+v", rep2.Steps[:2])
+	sawGroupSkip, sawUserSkip := false, false
+	for _, st := range rep2.Steps {
+		if st.Name == "ensure_group" && st.Status == "skipped" {
+			sawGroupSkip = true
+		}
+		if st.Name == "ensure_user" && st.Status == "skipped" {
+			sawUserSkip = true
+		}
+	}
+	if !sawGroupSkip || !sawUserSkip {
+		t.Fatalf("expected ensure_group and ensure_user to skip on re-run, got %+v", rep2.Steps)
 	}
 }
 

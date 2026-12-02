@@ -876,6 +876,44 @@ func TestProbeProgressLoggingCallTimeoutRedactionAndSudoPrewarm(t *testing.T) {
 	if !strings.Contains(isoProg.String(), "[isolation] seat_identity") || !strings.Contains(isoProg.String(), "[isolation] complete -> PASS") {
 		t.Fatalf("expected [isolation] progress output:\n%s", isoProg.String())
 	}
+
+	// Verify dedicated /opt/haligward/seats/<seat> home checks no_legacy_users_home (PASS when absent, FAIL if stray /Users/<user> exists).
+	optIsoRunner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			if strings.Contains(strings.Join(spec.Args, " "), "id -u") {
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "505\n/opt/haligward/seats/fleettest\n"}
+			}
+			return seatprobe.ExecResult{ExitCode: 1}
+		},
+	}
+	optPass, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
+		User:            "hw-fleettest",
+		SeatHome:        "/opt/haligward/seats/fleettest",
+		OperatorHome:    "/Users/operator",
+		OperatorUID:     501,
+		Runner:          optIsoRunner,
+		LookupUser:      func(name string) seatprobe.UserAccount { return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"} },
+		StatHome:        func(string) seatprobe.HomeMeta { return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505} },
+		PathExists:      func(string) bool { return true },
+		LegacyHomeExist: func(string) bool { return false },
+	})
+	if err != nil || !optPass.Passed {
+		t.Fatalf("expected /opt/haligward/seats/fleettest isolation pass, err=%v rep=%+v", err, optPass)
+	}
+	optFail, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
+		User:            "hw-fleettest",
+		SeatHome:        "/opt/haligward/seats/fleettest",
+		OperatorHome:    "/Users/operator",
+		OperatorUID:     501,
+		Runner:          optIsoRunner,
+		LookupUser:      func(name string) seatprobe.UserAccount { return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"} },
+		StatHome:        func(string) seatprobe.HomeMeta { return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505} },
+		PathExists:      func(string) bool { return true },
+		LegacyHomeExist: func(string) bool { return true },
+	})
+	if err != nil || optFail.Passed || optFail.ErrorCount != 1 {
+		t.Fatalf("expected stray /Users/hw-fleettest detection to fail isolation, err=%v rep=%+v", err, optFail)
+	}
 }
 
 type deadlineCapturingRunner struct {

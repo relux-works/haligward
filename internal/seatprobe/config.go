@@ -20,6 +20,9 @@ const (
 	SeatConfigSchemaVersion = "seat-config/v1"
 	SeatMarkerSchemaVersion = "seat-marker/v1"
 	SeatMarkerFilename      = ".haligward-seat.json"
+	DefaultSeatsRoot        = "/opt/haligward/seats"
+	DefaultRunDir           = "/opt/haligward/run"
+	DefaultUserPrefix       = "hw-"
 	MinSeatUID              = 500
 )
 
@@ -54,22 +57,27 @@ var (
 	}
 
 	unsafeHomePaths = map[string]bool{
-		"/":            true,
-		"/Users":       true,
-		"/Users/Shared": true,
-		"/System":      true,
-		"/Library":     true,
-		"/Applications": true,
-		"/etc":         true,
-		"/var":         true,
-		"/tmp":         true,
-		"/private":     true,
-		"/private/tmp": true,
-		"/private/var": true,
-		"/private/etc": true,
-		"/usr":         true,
-		"/bin":         true,
-		"/sbin":        true,
+		"/":                    true,
+		"/Users":               true,
+		"/Users/Shared":        true,
+		"/System":              true,
+		"/Library":             true,
+		"/Applications":        true,
+		"/opt":                 true,
+		"/opt/haligward":       true,
+		"/opt/haligward/seats": true,
+		"/opt/haligward/bin":   true,
+		"/opt/haligward/run":   true,
+		"/etc":                 true,
+		"/var":                 true,
+		"/tmp":                 true,
+		"/private":             true,
+		"/private/tmp":         true,
+		"/private/var":         true,
+		"/private/etc":         true,
+		"/usr":                 true,
+		"/bin":                 true,
+		"/sbin":                true,
 	}
 )
 
@@ -102,6 +110,7 @@ type SeatPluginsConfig struct {
 // SeatConfig is the declarative seat definition stored in seat.json.
 type SeatConfig struct {
 	Version   string             `json:"version"`
+	Seat      string             `json:"seat,omitempty"`
 	User      string             `json:"user"`
 	FullName  string             `json:"full_name,omitempty"`
 	Home      string             `json:"home"`
@@ -185,13 +194,64 @@ func DefaultHarnessNames() []string {
 	return out
 }
 
+// NormalizeSeatIdentity resolves logical seat name, OS username (defaulting to
+// hw-<seat> when --seat is given), and dedicated agent home directory
+// (defaulting to <seatsRoot>/<seat>, i.e. /opt/haligward/seats/<seat>, while
+// preserving explicit legacy --home paths such as /Users/<user>).
+func NormalizeSeatIdentity(seatName, userName, home, seatsRoot string) (string, string, string) {
+	seat := strings.TrimSpace(seatName)
+	user := strings.TrimSpace(userName)
+	h := strings.TrimSpace(home)
+	root := strings.TrimSpace(seatsRoot)
+	if root == "" {
+		root = DefaultSeatsRoot
+	}
+	root = filepath.Clean(root)
+
+	if seat != "" {
+		if user == "" {
+			if strings.HasPrefix(seat, DefaultUserPrefix) {
+				user = seat
+				seat = strings.TrimPrefix(seat, DefaultUserPrefix)
+			} else {
+				user = DefaultUserPrefix + seat
+			}
+		}
+		if h == "" && seat != "" {
+			h = filepath.Join(root, seat)
+		}
+	} else if user != "" {
+		derived := strings.TrimPrefix(user, DefaultUserPrefix)
+		if derived == "" {
+			derived = user
+		}
+		seat = derived
+		if h == "" {
+			h = filepath.Join(root, derived)
+		}
+	}
+	if h != "" {
+		h = filepath.Clean(h)
+	}
+	return seat, user, h
+}
+
 // NewStarterSeatConfig builds a validated starter SeatConfig for `init`.
 func NewStarterSeatConfig(seatUser, home, group, fullName string, hidden bool, harnesses []string) (SeatConfig, error) {
+	return NewStarterSeatConfigWithSeat("", seatUser, home, "", group, fullName, hidden, harnesses)
+}
+
+// NewStarterSeatConfigWithSeat builds a validated starter SeatConfig from a
+// logical --seat name (defaulting OS user to hw-<seat> and home to
+// <seatsRoot>/<seat>) and/or explicit --user/--home overrides.
+func NewStarterSeatConfigWithSeat(seatName, seatUser, home, seatsRoot, group, fullName string, hidden bool, harnesses []string) (SeatConfig, error) {
+	normSeat, normUser, normHome := NormalizeSeatIdentity(seatName, seatUser, home, seatsRoot)
 	cfg := SeatConfig{
 		Version:   SeatConfigSchemaVersion,
-		User:      strings.TrimSpace(seatUser),
+		Seat:      normSeat,
+		User:      normUser,
 		FullName:  strings.TrimSpace(fullName),
-		Home:      strings.TrimSpace(home),
+		Home:      normHome,
 		Group:     strings.TrimSpace(group),
 		Hidden:    hidden,
 		Harnesses: harnesses,
@@ -205,14 +265,11 @@ func NewStarterSeatConfig(seatUser, home, group, fullName string, hidden bool, h
 
 // WithDefaults fills omitted optional fields deterministically.
 func (c SeatConfig) WithDefaults() SeatConfig {
-	c.User = strings.TrimSpace(c.User)
+	c.Seat, c.User, c.Home = NormalizeSeatIdentity(c.Seat, c.User, c.Home, "")
 	if c.Version == "" {
 		c.Version = SeatConfigSchemaVersion
 	}
 	if c.User != "" {
-		if strings.TrimSpace(c.Home) == "" {
-			c.Home = filepath.Join("/Users", c.User)
-		}
 		if strings.TrimSpace(c.FullName) == "" {
 			c.FullName = "Haligward Seat " + c.User
 		}
