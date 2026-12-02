@@ -18,7 +18,7 @@ CAPTURE_WORKFLOW_PATH := $(CAPTURE_SOURCE_DIR)/.github/workflows/original-captur
 	require-pin-root ci-test race race-full check-ci \
 	gate-selftest ledger-check no-broad-suppression \
 	verify-spec-pin candidate-verify-ref candidate-record candidate-test \
-	capture-source capture-source-revision
+	capture-source capture-source-revision spec-sync
 
 build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o bin/haligward ./cmd/haligward
@@ -130,3 +130,6 @@ candidate-test:
 	CURATOR_CONFORMANCE_ROOT='$(CANDIDATE_ROOT)' CI_REQUIRE_FULL_ROOT=1 \
 	GO='$(GO)' GO_TEST_TIMEOUT='$(GO_TEST_TIMEOUT)' \
 		bash $(TEST_GATE) '$(EVIDENCE)/candidate-test'
+
+spec-sync:
+	axiloom spec sync --commit
