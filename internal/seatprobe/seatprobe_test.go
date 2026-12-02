@@ -1,14 +1,18 @@
 package seatprobe_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
@@ -677,4 +681,209 @@ func TestProbeSyncedAuthClaudeTokenFileAndAgyFileStorage(t *testing.T) {
 	if strings.Contains(string(rawJSON), claudeSecret) || strings.Contains(string(rawMD), claudeSecret) {
 		t.Fatalf("claude OAuth token leaked into probe artifacts!")
 	}
+}
+
+func TestOSRunnerKillsProcessGroupOnTimeoutAndClosesStdin(t *testing.T) {
+	runner := seatprobe.OSRunner{}
+
+	// 1. Stdin is bound to /dev/null so blocking stdin reads return EOF immediately.
+	ctx1, cancel1 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel1()
+	stdinRes := runner.Run(ctx1, seatprobe.ExecSpec{
+		Binary: "/bin/sh",
+		Args:   []string{"-c", `if read line; then echo "unexpected:$line"; exit 1; else echo "eof-ok"; fi`},
+	})
+	if stdinRes.TimedOut || stdinRes.ExitCode != 0 || strings.TrimSpace(stdinRes.Stdout) != "eof-ok" {
+		t.Fatalf("expected immediate /dev/null EOF, got %+v", stdinRes)
+	}
+
+	// 2. Timeout kills the entire process group (including background grandchild sleep).
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel2()
+	start := time.Now()
+	res := runner.Run(ctx2, seatprobe.ExecSpec{
+		Binary: "/bin/sh",
+		Args:   []string{"-c", `sleep 30 & echo $! > "$1"; wait`, "_", pidFile},
+	})
+	elapsed := time.Since(start)
+	if !res.TimedOut {
+		t.Fatalf("expected TimedOut=true, got %+v", res)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("OSRunner hung past timeout (elapsed=%v); process group cleanup failed", elapsed)
+	}
+	// Give the OS kernel a brief moment to reap the SIGKILLed grandchild.
+	if rawPID, err := os.ReadFile(pidFile); err == nil {
+		if pid, perr := strconv.Atoi(strings.TrimSpace(string(rawPID))); perr == nil && pid > 0 {
+			dead := false
+			for i := 0; i < 20; i++ {
+				if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+					dead = true
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if !dead {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("grandchild pid %d survived process-group timeout kill", pid)
+			}
+		}
+	}
+}
+
+func TestProbeProgressLoggingCallTimeoutRedactionAndSudoPrewarm(t *testing.T) {
+	outDir := t.TempDir()
+	var progBuf bytes.Buffer
+	prewarmCount := 0
+	var seenCallTimeout time.Duration
+
+	runner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			joined := strings.Join(spec.Args, " ")
+			// After sudo -v pre-warm, EVERY child sudo call MUST use -n (non-interactive).
+			if spec.Binary == "sudo" && (len(spec.Args) == 0 || spec.Args[0] != "-n") {
+				t.Errorf("expected sudo -n after PrewarmSudo, got %v", spec.Args)
+			}
+			switch {
+			case strings.Contains(joined, `command -v "$1"`):
+				bin := spec.Args[len(spec.Args)-1]
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "/opt/homebrew/bin/" + bin + "\n", DurationMS: 12}
+			case strings.HasSuffix(joined, " --version"):
+				if strings.Contains(joined, "/codex") {
+					return seatprobe.ExecResult{ExitCode: 0, Stdout: "codex-cli 0.172.0 Bearer sk-live-PROGRESSSECRET123456\n", DurationMS: 102}
+				}
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "2.45.0\n", DurationMS: 15}
+			case strings.Contains(joined, `test -s "$1"`):
+				return seatprobe.ExecResult{ExitCode: 0, DurationMS: 5}
+			case strings.Contains(joined, "login status"):
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "Logged in\n", DurationMS: 220}
+			case strings.Contains(joined, "exec --skip-git-repo-check"):
+				return seatprobe.ExecResult{ExitCode: -1, DurationMS: 5000, TimedOut: true, Err: context.DeadlineExceeded}
+			default:
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "ok\n", DurationMS: 20}
+			}
+		},
+	}
+
+	// Wrap runner to verify CallTimeout deadline is honored on live call.
+	deadlineSpy := &deadlineCapturingRunner{
+		inner: runner,
+		onRun: func(ctx context.Context, spec seatprobe.ExecSpec) {
+			if strings.Contains(strings.Join(spec.Args, " "), "exec --skip-git-repo-check") {
+				if dl, ok := ctx.Deadline(); ok {
+					seenCallTimeout = time.Until(dl)
+				}
+			}
+		},
+	}
+
+	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+		User:            "fleettest",
+		SeatHome:        "/Users/fleettest",
+		Harnesses:       []string{"codex"},
+		OutDir:          outDir,
+		InteractiveSudo: true,
+		Timeout:         15 * time.Second,
+		CallTimeout:     5 * time.Second,
+		Progress:        &progBuf,
+		PrewarmSudo: func(context.Context) error {
+			prewarmCount++
+			return nil
+		},
+		Runner: deadlineSpy,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunProbe err = %v", err)
+	}
+	if prewarmCount != 1 {
+		t.Fatalf("expected PrewarmSudo called once, got %d", prewarmCount)
+	}
+	if seenCallTimeout <= 0 || seenCallTimeout > 6*time.Second {
+		t.Fatalf("expected ~5s call-timeout deadline on call probe, got %v", seenCallTimeout)
+	}
+	if rep.Harnesses[0].CallProbe == nil || !rep.Harnesses[0].CallProbe.TimedOut || rep.Harnesses[0].Status != "error" {
+		t.Fatalf("expected timed-out call probe marked error + timed_out=true, got %+v", rep.Harnesses[0])
+	}
+
+	progOut := progBuf.String()
+	for _, want := range []string{
+		"[probe] sudo -v: warming credentials...",
+		"[probe] sudo -v -> ok",
+		"[probe] codex: version...",
+		"[probe] codex: version -> ok",
+		"[probe] codex: auth (timeout 15s)...",
+		"[probe] codex: call (timeout 5s)...",
+		"[probe] codex: call -> TIMEOUT (5s)",
+		"[probe] git: version...",
+		"[probe] complete",
+	} {
+		if !strings.Contains(progOut, want) {
+			t.Fatalf("progress stderr missing %q:\n%s", want, progOut)
+		}
+	}
+	if strings.Contains(progOut, "sk-live-PROGRESSSECRET123456") {
+		t.Fatalf("secret leaked into progress stderr:\n%s", progOut)
+	}
+
+	rawMD, _ := os.ReadFile(filepath.Join(outDir, "SUMMARY.md"))
+	if !strings.Contains(string(rawMD), "| TIMEOUT |") {
+		t.Fatalf("expected TIMEOUT marker in SUMMARY.md:\n%s", string(rawMD))
+	}
+
+	// Verify CheckIsolation also pre-warms sudo -v once and emits [isolation] progress lines.
+	var isoProg bytes.Buffer
+	isoPrewarm := 0
+	isoRunner := &fakeRunner{
+		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
+			if spec.Binary == "sudo" && (len(spec.Args) == 0 || spec.Args[0] != "-n") {
+				t.Errorf("expected sudo -n in CheckIsolation after PrewarmSudo, got %v", spec.Args)
+			}
+			if strings.Contains(strings.Join(spec.Args, " "), "id -u") {
+				return seatprobe.ExecResult{ExitCode: 0, Stdout: "505\n/Users/fleettest\n", DurationMS: 10}
+			}
+			return seatprobe.ExecResult{ExitCode: 1, DurationMS: 8}
+		},
+	}
+	isoRep, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
+		User:            "fleettest",
+		SeatHome:        "/Users/fleettest",
+		OperatorHome:    "/Users/operator",
+		OperatorUID:     501,
+		InteractiveSudo: true,
+		Progress:        &isoProg,
+		PrewarmSudo: func(context.Context) error {
+			isoPrewarm++
+			return nil
+		},
+		Runner: isoRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+		StatHome: func(string) seatprobe.HomeMeta {
+			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505}
+		},
+		PathExists: func(string) bool { return true },
+	})
+	if err != nil || !isoRep.Passed || isoPrewarm != 1 {
+		t.Fatalf("CheckIsolation with prewarm failed: err=%v passed=%v prewarm=%d", err, isoRep.Passed, isoPrewarm)
+	}
+	if !strings.Contains(isoProg.String(), "[isolation] seat_identity") || !strings.Contains(isoProg.String(), "[isolation] complete -> PASS") {
+		t.Fatalf("expected [isolation] progress output:\n%s", isoProg.String())
+	}
+}
+
+type deadlineCapturingRunner struct {
+	inner seatprobe.Runner
+	onRun func(ctx context.Context, spec seatprobe.ExecSpec)
+}
+
+func (d *deadlineCapturingRunner) Run(ctx context.Context, spec seatprobe.ExecSpec) seatprobe.ExecResult {
+	if d.onRun != nil {
+		d.onRun(ctx, spec)
+	}
+	return d.inner.Run(ctx, spec)
 }

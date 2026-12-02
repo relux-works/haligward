@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -34,6 +35,7 @@ type ExecResult struct {
 	Stdout     string
 	Stderr     string
 	DurationMS int64
+	TimedOut   bool
 	Err        error
 }
 
@@ -42,20 +44,40 @@ type Runner interface {
 	Run(ctx context.Context, spec ExecSpec) ExecResult
 }
 
-// OSRunner executes commands via os/exec with context timeouts.
+// OSRunner executes non-interactive commands via os/exec with </dev/null stdin,
+// dedicated process groups, and process-group SIGKILL cleanup on context
+// timeout/cancellation so child processes never linger or hang waiting on stdin.
 type OSRunner struct{}
 
 func (OSRunner) Run(ctx context.Context, spec ExecSpec) ExecResult {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, spec.Binary, spec.Args...) // #nosec G204 -- explicit validated argv without shell interpolation
+	// Explicitly bind stdin to /dev/null so automated probes never hang waiting
+	// for interactive terminal input (e.g. hidden auth prompts or stdin reads).
+	if devNull, err := os.Open(os.DevNull); err == nil {
+		cmd.Stdin = devNull
+		defer devNull.Close()
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 500 * time.Millisecond
+
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	res := ExecResult{
 		Stdout:     stdout.String(),
 		Stderr:     stderr.String(),
 		DurationMS: time.Since(start).Milliseconds(),
+		TimedOut:   timedOut,
 		Err:        err,
 	}
 	if err != nil {
@@ -134,6 +156,8 @@ type CheckIsolationOptions struct {
 	OperatorUID     int
 	InteractiveSudo bool
 	Timeout         time.Duration
+	Progress        io.Writer
+	PrewarmSudo     func(ctx context.Context) error
 	Runner          Runner
 	LookupUser      func(string) UserAccount
 	StatHome        func(string) HomeMeta
@@ -183,12 +207,34 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		ctx = context.Background()
 	}
 	runner := opts.Runner
+	usingOSRunner := false
 	if runner == nil {
 		runner = OSRunner{}
+		usingOSRunner = true
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
+	}
+	prog := newProgressLogger(opts.Progress, "isolation")
+	childInteractiveSudo := opts.InteractiveSudo
+	if opts.InteractiveSudo {
+		prewarm := opts.PrewarmSudo
+		if prewarm == nil && usingOSRunner {
+			prewarm = func(pctx context.Context) error {
+				return prewarmSudoInteractive(pctx, opts.Progress)
+			}
+		}
+		if prewarm != nil {
+			prog.printf("sudo -v: warming credentials...")
+			pstart := time.Now()
+			if err := prewarm(ctx); err != nil {
+				prog.printf("sudo -v -> failed (%s, %s)", err.Error(), formatProgressDuration(time.Since(pstart).Milliseconds()))
+				return IsolationReport{}, err
+			}
+			prog.printf("sudo -v -> ok (%s)", formatProgressDuration(time.Since(pstart).Milliseconds()))
+			childInteractiveSudo = false
+		}
 	}
 	opUID := opts.OperatorUID
 	opHome := strings.TrimSpace(opts.OperatorHome)
@@ -252,15 +298,27 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 	}
 
 	// 1. Probe UID and shifted $HOME running as target user (with cwd shifted out of operator's 0700 dir).
+	prog.printf("starting check-isolation (user=%s, timeout=%s)", opts.User, formatTimeoutLabel(timeout))
+	prog.printf("seat_identity (timeout %s)...", formatTimeoutLabel(timeout))
 	idArgs := []string{}
-	if !opts.InteractiveSudo {
+	if !childInteractiveSudo {
 		idArgs = append(idArgs, "-n")
 	}
 	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/bin/sh", "-c", `cd /tmp && printf "%s\n%s\n" "$(id -u)" "$HOME"`)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	idRes := runner.Run(cctx, ExecSpec{Binary: "sudo", Args: idArgs})
 	cancel()
+	if idRes.TimedOut {
+		prog.printf("seat_identity -> TIMEOUT (%s)", formatTimeoutLabel(timeout))
+		add(IsolationCheck{
+			Name:   "seat_identity",
+			Status: "fail",
+			Detail: fmt.Sprintf("identity probe as %s timed out after %s", opts.User, formatTimeoutLabel(timeout)),
+		})
+		return rep, nil
+	}
 	if idRes.ExitCode != 0 {
+		prog.printf("seat_identity -> failed (exit=%d, %s)", idRes.ExitCode, formatProgressDuration(idRes.DurationMS))
 		add(IsolationCheck{
 			Name:   "seat_identity",
 			Status: "fail",
@@ -268,6 +326,7 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		})
 		return rep, nil
 	}
+	prog.printf("seat_identity -> ok (%s)", formatProgressDuration(idRes.DurationMS))
 	lines := strings.Split(strings.TrimSpace(idRes.Stdout), "\n")
 	if len(lines) < 2 {
 		add(IsolationCheck{Name: "seat_identity", Status: "fail", Detail: fmt.Sprintf("unexpected identity output %q", TruncateExcerpt(idRes.Stdout, 120))})
@@ -333,15 +392,25 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 			add(IsolationCheck{Name: bt.name, Path: targetPath, Status: "skip", Detail: "target path absent on host"})
 			continue
 		}
-		spec, err := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, nil, "/bin/sh", []string{"-c", `ls -A "$1" >/dev/null 2>&1 || test -r "$1"`, "_", targetPath}, opts.InteractiveSudo)
+		spec, err := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, nil, "/bin/sh", []string{"-c", `ls -A "$1" >/dev/null 2>&1 || test -r "$1"`, "_", targetPath}, childInteractiveSudo)
 		if err != nil {
 			add(IsolationCheck{Name: bt.name, Path: targetPath, Status: "fail", Detail: err.Error()})
 			continue
 		}
+		prog.printf("%s (%s)...", bt.name, targetPath)
 		pctx, pcancel := context.WithTimeout(ctx, timeout)
 		res := runner.Run(pctx, spec)
 		pcancel()
-		if res.ExitCode == 0 {
+		if res.TimedOut {
+			prog.printf("%s -> TIMEOUT (%s)", bt.name, formatTimeoutLabel(timeout))
+			add(IsolationCheck{
+				Name:   bt.name,
+				Path:   targetPath,
+				Status: "fail",
+				Detail: fmt.Sprintf("boundary check timed out after %s", formatTimeoutLabel(timeout)),
+			})
+		} else if res.ExitCode == 0 {
+			prog.printf("%s -> BREACH (exit=0, %s)", bt.name, formatProgressDuration(res.DurationMS))
 			add(IsolationCheck{
 				Name:   bt.name,
 				Path:   targetPath,
@@ -349,6 +418,7 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 				Detail: fmt.Sprintf("ISOLATION BREACH: user %s can read operator path %s (expected EACCES)", opts.User, targetPath),
 			})
 		} else {
+			prog.printf("%s -> ok (denied exit=%d, %s)", bt.name, res.ExitCode, formatProgressDuration(res.DurationMS))
 			add(IsolationCheck{
 				Name:   bt.name,
 				Path:   targetPath,
@@ -358,6 +428,11 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		}
 	}
 
+	verdict := "PASS"
+	if !rep.Passed {
+		verdict = "FAIL"
+	}
+	prog.printf("complete -> %s (errors=%d)", verdict, rep.ErrorCount)
 	return rep, nil
 }
 

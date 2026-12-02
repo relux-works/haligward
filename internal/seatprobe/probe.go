@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
@@ -35,6 +36,9 @@ type ProbeOptions struct {
 	SkipCall         bool
 	ForceUnauthProbe bool
 	Timeout          time.Duration
+	CallTimeout      time.Duration
+	Progress         io.Writer
+	PrewarmSudo      func(ctx context.Context) error
 	Runner           Runner
 	LookupUser       func(string) UserAccount
 	LookupUID        func(string) (string, error)
@@ -46,6 +50,7 @@ type CommandProbe struct {
 	Command    []string `json:"command"`
 	ExitCode   int      `json:"exit_code"`
 	DurationMS int64    `json:"duration_ms"`
+	TimedOut   bool     `json:"timed_out,omitempty"`
 	Excerpt    string   `json:"excerpt,omitempty"`
 }
 
@@ -185,17 +190,49 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 	}
 
 	runner := opts.Runner
+	usingOSRunner := false
 	if runner == nil {
 		runner = OSRunner{}
+		usingOSRunner = true
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
+	callTimeout := opts.CallTimeout
+	if callTimeout <= 0 {
+		callTimeout = 25 * time.Second
+	}
+	prog := newProgressLogger(opts.Progress, "probe")
+	probeStart := time.Now()
+
+	childInteractiveSudo := opts.InteractiveSudo
+	if opts.InteractiveSudo && !opts.DryRun {
+		prewarm := opts.PrewarmSudo
+		if prewarm == nil && usingOSRunner {
+			prewarm = func(pctx context.Context) error {
+				return prewarmSudoInteractive(pctx, opts.Progress)
+			}
+		}
+		if prewarm != nil {
+			prog.printf("sudo -v: warming credentials...")
+			pstart := time.Now()
+			if err := prewarm(ctx); err != nil {
+				prog.printf("sudo -v -> failed (%s, %s)", err.Error(), formatProgressDuration(time.Since(pstart).Milliseconds()))
+				return ProbeReport{}, err
+			}
+			prog.printf("sudo -v -> ok (%s)", formatProgressDuration(time.Since(pstart).Milliseconds()))
+			childInteractiveSudo = false
+		}
+	}
 
 	outDir := strings.TrimSpace(opts.OutDir)
 	if outDir == "" && !opts.DryRun {
 		outDir = fmt.Sprintf("/tmp/haligward-seat-probe-%s", time.Now().UTC().Format("20060102-150405"))
+	}
+
+	if !opts.DryRun {
+		prog.printf("starting seat probe (user=%s, mode=%s, timeout=%s, call-timeout=%s)", opts.User, mode, formatTimeoutLabel(timeout), formatTimeoutLabel(callTimeout))
 	}
 
 	rep := ProbeReport{
@@ -210,18 +247,21 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		DevTools:      make([]DevToolProbeReport, 0, 3),
 	}
 
-	runAsSeat := func(extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error) {
-		spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, extraEnv, binary, args, opts.InteractiveSudo)
+	runAsSeatWithTimeout := func(stepTimeout time.Duration, extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error) {
+		spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, extraEnv, binary, args, childInteractiveSudo)
 		if serr != nil {
 			return ExecSpec{}, ExecResult{}, serr
 		}
 		if opts.DryRun {
 			return spec, ExecResult{}, nil
 		}
-		pctx, cancel := context.WithTimeout(ctx, timeout)
+		pctx, cancel := context.WithTimeout(ctx, stepTimeout)
 		res := runner.Run(pctx, spec)
 		cancel()
 		return spec, res, nil
+	}
+	runAsSeat := func(extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error) {
+		return runAsSeatWithTimeout(timeout, extraEnv, binary, args)
 	}
 
 	for _, t := range targets {
@@ -284,14 +324,21 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		}
 
 		// 1. Resolve binary path under seat UID.
+		prog.printf("%s: lookup binary...", t.Name)
 		_, whichRes, _ := runAsSeat(extraEnv, "/bin/sh", []string{"-c", `command -v "$1"`, "_", t.Binary})
-		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
-			if opBin := opLookPath(t.Binary); isUnderDir(opBin, operatorHome) {
+		if whichRes.TimedOut || whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
+			if whichRes.TimedOut {
+				prog.printf("%s: lookup -> TIMEOUT (%s)", t.Name, formatTimeoutLabel(timeout))
+				hr.Status = "error"
+				hr.Note = fmt.Sprintf("binary lookup timed out after %s", formatTimeoutLabel(timeout))
+			} else if opBin := opLookPath(t.Binary); isUnderDir(opBin, operatorHome) {
 				hr.Status = StatusInaccessibleOpBinary
 				hr.OperatorBinaryPath = opBin
 				hr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); run: sudo haligward-seat sync-bins --apply (stages into %s)", opBin, SharedBinDir)
+				prog.printf("%s: lookup -> %s (%s, %s)", t.Name, hr.Status, opBin, formatProgressDuration(whichRes.DurationMS))
 			} else {
 				hr.Status = "missing"
+				prog.printf("%s: lookup -> missing (%s)", t.Name, formatProgressDuration(whichRes.DurationMS))
 			}
 			hr.CredentialStorage = "unauthenticated"
 			hr.TotalLatencyMS = time.Since(start).Milliseconds()
@@ -299,6 +346,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			continue
 		}
 		hr.BinaryPath = strings.TrimSpace(whichRes.Stdout)
+		prog.printf("%s: lookup -> ok (%s, %s)", t.Name, hr.BinaryPath, formatProgressDuration(whichRes.DurationMS))
 
 		// 1b. Pre-create 0700 isolated harness directories as the seat user so
 		// CLIs expecting an existing config/home directory never fail with ENOENT.
@@ -309,11 +357,17 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		_ = ensureSeatDirsAsUser(runAsSeat, dirsToEnsure...)
 
 		// 2. Version check.
+		prog.printf("%s: version...", t.Name)
 		_, verRes, _ := runAsSeat(extraEnv, hr.BinaryPath, t.VersionArgs)
-		if verRes.ExitCode == 0 {
+		if verRes.TimedOut {
+			hr.Version = "TIMEOUT (" + formatTimeoutLabel(timeout) + ")"
+			prog.printf("%s: version -> TIMEOUT (%s)", t.Name, formatTimeoutLabel(timeout))
+		} else if verRes.ExitCode == 0 {
 			hr.Version = firstLine(RedactSecrets(verRes.Stdout))
+			prog.printf("%s: version -> ok (%s, %s)", t.Name, hr.Version, formatProgressDuration(verRes.DurationMS))
 		} else {
 			hr.Version = TruncateExcerpt(verRes.Stderr+verRes.Stdout, 120)
+			prog.printf("%s: version -> exit=%d (%s)", t.Name, verRes.ExitCode, formatProgressDuration(verRes.DurationMS))
 		}
 
 		// 3. Check read-only credential file presence inside isolated home/app-data.
@@ -342,6 +396,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 				loginCmd = fmt.Sprintf("haligward-seat login --config %s --harness %s", strings.TrimSpace(opts.ConfigPath), t.Name)
 			}
 			hr.Note = fmt.Sprintf("no OAuth credential file found in isolated seat home; skipped auth/call probe to avoid browser popup — run: %s (or pass --force-unauth-probe)", loginCmd)
+			prog.printf("%s: auth/call -> skipped (unauthenticated; avoiding browser popup)", t.Name)
 			hr.TotalLatencyMS = time.Since(start).Milliseconds()
 			rep.Harnesses = append(rep.Harnesses, hr)
 			continue
@@ -360,7 +415,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 				}
 			}
 		}
-		runHarnessCmd := func(args []string) (ExecSpec, ExecResult, error) {
+		runHarnessCmd := func(stepTimeout time.Duration, args []string) (ExecSpec, ExecResult, error) {
 			if seatTokenFile != "" {
 				wrapArgs := append([]string{
 					"-c",
@@ -370,33 +425,59 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 					t.AuthSync.TokenEnvVar,
 					hr.BinaryPath,
 				}, args...)
-				return runAsSeat(extraEnv, "/bin/sh", wrapArgs)
+				return runAsSeatWithTimeout(stepTimeout, extraEnv, "/bin/sh", wrapArgs)
 			}
-			return runAsSeat(extraEnv, hr.BinaryPath, args)
+			return runAsSeatWithTimeout(stepTimeout, extraEnv, hr.BinaryPath, args)
 		}
 
-		authSpec, authRes, _ := runHarnessCmd(authArgs)
+		prog.printf("%s: auth (timeout %s)...", t.Name, formatTimeoutLabel(timeout))
+		authSpec, authRes, _ := runHarnessCmd(timeout, authArgs)
 		authCombined := strings.TrimSpace(authRes.Stdout + "\n" + authRes.Stderr)
+		authExcerpt := TruncateExcerpt(authCombined, 400)
+		if authRes.TimedOut {
+			prog.printf("%s: auth -> TIMEOUT (%s)", t.Name, formatTimeoutLabel(timeout))
+			if authExcerpt == "" {
+				authExcerpt = "command timed out after " + formatTimeoutLabel(timeout)
+			}
+		} else if authRes.ExitCode == 0 {
+			prog.printf("%s: auth -> ok (exit=0, %s)", t.Name, formatProgressDuration(authRes.DurationMS))
+		} else {
+			prog.printf("%s: auth -> exit=%d (%s)", t.Name, authRes.ExitCode, formatProgressDuration(authRes.DurationMS))
+		}
 		hr.AuthProbe = &CommandProbe{
 			Command:    append([]string{authSpec.Binary}, authSpec.Args...),
 			ExitCode:   authRes.ExitCode,
 			DurationMS: authRes.DurationMS,
-			Excerpt:    TruncateExcerpt(authCombined, 400),
+			TimedOut:   authRes.TimedOut,
+			Excerpt:    authExcerpt,
 		}
 
 		// 5. Minimal headless call probe (unless skipped).
 		combinedAll := authCombined
 		callExit := authRes.ExitCode
 		if !opts.SkipCall && len(t.MinimalCallArgs) > 0 {
-			callSpec, callRes, _ := runHarnessCmd(callArgs)
+			prog.printf("%s: call (timeout %s)...", t.Name, formatTimeoutLabel(callTimeout))
+			callSpec, callRes, _ := runHarnessCmd(callTimeout, callArgs)
 			callCombined := strings.TrimSpace(callRes.Stdout + "\n" + callRes.Stderr)
 			combinedAll += "\n" + callCombined
 			callExit = callRes.ExitCode
+			callExcerpt := TruncateExcerpt(callCombined, 400)
+			if callRes.TimedOut {
+				prog.printf("%s: call -> TIMEOUT (%s)", t.Name, formatTimeoutLabel(callTimeout))
+				if callExcerpt == "" {
+					callExcerpt = "command timed out after " + formatTimeoutLabel(callTimeout)
+				}
+			} else if callRes.ExitCode == 0 {
+				prog.printf("%s: call -> ok (exit=0, %s)", t.Name, formatProgressDuration(callRes.DurationMS))
+			} else {
+				prog.printf("%s: call -> exit=%d (%s)", t.Name, callRes.ExitCode, formatProgressDuration(callRes.DurationMS))
+			}
 			hr.CallProbe = &CommandProbe{
 				Command:    append([]string{callSpec.Binary}, callSpec.Args...),
 				ExitCode:   callRes.ExitCode,
 				DurationMS: callRes.DurationMS,
-				Excerpt:    TruncateExcerpt(callCombined, 400),
+				TimedOut:   callRes.TimedOut,
+				Excerpt:    callExcerpt,
 			}
 		}
 
@@ -408,6 +489,8 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		}
 		hr.CredentialStorage = ClassifyCredentialStorage(effectiveExit, combinedAll, foundFiles, nil, blocks)
 		switch {
+		case authRes.TimedOut || (hr.CallProbe != nil && hr.CallProbe.TimedOut):
+			hr.Status = "error"
 		case hr.CredentialStorage == "blocked":
 			hr.Status = "blocked"
 		case hr.CredentialStorage == "unauthenticated":
@@ -418,6 +501,7 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			hr.Status = "error"
 		}
 		hr.TotalLatencyMS = time.Since(start).Milliseconds()
+		prog.printf("%s: done -> status=%s storage=%s (%s)", t.Name, hr.Status, hr.CredentialStorage, formatProgressDuration(hr.TotalLatencyMS))
 		rep.Harnesses = append(rep.Harnesses, hr)
 	}
 
@@ -441,32 +525,59 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 			rep.DevTools = append(rep.DevTools, dr)
 			continue
 		}
+		prog.printf("%s: lookup binary...", ds.tool)
 		_, whichRes, _ := runAsSeat(nil, "/bin/sh", []string{"-c", `command -v "$1"`, "_", ds.tool})
-		if whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
-			if opBin := opLookPath(ds.tool); isUnderDir(opBin, operatorHome) {
+		if whichRes.TimedOut || whichRes.ExitCode != 0 || strings.TrimSpace(whichRes.Stdout) == "" {
+			if whichRes.TimedOut {
+				prog.printf("%s: lookup -> TIMEOUT (%s)", ds.tool, formatTimeoutLabel(timeout))
+				dr.Status = "missing"
+				dr.Note = "binary lookup timed out after " + formatTimeoutLabel(timeout)
+			} else if opBin := opLookPath(ds.tool); isUnderDir(opBin, operatorHome) {
 				dr.Status = StatusInaccessibleOpBinary
 				dr.OperatorBinaryPath = opBin
 				dr.Note = fmt.Sprintf("installed in operator's 0700 home (%s); install in /usr/local/bin or /opt/homebrew/bin", opBin)
+				prog.printf("%s: lookup -> %s (%s, %s)", ds.tool, dr.Status, opBin, formatProgressDuration(whichRes.DurationMS))
 			} else {
 				dr.Status = "missing"
+				prog.printf("%s: lookup -> missing (%s)", ds.tool, formatProgressDuration(whichRes.DurationMS))
 			}
 			rep.DevTools = append(rep.DevTools, dr)
 			continue
 		}
 		dr.BinaryPath = strings.TrimSpace(whichRes.Stdout)
+		prog.printf("%s: version...", ds.tool)
 		_, verRes, _ := runAsSeat(nil, dr.BinaryPath, ds.verArgs)
-		if verRes.ExitCode == 0 {
+		if verRes.TimedOut {
+			dr.Version = "TIMEOUT (" + formatTimeoutLabel(timeout) + ")"
+			prog.printf("%s: version -> TIMEOUT (%s)", ds.tool, formatTimeoutLabel(timeout))
+		} else if verRes.ExitCode == 0 {
 			dr.Version = firstLine(RedactSecrets(verRes.Stdout))
+			prog.printf("%s: version -> ok (%s, %s)", ds.tool, dr.Version, formatProgressDuration(verRes.DurationMS))
+		} else {
+			prog.printf("%s: version -> exit=%d (%s)", ds.tool, verRes.ExitCode, formatProgressDuration(verRes.DurationMS))
 		}
+		prog.printf("%s: auth (timeout %s)...", ds.tool, formatTimeoutLabel(timeout))
 		authSpec, authRes, _ := runAsSeat(nil, dr.BinaryPath, ds.authArgs)
 		combined := strings.TrimSpace(authRes.Stdout + "\n" + authRes.Stderr)
+		excerpt := TruncateExcerpt(combined, 300)
+		if authRes.TimedOut {
+			prog.printf("%s: auth -> TIMEOUT (%s)", ds.tool, formatTimeoutLabel(timeout))
+			if excerpt == "" {
+				excerpt = "command timed out after " + formatTimeoutLabel(timeout)
+			}
+		} else if authRes.ExitCode == 0 {
+			prog.printf("%s: auth -> ok (exit=0, %s)", ds.tool, formatProgressDuration(authRes.DurationMS))
+		} else {
+			prog.printf("%s: auth -> exit=%d (%s)", ds.tool, authRes.ExitCode, formatProgressDuration(authRes.DurationMS))
+		}
 		dr.AuthProbe = &CommandProbe{
 			Command:    append([]string{authSpec.Binary}, authSpec.Args...),
 			ExitCode:   authRes.ExitCode,
 			DurationMS: authRes.DurationMS,
-			Excerpt:    TruncateExcerpt(combined, 300),
+			TimedOut:   authRes.TimedOut,
+			Excerpt:    excerpt,
 		}
-		if authRes.ExitCode == 0 {
+		if authRes.ExitCode == 0 && !authRes.TimedOut {
 			dr.Status = "ok"
 		} else {
 			dr.Status = "unauthenticated"
@@ -478,6 +589,9 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		if err := WriteArtifacts(outDir, rep); err != nil {
 			return rep, err
 		}
+	}
+	if !opts.DryRun {
+		prog.printf("complete (harnesses=%d, dev_tools=%d, total=%s)", len(rep.Harnesses), len(rep.DevTools), formatProgressDuration(time.Since(probeStart).Milliseconds()))
 	}
 	return rep, nil
 }
@@ -622,11 +736,19 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 		}
 		authExit := "-"
 		if h.AuthProbe != nil {
-			authExit = fmt.Sprintf("%d", h.AuthProbe.ExitCode)
+			if h.AuthProbe.TimedOut {
+				authExit = "TIMEOUT"
+			} else {
+				authExit = fmt.Sprintf("%d", h.AuthProbe.ExitCode)
+			}
 		}
 		callExit := "-"
 		if h.CallProbe != nil {
-			callExit = fmt.Sprintf("%d", h.CallProbe.ExitCode)
+			if h.CallProbe.TimedOut {
+				callExit = "TIMEOUT"
+			} else {
+				callExit = fmt.Sprintf("%d", h.CallProbe.ExitCode)
+			}
 		}
 		ver := h.Version
 		if ver == "" {
@@ -646,7 +768,11 @@ func RenderSummaryMarkdown(rep ProbeReport) string {
 		}
 		exitStr := "-"
 		if d.AuthProbe != nil {
-			exitStr = fmt.Sprintf("%d", d.AuthProbe.ExitCode)
+			if d.AuthProbe.TimedOut {
+				exitStr = "TIMEOUT"
+			} else {
+				exitStr = fmt.Sprintf("%d", d.AuthProbe.ExitCode)
+			}
 		}
 		fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s |\n", d.Tool, d.Status, ver, exitStr)
 	}

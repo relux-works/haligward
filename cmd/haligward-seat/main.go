@@ -23,13 +23,13 @@ const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins,
 Usage:
   haligward-seat init --user <name> [--home /Users/<name>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--out seat.json] [--force]
   haligward-seat create (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
-  haligward-seat verify (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
+  haligward-seat verify (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
   haligward-seat sync-bins [--config seat.json] [--harnesses <csv>] [--dest /opt/haligward/bin] [--apply] [--json]
   haligward-seat sync-auth (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--<harness>-token-file <0600-path>] [--apply] [--json]
   haligward-seat delete (--config seat.json | --user <name>) [--home <path>] [--group <name>] [--remove-group] [--skip-plugins] [--apply] [--json]                              (alias: destroy)
-  haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--json]
+  haligward-seat check-isolation (--config seat.json | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
   haligward-seat login (--config seat.json | --user <name>) --harness <name> [--home <path>] [--exec-mode sudo|asuser] [--interactive-sudo] [--dry-run] [--json]
-  haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--force-unauth-probe] [--dry-run] [--json]
+  haligward-seat probe (--config seat.json | --user <name>) [--home <path>] [--harnesses <csv>] [--out <dir>] [--exec-mode sudo|asuser] [--interactive-sudo] [--skip-call] [--force-unauth-probe] [--call-timeout 25s] [--quiet] [--dry-run] [--json]
   haligward-seat plan (--config seat.json | --user <name>) [--home /Users/<name>] [--group haligward-ipc] [--json]
 `
 
@@ -255,13 +255,14 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, operatorHome string
-	var interactiveSudo, jsonOut bool
+	var interactiveSudo, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
-	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "allow interactive sudo password prompts instead of sudo -n")
+	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then run checks with sudo -n")
+	fs.BoolVar(&quiet, "quiet", false, "suppress real-time progress logging on stderr")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 25*time.Second, "per-check timeout")
 	if err := fs.Parse(args); err != nil {
@@ -277,6 +278,10 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	ctx := context.Background()
+	var progress io.Writer
+	if !quiet {
+		progress = stderr
+	}
 	isoRep, err := seatprobe.CheckIsolation(ctx, seatprobe.CheckIsolationOptions{
 		User:            cfg.User,
 		ConfigPath:      configPath,
@@ -284,6 +289,7 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 		OperatorHome:    operatorHome,
 		InteractiveSudo: interactiveSudo,
 		Timeout:         timeout,
+		Progress:        progress,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -589,13 +595,14 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("check-isolation", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, operatorHome string
-	var interactiveSudo, jsonOut bool
+	var interactiveSudo, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
-	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "allow interactive sudo password prompts instead of sudo -n")
+	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then run checks with sudo -n")
+	fs.BoolVar(&quiet, "quiet", false, "suppress real-time progress logging on stderr")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
 	fs.DurationVar(&timeout, "timeout", 10*time.Second, "per-check timeout")
 	if err := fs.Parse(args); err != nil {
@@ -610,6 +617,10 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
+	var progress io.Writer
+	if !quiet {
+		progress = stderr
+	}
 	rep, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
 		User:            cfg.User,
 		ConfigPath:      configPath,
@@ -617,6 +628,7 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 		OperatorHome:    operatorHome,
 		InteractiveSudo: interactiveSudo,
 		Timeout:         timeout,
+		Progress:        progress,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -698,20 +710,22 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var configPath, user, home, harnessesCSV, outDir, execMode string
-	var interactiveSudo, dryRun, skipCall, forceUnauth, jsonOut bool
-	var timeout time.Duration
+	var interactiveSudo, dryRun, skipCall, forceUnauth, quiet, jsonOut bool
+	var timeout, callTimeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to config or registered Step-0 matrix)")
 	fs.StringVar(&outDir, "out", "", "artifact output directory (defaults to /tmp/haligward-seat-probe-<timestamp>)")
 	fs.StringVar(&execMode, "exec-mode", seatprobe.ExecModeSudo, "execution wrapper: sudo or asuser")
-	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "allow interactive sudo password prompts instead of sudo -n")
+	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then run sub-probes with sudo -n")
 	fs.BoolVar(&skipCall, "skip-call", false, "skip minimal headless call probe after auth/status probe")
 	fs.BoolVar(&forceUnauth, "force-unauth-probe", false, "run auth/call probes even for browser-popup harnesses without local OAuth files")
+	fs.BoolVar(&quiet, "quiet", false, "suppress real-time progress logging on stderr")
 	fs.BoolVar(&dryRun, "dry-run", false, "print planned commands and isolated env without executing")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
-	fs.DurationVar(&timeout, "timeout", 25*time.Second, "per-command probe timeout")
+	fs.DurationVar(&timeout, "timeout", 25*time.Second, "per-command probe timeout (lookup/version/auth/dev-tools)")
+	fs.DurationVar(&callTimeout, "call-timeout", 25*time.Second, "timeout for each live harness call probe")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -723,6 +737,10 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
+	}
+	var progress io.Writer
+	if !quiet {
+		progress = stderr
 	}
 	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
 		User:             cfg.User,
@@ -736,6 +754,8 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 		SkipCall:         skipCall,
 		ForceUnauthProbe: forceUnauth,
 		Timeout:          timeout,
+		CallTimeout:      callTimeout,
+		Progress:         progress,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)

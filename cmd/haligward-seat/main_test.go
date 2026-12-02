@@ -79,11 +79,14 @@ func TestCLIInitProvisionDestroyPlanAndProbeConfig(t *testing.T) {
 		t.Fatalf("expected flag override user=fleetoverride in plan output:\n%s", out.String())
 	}
 
-	// 6. probe --config --dry-run --json.
+	// 6. probe --config --call-timeout --quiet --dry-run --json (pure stdout JSON, zero stderr noise).
 	out.Reset()
 	errBuf.Reset()
-	if code := run([]string{"probe", "--config", cfgPath, "--dry-run", "--json"}, &out, &errBuf); code != 0 {
+	if code := run([]string{"probe", "--config", cfgPath, "--call-timeout", "10s", "--quiet", "--dry-run", "--json"}, &out, &errBuf); code != 0 {
 		t.Fatalf("probe dry-run exit=%d stderr=%s", code, errBuf.String())
+	}
+	if errBuf.Len() != 0 {
+		t.Fatalf("expected empty stderr with --quiet --dry-run, got %q", errBuf.String())
 	}
 	var rep seatprobe.ProbeReport
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
