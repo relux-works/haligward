@@ -20,6 +20,9 @@ pub const MAX_SKILL_DESC_LEN: u32 = 0x0400; // 1024
 pub const MAX_CCJ_SAFE_INT: i64 = 0x001F_FFFF_FFFF_FFFF; // 2^53 - 1
 pub const MIN_CCJ_SAFE_INT: i64 = -0x001F_FFFF_FFFF_FFFF; // -(2^53 - 1)
 
+/// Verdict code carried by every canonical `Admit` verdict.
+pub const VERDICT_ADMIT_CODE: u16 = 0x0000;
+
 pub const HARNESS_ANTIGRAVITY_BIT: u32 = 0x0001;
 pub const HARNESS_CLAUDE_CODE_BIT: u32 = 0x0002;
 pub const HARNESS_CODEX_CLI_BIT: u32 = 0x0004;
@@ -181,6 +184,7 @@ pub enum CoreError {
     // Path & skill errors
     PathEscapeRefused,
     PathInvalidComponent,
+    PathDepthExceeded,
     UnsupportedExecutableSkill,
     HardExcludedSkillPath,
     RequiredSkillFileMissing,

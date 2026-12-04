@@ -1,0 +1,131 @@
+//! Closed harness catalog, disabled-harness zero effect, publication
+//! transactions and legacy reader schema gates (`SPEC-021` `HW-CORE-005`,
+//! `HW-CORE-009`, `HW-CORE-010`; `SPEC-022` `HW-KNOB-006`, `HW-KNOB-008`).
+
+use crate::types::{
+    CoreError, HARNESS_ALL_MASK, HARNESS_ANTIGRAVITY_BIT, HARNESS_CLAUDE_CODE_BIT,
+    HARNESS_CODEX_CLI_BIT, HARNESS_KIMI_CODE_BIT, Harness, LOCK_SCHEMA_V1, LOCK_SCHEMA_V2,
+    LOCK_SCHEMA_V4, LOCK_SCHEMA_V5, LOCK_SCHEMA_V6, MARKER_SCHEMA_V1, MARKER_SCHEMA_V4,
+    MAX_PROVIDER_TIMEOUT_SECS, PublicationPhase,
+};
+
+/// Single bit of a harness in an enabled-harness mask.
+pub fn harness_bit(h: Harness) -> u32 {
+    match h {
+        Harness::Antigravity => HARNESS_ANTIGRAVITY_BIT,
+        Harness::ClaudeCode => HARNESS_CLAUDE_CODE_BIT,
+        Harness::CodexCli => HARNESS_CODEX_CLI_BIT,
+        Harness::KimiCode => HARNESS_KIMI_CODE_BIT,
+    }
+}
+
+/// Closed catalog lookup by stable index `0..=3`; any other index is
+/// `unsupported_harness`.
+pub fn harness_from_index(index: u32) -> Result<Harness, CoreError> {
+    match index {
+        0x0 => Ok(Harness::Antigravity),
+        0x1 => Ok(Harness::ClaudeCode),
+        0x2 => Ok(Harness::CodexCli),
+        0x3 => Ok(Harness::KimiCode),
+        _ => Err(CoreError::UnsupportedHarness),
+    }
+}
+
+fn check_mask_in_catalog(enabled_mask: u32) -> Result<(), CoreError> {
+    if enabled_mask > HARNESS_ALL_MASK {
+        Err(CoreError::UnsupportedHarness)
+    } else {
+        Ok(())
+    }
+}
+
+/// Gate for every filesystem write, probe, credential read or launch on
+/// behalf of a harness: a disabled harness gets zero effects. A mask carrying
+/// bits outside the closed catalog is refused.
+pub fn harness_effect_allowed(enabled_mask: u32, h: Harness) -> Result<(), CoreError> {
+    check_mask_in_catalog(enabled_mask)?;
+    if (enabled_mask & harness_bit(h)) == 0 {
+        Err(CoreError::HarnessDisabled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Starts a publication from an admitted plan whose preimage still matches;
+/// the result is the `Staged` phase.
+pub fn begin_publication(
+    admitted: bool,
+    preimage_matches: bool,
+) -> Result<PublicationPhase, CoreError> {
+    if !admitted {
+        Err(CoreError::PublicationNotAdmitted)
+    } else if !preimage_matches {
+        Err(CoreError::PublicationPreimageMismatch)
+    } else {
+        Ok(PublicationPhase::Staged)
+    }
+}
+
+/// Commits a staged publication after the physical preimage recheck.
+/// Committing an already committed publication is idempotent; `Planned` and
+/// `Recovered` publications cannot be committed.
+pub fn commit_publication(
+    phase: PublicationPhase,
+    preimage_matches: bool,
+) -> Result<PublicationPhase, CoreError> {
+    match phase {
+        PublicationPhase::Staged => {
+            if preimage_matches {
+                Ok(PublicationPhase::Committed)
+            } else {
+                Err(CoreError::PublicationPreimageMismatch)
+            }
+        }
+        PublicationPhase::Committed => Ok(PublicationPhase::Committed),
+        PublicationPhase::Planned | PublicationPhase::Recovered => {
+            Err(CoreError::PublicationNotAdmitted)
+        }
+    }
+}
+
+/// Crash recovery of the rename journal: a committed publication stays
+/// committed (roll forward); every other phase rolls back to `Recovered`.
+/// Recovery is idempotent and never fabricates a commit.
+pub fn recover_publication(phase: PublicationPhase) -> PublicationPhase {
+    match phase {
+        PublicationPhase::Committed => PublicationPhase::Committed,
+        PublicationPhase::Planned | PublicationPhase::Staged | PublicationPhase::Recovered => {
+            PublicationPhase::Recovered
+        }
+    }
+}
+
+/// Legacy `context-lock` readers: schemas `{1, 2, 4, 5, 6}`.
+pub fn lock_schema_readable(schema: u16) -> Result<(), CoreError> {
+    if schema == LOCK_SCHEMA_V1
+        || schema == LOCK_SCHEMA_V2
+        || schema == LOCK_SCHEMA_V4
+        || schema == LOCK_SCHEMA_V5
+        || schema == LOCK_SCHEMA_V6
+    {
+        Ok(())
+    } else {
+        Err(CoreError::UnsupportedLockSchema)
+    }
+}
+
+/// Legacy `.agent-environment` marker readers: schemas `{1, 2, 3, 4}`.
+pub fn marker_schema_readable(schema: u16) -> Result<(), CoreError> {
+    match schema {
+        MARKER_SCHEMA_V1..=MARKER_SCHEMA_V4 => Ok(()),
+        _ => Err(CoreError::UnsupportedMarkerSchema),
+    }
+}
+
+/// Provider timeouts are bounded to `1..=300` seconds.
+pub fn validate_provider_timeout(secs: u32) -> Result<(), CoreError> {
+    match secs {
+        1..=MAX_PROVIDER_TIMEOUT_SECS => Ok(()),
+        _ => Err(CoreError::ProviderTimeoutOutOfBounds),
+    }
+}
