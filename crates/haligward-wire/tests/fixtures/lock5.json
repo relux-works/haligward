@@ -1,0 +1,101 @@
+{
+  "schema_version": 5,
+  "hash_version": 2,
+  "root": "sample-profile",
+  "members": [
+    {
+      "kind": "context",
+      "name": "sample-profile",
+      "source": "github.com/example/profile",
+      "commit": "1111111111111111111111111111111111111111",
+      "version": "1.0.0",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+    },
+    {
+      "kind": "skill",
+      "name": "helper",
+      "source": "github.com/example/helper",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+        "memory"
+      ],
+      "overlay": false
+    },
+    {
+      "kind": "skill",
+      "name": "memory",
+      "source": "github.com/example/memory",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+        "sample-profile"
+      ],
+      "overlay": false
+    }
+  ],
+  "codex_settings": {},
+  "codex_settings_contributions": [],
+  "precedence": {
+    "winner": "higher-weight",
+    "placement": "winner-last"
+  },
+  "skill_plan": {
+    "schema_version": 1,
+    "nodes": [
+      {
+        "kind": "skill",
+        "name": "helper",
+        "source": "github.com/example/helper",
+        "commit": "1111111111111111111111111111111111111111",
+        "directory": ".",
+        "hash_version": 2,
+        "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "skill",
+        "name": "memory",
+        "source": "github.com/example/memory",
+        "commit": "1111111111111111111111111111111111111111",
+        "directory": ".",
+        "hash_version": 2,
+        "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "edges": [
+      {
+        "consumer": {
+          "kind": "context",
+          "name": "sample-profile"
+        },
+        "provider": "memory",
+        "ref": {
+          "kind": "revision",
+          "value": "1111111111111111111111111111111111111111"
+        },
+        "mode": "runtime",
+        "commands": [
+          "memory"
+        ]
+      },
+      {
+        "consumer": {
+          "kind": "skill",
+          "name": "memory"
+        },
+        "provider": "helper",
+        "ref": {
+          "kind": "revision",
+          "value": "1111111111111111111111111111111111111111"
+        },
+        "mode": "context"
+      }
+    ],
+    "direct_constraints": []
+  },
+  "skill_plan_sha256": "sha256:6dc77f7c3464e7c41bce08b6c6a3eb5e4373081ec099eafe47b00067908ff076"
+}

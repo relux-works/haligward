@@ -1,0 +1,321 @@
+//! Pinned external DTOs; no provider execution or ambient environment access.
+use crate::{Result, WireError, ident::HarnessExt, json_ccj};
+use haligward_core::types::Harness;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+pub const RUNTIME_PROVIDER_PROTOCOL: &str = "runtime-provider/v1";
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchSpec {
+    pub version: String,
+    pub seat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    pub harness: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspaces: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeSnapshot {
+    pub version: String,
+    pub seat: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_status: Option<i64>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchCompileRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<LaunchSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#continue: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner_mode: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchCompileResult {
+    pub protocol: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    pub system: String,
+    pub binary: String,
+    pub argv: Option<Vec<String>>,
+    pub env: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_overlay: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionWindow {
+    pub system: String,
+    pub current_release: String,
+    pub min_window_release: String,
+    pub feature_floor_release: String,
+    pub max_release_exclusive: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriftFinding {
+    pub code: String,
+    pub severity: Severity,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessReport {
+    pub system: String,
+    pub installed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_release: Option<String>,
+    pub window: VersionWindow,
+    pub status: Severity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_flags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_subcommands: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_flags: Option<Vec<String>>,
+    pub findings: Option<Vec<DriftFinding>>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriftReport {
+    pub checked_at: String,
+    pub healthy: bool,
+    pub error_count: i64,
+    pub warn_count: i64,
+    pub harnesses: Option<Vec<HarnessReport>>,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderEntry {
+    pub executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Ok,
+    Warn,
+    Error,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeOutput {
+    pub executable: String,
+    pub exit_code: i64,
+    pub stdout: String,
+    pub stderr: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomePlanRequest {
+    pub harness: String,
+    pub op: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_output: Option<ProbeOutput>,
+}
+/// Result is operation-specific provider-owned layout data, retained verbatim.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomePlanResult {
+    pub protocol: String,
+    pub harness: String,
+    pub op: String,
+    pub result: Value,
+}
+impl ProviderEntry {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+    pub fn effective_timeout_seconds(&self) -> i64 {
+        self.timeout_seconds.unwrap_or(30)
+    }
+    pub fn validate(&self) -> Result<()> {
+        let e = &self.executable;
+        if e.is_empty()
+            || e.trim() != e
+            || e.chars().count() > 512
+            || e.chars().any(|c| c.is_control() || ";&|`$<>\"'*?[]{}()!".contains(c))
+            || e.split('/').any(|s| s == "..")
+        {
+            return Err(WireError::InvalidProviderExecutable);
+        }
+        if !(1..=300).contains(&self.effective_timeout_seconds()) {
+            return Err(WireError::ProviderTimeoutOutOfBounds);
+        }
+        if let Some(args) = &self.args
+            && (args.len() > 64 || args.iter().any(|a| a.contains('\0')))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        if let Some(env) = &self.env
+            && (env.len() > 64
+                || env.iter().any(|(k, v)| k.is_empty() || k.contains(['=', '\0', '\r', '\n']) || v.contains('\0')))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        Ok(())
+    }
+}
+fn seat_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && !s.contains("..")
+        && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+impl LaunchSpec {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let value: Self = json_ccj::decode(bytes)?;
+        value.validate()?;
+        Ok(value)
+    }
+    pub fn validate(&self) -> Result<()> {
+        if self.version != "launch-spec/v1" {
+            return Err(WireError::UnsupportedSchemaVersion);
+        }
+        Harness::parse(&self.harness)?;
+        if !seat_name(&self.seat) || self.supervisor.as_ref().is_some_and(|s| !seat_name(s)) {
+            return Err(WireError::InvalidKnobValue);
+        }
+        if self.permissions.as_deref().is_some_and(|s| !["", "native", "yolo"].contains(&s))
+            || self.backend.as_deref().is_some_and(|s| !["", "native", "tmux"].contains(&s))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        for s in [&self.model, &self.effort, &self.resume].into_iter().flatten() {
+            if s.contains(['\r', '\n', '\0']) {
+                return Err(WireError::InvalidKnobValue);
+            }
+        }
+        Ok(())
+    }
+}
+impl RuntimeSnapshot {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let value: Self = json_ccj::decode(bytes)?;
+        if value.version != "seat-runtime/v1" {
+            return Err(WireError::UnsupportedSchemaVersion);
+        }
+        if !seat_name(&value.seat) {
+            return Err(WireError::InvalidKnobValue);
+        }
+        if let Some(s) = &value.started_at
+            && !s.is_empty()
+        {
+            time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| WireError::InvalidKnobValue)?;
+        }
+        Ok(value)
+    }
+}
+impl LaunchCompileResult {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let value: Self = json_ccj::decode(bytes)?;
+        if value.protocol != RUNTIME_PROVIDER_PROTOCOL || value.binary.is_empty() {
+            return Err(WireError::ProviderInvalidResponse);
+        }
+        Harness::parse(&value.system)?;
+        Ok(value)
+    }
+}
+
+impl HomePlanResult {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let value: Self = json_ccj::decode(bytes)?;
+        if value.protocol != RUNTIME_PROVIDER_PROTOCOL {
+            return Err(WireError::ProviderInvalidResponse);
+        }
+        Harness::parse(&value.harness)?;
+        let fields = match value.op.as_str() {
+            "home" => "environment!:s paths!:l parent_valued!:b",
+            "skills" => "paths!:l ignores!:l scope!:s native_discovery!:b mirror!:b",
+            "mcp" => "paths!:l format!:s inspect!:b write!:b requires_trust!:b",
+            "instructions" => "paths!:l form!:s",
+            "parse_release_probe" => "version!:s",
+            "release_probe" => "executable!:s arguments:l timeout_ms!:n environment:o",
+            "managed_spec" => {
+                crate::config::object(&value.result)?;
+                return Ok(value);
+            }
+            _ => return Err(WireError::ProviderInvalidResponse),
+        };
+        crate::config::shape(&value.result, fields)?;
+        Ok(value)
+    }
+}
