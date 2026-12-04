@@ -868,10 +868,20 @@ pub enum QuickValidateExit {
     Usage = 2,
     Unavailable = 3,
 }
+fn is_yaml_non_string_plain_scalar(v: &str) -> bool {
+    matches!(
+        v,
+        "true" | "false" | "True" | "False" | "TRUE" | "FALSE" | "null" | "Null" | "NULL" | "~"
+    ) || v.starts_with('[')
+        || v.starts_with('{')
+        || v.parse::<i64>().is_ok()
+        || v.parse::<f64>().is_ok()
+}
+
 /// Bounded zero-dep YAML frontmatter parser for `codex-quick-validate-v1`
 /// (avoids unmaintained `serde_yaml` / RUSTSEC-2024-0320).
-fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, String>> {
-    let mut map = BTreeMap::new();
+fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, Option<String>>> {
+    let mut map: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut active_key: Option<String> = None;
     for raw in yaml.lines() {
         let trimmed = raw.trim();
@@ -880,7 +890,7 @@ fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, String>> {
         }
         if raw.starts_with(' ') || raw.starts_with('\t') {
             let key = active_key.as_deref()?;
-            if let Some(val) = map.get_mut(key) {
+            if let Some(Some(val)) = map.get_mut(key) {
                 if !val.is_empty() {
                     val.push(' ');
                 }
@@ -895,13 +905,15 @@ fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, String>> {
         }
         let v_trim = rest.trim();
         let value = if v_trim.starts_with('"') && v_trim.ends_with('"') && v_trim.len() >= 2 {
-            serde_json::from_str::<String>(v_trim).ok()?
+            Some(serde_json::from_str::<String>(v_trim).ok()?)
         } else if let Some(inner) = v_trim.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-            inner.replace("''", "'")
+            Some(inner.replace("''", "'"))
         } else if matches!(v_trim, "|" | ">" | "|-" | ">-") {
-            String::new()
+            Some(String::new())
+        } else if v_trim.is_empty() || is_yaml_non_string_plain_scalar(v_trim) {
+            None
         } else {
-            v_trim.to_owned()
+            Some(v_trim.to_owned())
         };
         map.insert(key.to_owned(), value);
         active_key = Some(key.to_owned());
@@ -928,8 +940,8 @@ pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
                 return None;
             }
         }
-        let name = map.get("name")?.as_str();
-        let desc = map.get("description")?.as_str();
+        let name = map.get("name")?.as_deref()?;
+        let desc = map.get("description")?.as_deref()?;
         if name.is_empty()
             || name.len() > 64
             || name.starts_with('-')
