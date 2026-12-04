@@ -2,3 +2,11 @@
 //! hashed gitops repo cache, 4-harness managed-home materializer, fail-closed `providers.*` runner,
 //! and shared `agentapi` engine (`SPEC-021`, `SPEC-022`).
 #![forbid(unsafe_code)]
+
+pub mod agentapi;
+pub mod config_store;
+pub mod error;
+pub mod fs_safe;
+pub mod providers;
+
+pub use error::{Result, ShellError};
