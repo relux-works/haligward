@@ -3,19 +3,19 @@
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
   "project_slug": "haligward",
   "project_name": "Haligward",
-  "board_seq": 804,
+  "board_seq": 806,
   "stats": {
-    "total_nodes": 29,
+    "total_nodes": 30,
     "by_type": {
       "axiom": 1,
       "conformance": 11,
       "registry": 1,
-      "spec": 16
+      "spec": 17
     },
     "by_state": {
-      "accepted": 29
+      "accepted": 30
     },
-    "support_edges": 58
+    "support_edges": 61
   },
   "nodes": [
     {
@@ -221,6 +221,18 @@
       "rev_id": "rev_unocmod22m76u3cvjst47xmzqy",
       "depth": 1,
       "file": "specs/SPEC-021.md"
+    },
+    {
+      "key": "SPEC-022",
+      "entity_id": "ent_qjijunlmr2bigsvh5o3ulc5euy",
+      "type": "spec",
+      "title": "SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening \u0026 Bounded AgentQuery Subset (HW-KNOB-001..010)",
+      "state": "accepted",
+      "support_state": "supported",
+      "rev_no": 1,
+      "rev_id": "rev_5e3njxoymgmapayci6gyw5ok7i",
+      "depth": 3,
+      "file": "specs/SPEC-022.md"
     },
     {
       "key": "REG-001",
@@ -449,6 +461,11 @@
       "kind": "supports"
     },
     {
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-022",
+      "kind": "supports"
+    },
+    {
       "source": "REG-001",
       "target": "CONF-001",
       "kind": "supports"
@@ -584,6 +601,11 @@
       "kind": "supports"
     },
     {
+      "source": "SPEC-011",
+      "target": "SPEC-022",
+      "kind": "supports"
+    },
+    {
       "source": "SPEC-012",
       "target": "CONF-006",
       "kind": "supports"
@@ -656,6 +678,11 @@
     {
       "source": "SPEC-020",
       "target": "REG-001",
+      "kind": "supports"
+    },
+    {
+      "source": "SPEC-021",
+      "target": "SPEC-022",
       "kind": "supports"
     }
   ]

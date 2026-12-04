@@ -2,7 +2,7 @@
 
 > **Key:** `SPEC-011` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r3` (`rev_awrvvrj3vgfuacb7cvtvjhl2dq`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-007](./SPEC-007.md)
-> **Supports:** [CONF-005](./CONF-005.md)
+> **Supports:** [CONF-005](./CONF-005.md), [SPEC-022](./SPEC-022.md)
 
 # SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009)
 ## 1. Abstract, Scope & Non-Goals
