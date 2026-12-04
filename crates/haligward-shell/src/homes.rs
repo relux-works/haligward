@@ -1,6 +1,6 @@
 //! Closed-catalog managed homes. Disabled harnesses are gated before path I/O.
 #![forbid(unsafe_code)]
-use crate::profiles::{ProfileError, atomic_write, read_file, reject_symlinks};
+use crate::profiles::{ProfileError, atomic_write, private_dir, read_file, reject_symlinks};
 use haligward_core::{self as core, CoreError, Harness};
 use haligward_wire::{
     context::{ContextLock, EnvMarker},
@@ -8,9 +8,14 @@ use haligward_wire::{
     json_ccj::{self, sha256_hex, tree_hash},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
-pub const CATALOG: [Harness; 4] = [Harness::Antigravity, Harness::ClaudeCode, Harness::CodexCli, Harness::KimiCode];
+pub const CATALOG: [Harness; 4] =
+    [Harness::Antigravity, Harness::ClaudeCode, Harness::CodexCli, Harness::KimiCode];
 pub type ManagedSkills = BTreeMap<String, BTreeMap<String, Vec<u8>>>;
 #[derive(Debug, Clone, Default)]
 pub struct HomeMaterializeReport {
@@ -92,25 +97,85 @@ fn surface(paths: Vec<String>, hash: String, root: bool) -> Value {
         json!({"paths":paths,"content_sha256":hash,"copies":[]})
     }
 }
-fn claude_exclusions(env_root: &Path) -> Vec<String> {
-    let literal = |path: &Path| {
-        path.to_string_lossy()
-            .chars()
-            .map(|c| if "*?[]{}()!+@".contains(c) { format!("[{c}]") } else { c.to_string() })
-            .collect::<String>()
-    };
-    let mut paths: Vec<_> = env_root.ancestors().map(|p| literal(&p.join("CLAUDE.md"))).collect();
-    if let Some(home) = std::env::var_os("HOME") {
-        let native = std::path::PathBuf::from(home).join(".claude");
-        paths.push(literal(&native.join("CLAUDE.md")));
-        paths.push(format!("{}/**", literal(&native.join("rules"))));
+fn claude_exclusions() -> Vec<String> {
+    // Paths are relative to the final managed home, never staging ancestors or
+    // ambient HOME. Explicit relative parents do not match project-local memory.
+    [
+        "../CLAUDE.md",
+        "../../CLAUDE.md",
+        "../../../CLAUDE.md",
+        "../../../../CLAUDE.md",
+        "../../../../.claude/CLAUDE.md",
+        "../../../../.claude/rules/**",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+fn marker_version(marker: &EnvMarker) -> Result<u16, ProfileError> {
+    let version = u16::try_from(
+        marker.raw().get("version").and_then(Value::as_u64).ok_or(ProfileError::Invalid("marker version"))?,
+    )
+    .map_err(|_| ProfileError::Invalid("marker version overflow"))?;
+    core::marker_schema_readable(version)?;
+    Ok(version)
+}
+/// Validate the LIVE marker and skills root before staging. Legacy markers that
+/// name the whole skills root get their admitted entries from the installed lock.
+pub(crate) fn managed_paths(
+    home: &Path,
+    h: Harness,
+    legacy_skills: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, ProfileError> {
+    reject_symlinks(home)?;
+    let (context, skills) = layout(h);
+    let skill_root = home.join(skills);
+    reject_symlinks(&skill_root)?;
+    if skill_root.try_exists()? && !skill_root.is_dir() {
+        return Err(ProfileError::Invalid("skills root is not a directory"));
     }
-    // Profile publication changes the staging parent, so include the final
-    // profile ancestors without excluding the managed claude_code/CLAUDE.md.
-    paths.extend(["**/environments/CLAUDE.md".into(), "**/environments/*/CLAUDE.md".into()]);
-    paths.sort();
-    paths.dedup();
-    paths
+    let marker_path = home.join(".agent-environment.json");
+    reject_symlinks(&marker_path)?;
+    let mut paths = BTreeSet::new();
+    if !marker_path.try_exists()? {
+        return Ok(paths);
+    }
+    let marker = EnvMarker::parse(&read_file(&marker_path)?)?;
+    marker_version(&marker)?;
+    paths.insert(".agent-environment.json".into());
+    for (kind, surface) in marker
+        .raw()
+        .get("surfaces")
+        .and_then(Value::as_object)
+        .ok_or(ProfileError::Invalid("marker surfaces"))?
+    {
+        for path in
+            surface.get("paths").and_then(Value::as_array).ok_or(ProfileError::Invalid("marker paths"))?
+        {
+            let path = path.as_str().ok_or(ProfileError::Invalid("marker path"))?;
+            RepoRelPath::parse(path)?;
+            if kind == "skills" {
+                if path == skills {
+                    paths.extend(legacy_skills.iter().map(|name| format!("{skills}/{name}")));
+                } else {
+                    let alias = path
+                        .strip_prefix(&format!("{skills}/"))
+                        .ok_or(ProfileError::Invalid("managed skills path"))?;
+                    ProfileId::parse(alias)?;
+                    paths.insert(path.into());
+                }
+            } else if kind == "root-context"
+                && (path == context
+                    || matches!(h, Harness::ClaudeCode)
+                        && ["settings.json", ".claudememory.json"].contains(&path))
+            {
+                paths.insert(path.into());
+            } else {
+                return Err(ProfileError::Invalid("unrecognized managed surface"));
+            }
+        }
+    }
+    Ok(paths)
 }
 /// Credential selectors describe authority; they never cause ambient credential reads.
 /// This writer creates inert contexts and skills only, without provisioning credentials.
@@ -139,15 +204,8 @@ pub fn materialize_managed_homes(
             return Err(CoreError::CredentialAuthorityUnsupported.into());
         }
         let (context_path, skills_path) = layout(h);
-        // A legacy marker must be readable before replacing its managed surfaces.
+        managed_paths(&home, h, &BTreeSet::new())?;
         let marker_path = home.join(".agent-environment.json");
-        if marker_path.try_exists()? {
-            let marker = EnvMarker::parse(&read_file(&marker_path)?)?;
-            core::marker_schema_readable(
-                marker.raw().get("version").and_then(Value::as_u64).ok_or(ProfileError::Invalid("marker version"))?
-                    as u16,
-            )?;
-        }
         atomic_write(&home.join(context_path), root_context_md)?;
         let mut skill_files = BTreeMap::new();
         for (skill, files) in skills {
@@ -157,13 +215,8 @@ pub fn materialize_managed_homes(
                 skill_files.insert(format!("{skill}/{path}"), bytes.clone());
             }
         }
-        // Replace precisely the admitted skills surface to remove obsolete skills.
         let skill_root = home.join(skills_path);
-        reject_symlinks(&skill_root)?;
-        if skill_root.try_exists()? {
-            fs::remove_dir_all(&skill_root)?;
-        }
-        fs::create_dir_all(&skill_root)?;
+        private_dir(&skill_root)?;
         for (path, bytes) in &skill_files {
             atomic_write(&skill_root.join(path), bytes)?;
         }
@@ -171,13 +224,18 @@ pub fn materialize_managed_homes(
         for manifest in lock.skill_integrity.iter().flatten().filter_map(|entry| entry.get("manifest")) {
             use std::os::unix::fs::PermissionsExt;
             let name = manifest.get("name").and_then(Value::as_str).ok_or(CoreError::EvidenceUnavailable)?;
-            for file in manifest.get("files").and_then(Value::as_array).ok_or(CoreError::EvidenceUnavailable)? {
+            for file in
+                manifest.get("files").and_then(Value::as_array).ok_or(CoreError::EvidenceUnavailable)?
+            {
                 let path = file.get("path").and_then(Value::as_str).ok_or(CoreError::EvidenceUnavailable)?;
                 let path = skill_root.join(name).join(path);
                 reject_symlinks(&path)?;
                 let executable =
                     file.get("executable").and_then(Value::as_bool).ok_or(CoreError::EvidenceUnavailable)?;
-                fs::set_permissions(path, fs::Permissions::from_mode(if executable { 0o700 } else { 0o600 }))?;
+                fs::set_permissions(
+                    path,
+                    fs::Permissions::from_mode(if executable { 0o700 } else { 0o600 }),
+                )?;
             }
         }
         if matches!(h, Harness::ClaudeCode) {
@@ -186,7 +244,7 @@ pub fn materialize_managed_homes(
             atomic_write(
                 &home.join("settings.json"),
                 &json_ccj::canonical(
-                    &json!({"claudeMdExcludes":claude_exclusions(env_root),"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}),
+                    &json!({"claudeMdExcludes":claude_exclusions(),"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}),
                 )?,
             )?;
             atomic_write(
@@ -204,7 +262,14 @@ pub fn materialize_managed_homes(
         }
         let mut surfaces = serde_json::Map::new();
         surfaces.insert("root-context".into(), surface(context_paths, tree_hash(&context_files, 2)?, true));
-        surfaces.insert("skills".into(), surface(vec![skills_path.into()], tree_hash(&skill_files, 2)?, false));
+        surfaces.insert(
+            "skills".into(),
+            surface(
+                skills.keys().map(|name| format!("{skills_path}/{name}")).collect(),
+                tree_hash(&skill_files, 2)?,
+                false,
+            ),
+        );
         let root = lock
             .members
             .iter()
@@ -238,26 +303,31 @@ pub fn materialize_managed_homes(
         });
         let marker = EnvMarker::parse(&json_ccj::canonical(&marker)?)?;
         atomic_write(&marker_path, &marker.write_v4()?)?;
-        report.homes.push(HomeInspection { harness: name.into(), marker_version: Some(4), drift: Vec::new() });
+        report.homes.push(HomeInspection {
+            harness: name.into(),
+            marker_version: Some(4),
+            drift: Vec::new(),
+        });
     }
     Ok(report)
 }
 /// Marker parse, missing files, extra skill files, modified content and symlinks
 /// become drift findings. Disabled homes are never probed, including markers.
-pub fn inspect_managed_homes(env_root: &Path, enabled_mask: u32) -> Result<HomeMaterializeReport, ProfileError> {
+pub fn inspect_managed_homes(
+    env_root: &Path,
+    enabled_mask: u32,
+) -> Result<HomeMaterializeReport, ProfileError> {
     let mut report = HomeMaterializeReport::default();
     for h in CATALOG {
         if !enabled(enabled_mask, h)? {
             continue;
         }
-        let mut inspection = HomeInspection { harness: h.canonical().into(), marker_version: None, drift: Vec::new() };
+        let mut inspection =
+            HomeInspection { harness: h.canonical().into(), marker_version: None, drift: Vec::new() };
         let home = env_root.join(h.canonical());
         let result = (|| {
             let marker = EnvMarker::parse(&read_file(&home.join(".agent-environment.json"))?)?;
-            let version =
-                marker.raw().get("version").and_then(Value::as_u64).ok_or(ProfileError::Invalid("marker version"))?
-                    as u16;
-            core::marker_schema_readable(version)?;
+            let version = marker_version(&marker)?;
             inspection.marker_version = Some(version);
             let hash_version = if version < 3 { 1 } else { 2 };
             for (surface, value) in marker
@@ -267,8 +337,10 @@ pub fn inspect_managed_homes(env_root: &Path, enabled_mask: u32) -> Result<HomeM
                 .ok_or(ProfileError::Invalid("marker surfaces"))?
             {
                 let mut files = BTreeMap::new();
-                for path in
-                    value.get("paths").and_then(Value::as_array).ok_or(ProfileError::Invalid("surface paths"))?
+                for path in value
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .ok_or(ProfileError::Invalid("surface paths"))?
                 {
                     let path = path.as_str().ok_or(ProfileError::Invalid("surface path"))?;
                     RepoRelPath::parse(path)?;
@@ -276,6 +348,19 @@ pub fn inspect_managed_homes(env_root: &Path, enabled_mask: u32) -> Result<HomeM
                     reject_symlinks(&target)?;
                     if target.is_dir() {
                         for (relative, bytes) in read_surface_tree(&target)? {
+                            let relative = if surface == "skills" {
+                                let (_, skills) = layout(h);
+                                if path == skills {
+                                    relative
+                                } else {
+                                    let alias = path
+                                        .strip_prefix(&format!("{skills}/"))
+                                        .ok_or(ProfileError::Invalid("skills surface"))?;
+                                    format!("{alias}/{relative}")
+                                }
+                            } else {
+                                relative
+                            };
                             if files.insert(relative, bytes).is_some() {
                                 return Err(ProfileError::Invalid("overlapping surface paths"));
                             }
