@@ -607,8 +607,8 @@ inductive types.KnobKind where
 /-- [haligward_core::knob::knob_min_schema]:
     Source: 'src/knob.rs', lines 14:0-35:1
     Visibility: public -/
-def knob.knob_min_schema (knob : types.KnobKind) : Result Std.U16 := do
-  match knob with
+def knob.knob_min_schema (kind : types.KnobKind) : Result Std.U16 := do
+  match kind with
   | types.KnobKind.SourceSignersAll => ok types.SCHEMA_V2
   | types.KnobKind.SourceSignersFor => ok types.SCHEMA_V2
   | types.KnobKind.RequireSourceSigners => ok types.SCHEMA_V2
@@ -686,14 +686,14 @@ def knob.schema_max (a : Std.U16) (b : Std.U16) : Result Std.U16 := do
     Source: 'src/knob.rs', lines 61:0-64:1
     Visibility: public -/
 def knob.promote_schema_monotone
-  (current : Std.U16) (knob : types.KnobKind) :
+  (current : Std.U16) (kind : types.KnobKind) :
   Result (core.result.Result Std.U16 types.CoreError)
   := do
   let r ← knob.check_supported_schema current
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    let i ← knob.knob_min_schema knob
+    let i ← knob.knob_min_schema kind
     let i1 ← knob.schema_max current i
     ok (core.result.Result.Ok i1)
   | core.ops.control_flow.ControlFlow.Break residual =>
@@ -759,7 +759,7 @@ def knob.validate_isolation_profile_sel
     Source: 'src/knob.rs', lines 105:0-113:1
     Visibility: public -/
 def knob.validate_knob_edit
-  (knob : types.KnobKind) (current_schema : Std.U16) (locked : Bool)
+  (kind : types.KnobKind) (current_schema : Std.U16) (locked : Bool)
   (_dry_run : Bool) :
   Result (core.result.Result Std.U16 types.CoreError)
   := do
@@ -767,7 +767,7 @@ def knob.validate_knob_edit
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    knob.promote_schema_monotone current_schema knob
+    knob.promote_schema_monotone current_schema kind
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Std.U16 (core.convert.FromSame types.CoreError) residual

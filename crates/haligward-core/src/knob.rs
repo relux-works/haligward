@@ -11,8 +11,8 @@ use crate::types::{
 ///
 /// `v1` top-level fields, `v2` environments knobs, `v5` credential store,
 /// runtimes and providers, `v11` startup verification carrier.
-pub fn knob_min_schema(knob: KnobKind) -> u16 {
-    match knob {
+pub fn knob_min_schema(kind: KnobKind) -> u16 {
+    match kind {
         KnobKind::CurrentProfile => SCHEMA_V1,
         KnobKind::SourceSignersAll
         | KnobKind::SourceSignersFor
@@ -58,9 +58,9 @@ fn schema_max(a: u16, b: u16) -> u16 {
 }
 
 /// `schema' = max(schema, knob.min_schema())`; never demotes (`B2`).
-pub fn promote_schema_monotone(current: u16, knob: KnobKind) -> Result<u16, CoreError> {
+pub fn promote_schema_monotone(current: u16, kind: KnobKind) -> Result<u16, CoreError> {
     check_supported_schema(current)?;
-    Ok(schema_max(current, knob_min_schema(knob)))
+    Ok(schema_max(current, knob_min_schema(kind)))
 }
 
 /// System policy files accept the full supported schema set, including `v12`
@@ -103,11 +103,11 @@ fn check_not_locked(locked: bool) -> Result<(), CoreError> {
 /// same validation as an apply and only the durable write is skipped by the
 /// shell (`B7`).
 pub fn validate_knob_edit(
-    knob: KnobKind,
+    kind: KnobKind,
     current_schema: u16,
     locked: bool,
     _dry_run: bool,
 ) -> Result<u16, CoreError> {
     check_not_locked(locked)?;
-    promote_schema_monotone(current_schema, knob)
+    promote_schema_monotone(current_schema, kind)
 }
