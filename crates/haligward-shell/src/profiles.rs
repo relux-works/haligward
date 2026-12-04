@@ -1227,6 +1227,8 @@ impl ProfileManager {
         let preimages = self.preimages(&targets)?;
         private_dir(&self.home.join(".publication"))?;
         self.publish(name, metadata.enabled_mask, targets, preimages)?;
+        let _ = fs::remove_dir(self.home.join("profiles").join(name));
+        let _ = sync_dir(&self.home.join("profiles"));
         Ok(())
     }
     pub fn compose_profile(&self, name: &str) -> Result<Vec<u8>, ProfileError> {
