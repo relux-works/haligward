@@ -1734,3 +1734,305 @@ fn doctor_handles_migrated_session_host_symlink_and_refuses_escape() -> Result {
     );
     Ok(())
 }
+
+// Claim (BUG-007): profile install supports Go flags (--directory/--as/--revision/--replace/--resolve/--use)
+// with schema_version 2 + same-repo composition, profile sync reads legacy Go source.json without mutating
+// legacy tiers, subcommand --help works without hijacking value flags, and errors include secret-free detail.
+#[test]
+fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_checks() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["antigravity", "claude_code", "codex_cli"])?;
+    let repo = f.root.join("repo");
+    fs::create_dir_all(repo.join("roles/writer/context"))?;
+    fs::create_dir_all(repo.join("roles/writer-tech/context"))?;
+    fs::create_dir_all(repo.join("layers/discipline/context"))?;
+    fs::create_dir_all(repo.join("capabilities/writer/context"))?;
+    fs::create_dir_all(repo.join("capabilities/voice/context"))?;
+    fs::write(
+        repo.join("roles/writer/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-writer",
+            "version": "1.3.0",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": {
+                    "ap-layer-discipline": { "directory": "layers/discipline", "weight": 10 },
+                    "ap-cap-writer": { "directory": "capabilities/writer", "weight": 50 }
+                }
+            }
+        }))?,
+    )?;
+    fs::write(repo.join("roles/writer/context/ROLE.md"), "Writer role.\n")?;
+    fs::write(
+        repo.join("roles/writer-tech/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-writer-tech",
+            "version": "1.1.0",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": {
+                    "ap-layer-discipline": { "directory": "layers/discipline", "weight": 10 },
+                    "ap-cap-writer": { "directory": "capabilities/writer", "weight": 50 },
+                    "ap-cap-voice": { "directory": "capabilities/voice", "weight": 60 }
+                }
+            }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("roles/writer-tech/context/ROLE.md"),
+        "Tech writer role.\n",
+    )?;
+    fs::write(
+        repo.join("layers/discipline/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-layer-discipline",
+            "version": "0.1.6",
+            "context": { "modules": [{ "path": "RULES.md" }] },
+            "requires": {}
+        }))?,
+    )?;
+    fs::write(
+        repo.join("layers/discipline/context/RULES.md"),
+        "Execution rules.\n",
+    )?;
+    fs::write(
+        repo.join("capabilities/writer/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-cap-writer",
+            "version": "1.3.0",
+            "context": { "modules": [{ "path": "CORE.md" }] }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("capabilities/writer/context/CORE.md"),
+        "Core writer.\n",
+    )?;
+    fs::write(
+        repo.join("capabilities/voice/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-cap-voice",
+            "version": "1.1.0",
+            "context": { "modules": [{ "path": "CORE.md" }] }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("capabilities/voice/context/CORE.md"),
+        "Voice mixin.\n",
+    )?;
+    f.git(&["add", "."])?;
+    f.git(&["commit", "-q", "-m", "signed writer profiles"])?;
+    let rev = f.git(&["rev-parse", "HEAD"])?;
+
+    // Subcommand --help works cleanly even with empty env (no HOME/config), returning exit 0.
+    for args in [
+        vec!["profile", "--help"],
+        vec!["profile", "install", "--help"],
+        vec!["profile", "install", "-h"],
+        vec!["profile", "sync", "--help"],
+        vec!["doctor", "--help"],
+        vec!["help", "profile", "install"],
+    ] {
+        let out = Command::new(BINARY).env_clear().args(&args).output()?;
+        assert!(
+            out.status.success(),
+            "{args:?} stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8(out.stdout)?.contains("Usage: haligward"),
+            "{args:?} missing usage"
+        );
+    }
+
+    // Positive 1: exact Go flag sequence (--directory --as --revision --replace --resolve) succeeds.
+    let installed = f.ok(&[
+        "profile",
+        "install",
+        utf8(&repo)?,
+        "--directory",
+        "roles/writer",
+        "--as",
+        "writer",
+        "--revision",
+        &rev,
+        "--replace",
+        "--resolve",
+    ])?;
+    assert_eq!(installed.get("name"), Some(&json!("writer")));
+    assert_eq!(installed.get("root"), Some(&json!("ap-role-writer")));
+    assert_eq!(installed.get("resolved"), Some(&json!(true)));
+    assert_eq!(
+        installed.get("emitted_order"),
+        Some(&json!([
+            "ap-role-writer",
+            "ap-layer-discipline",
+            "ap-cap-writer"
+        ]))
+    );
+    assert_eq!(
+        installed
+            .get("homes")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(3)
+    );
+
+    // Positive 2: writer-tech with 4-member same-repo composition + --use activates cleanly.
+    let tech = f.ok(&[
+        "profile",
+        "install",
+        utf8(&repo)?,
+        "--directory",
+        "roles/writer-tech",
+        "--as",
+        "writer-tech",
+        "--revision",
+        &rev,
+        "--replace",
+        "--resolve",
+        "--use",
+    ])?;
+    assert_eq!(tech.get("name"), Some(&json!("writer-tech")));
+    assert_eq!(tech.get("root"), Some(&json!("ap-role-writer-tech")));
+    assert_eq!(tech.get("activated"), Some(&json!(true)));
+
+    // Positive 3: legacy Go .archon/profiles/legacy-writer (source.json + lock.json, NO metadata.json)
+    // supports profile status, profile graph, and profile sync without mutating .archon.
+    let legacy_root = f.home().join(".archon");
+    let legacy_prof = legacy_root.join("profiles/legacy-writer");
+    fs::create_dir_all(&legacy_prof)?;
+    fs::copy(
+        f.state().join("profiles/writer/lock.json"),
+        legacy_prof.join("lock.json"),
+    )?;
+    fs::write(
+        legacy_prof.join("source.json"),
+        serde_json::to_vec(&json!({
+            "kind": "path",
+            "path": utf8(&repo)?,
+            "directory": "roles/writer",
+            "requirement": {}
+        }))?,
+    )?;
+    let before_legacy = tree_snapshot(&legacy_root)?;
+    assert_eq!(
+        f.ok(&["profile", "graph", "legacy-writer"])?
+            .pointer("/scope/profile"),
+        Some(&json!("legacy-writer"))
+    );
+    let synced = f.ok(&[
+        "profile",
+        "sync",
+        "legacy-writer",
+        "--revision",
+        &rev,
+        "--resolve",
+    ])?;
+    assert_eq!(synced.get("name"), Some(&json!("legacy-writer")));
+    assert_eq!(synced.get("root"), Some(&json!("ap-role-writer")));
+    assert_eq!(synced.get("resolved"), Some(&json!(true)));
+    assert_eq!(tree_snapshot(&legacy_root)?, before_legacy);
+    assert!(
+        f.state()
+            .join("profiles/legacy-writer/metadata.json")
+            .is_file()
+    );
+
+    // Negative 1: truly unknown flag still returns unknown_field (516, exit 2) with diagnostic detail.
+    let unknown = f.run(&["profile", "install", utf8(&repo)?, "--bogus-flag"])?;
+    assert_eq!(unknown.status.code(), Some(2));
+    let err: Value = serde_json::from_slice(&unknown.stderr)?;
+    assert_eq!(err.pointer("/error/code"), Some(&json!("unknown_field")));
+    assert_eq!(err.pointer("/error/stable_code"), Some(&json!(516)));
+    assert!(
+        err.pointer("/error/detail")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.contains("--bogus-flag"))
+    );
+
+    // Negative 2: conflicting alias flags fail closed with duplicate_argument (exit 2).
+    for conflict in [
+        vec![
+            "profile",
+            "install",
+            utf8(&repo)?,
+            "--as",
+            "a",
+            "--name",
+            "b",
+        ],
+        vec![
+            "profile",
+            "install",
+            utf8(&repo)?,
+            "--directory",
+            "roles/writer",
+            "--subdir",
+            "roles/writer",
+        ],
+        vec![
+            "profile",
+            "install",
+            utf8(&repo)?,
+            "--revision",
+            &rev,
+            "--tag",
+            "v1",
+        ],
+    ] {
+        let out = f.run(&conflict)?;
+        assert_eq!(out.status.code(), Some(2), "{conflict:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stderr)?.pointer("/error/code"),
+            Some(&json!("duplicate_argument"))
+        );
+    }
+
+    // Negative 3: missing profile on sync fails closed with evidence_unavailable (1547, exit 3) + detail.
+    let missing = f.run(&["profile", "sync", "nonexistent"])?;
+    assert_eq!(missing.status.code(), Some(3));
+    let err: Value = serde_json::from_slice(&missing.stderr)?;
+    assert_eq!(
+        err.pointer("/error/code"),
+        Some(&json!("evidence_unavailable"))
+    );
+    assert_eq!(err.pointer("/error/stable_code"), Some(&json!(1547)));
+    assert!(
+        err.pointer("/error/detail")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.contains("nonexistent"))
+    );
+
+    // Negative 4: unsigned commit under hardened posture STILL fails closed before publication.
+    f.git(&[
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        "unsigned",
+    ])?;
+    let unsigned_rev = f.git(&["rev-parse", "HEAD"])?;
+    let denied = f.run(&[
+        "profile",
+        "install",
+        utf8(&repo)?,
+        "--directory",
+        "roles/writer",
+        "--as",
+        "unsigned-writer",
+        "--revision",
+        &unsigned_rev,
+        "--replace",
+        "--resolve",
+    ])?;
+    assert!(!denied.status.success());
+    assert!(!f.state().join("profiles/unsigned-writer").exists());
+    Ok(())
+}

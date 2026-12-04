@@ -22,6 +22,11 @@ pub enum ShellError {
     ProviderExecFailed,
     #[error("provider_not_found")]
     ProviderNotFound,
+    #[error("{source}: {detail}")]
+    Context {
+        source: Box<ShellError>,
+        detail: String,
+    },
 }
 
 impl From<CoreError> for ShellError {
@@ -37,6 +42,24 @@ impl From<serde_json::Error> for ShellError {
 }
 
 impl ShellError {
+    pub fn with_detail(self, detail: impl Into<String>) -> Self {
+        Self::Context {
+            source: Box::new(self),
+            detail: detail.into(),
+        }
+    }
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Context { detail, .. } => Some(detail.as_str()),
+            _ => None,
+        }
+    }
+    pub fn root_cause(&self) -> &Self {
+        match self {
+            Self::Context { source, .. } => source.root_cause(),
+            other => other,
+        }
+    }
     pub fn core_error(&self) -> CoreError {
         match self {
             Self::Wire(e) => e.core_error(),
@@ -46,6 +69,7 @@ impl ShellError {
             | Self::ProviderTimeout
             | Self::ProviderExecFailed
             | Self::ProviderNotFound => CoreError::EvidenceUnavailable,
+            Self::Context { source, .. } => source.core_error(),
         }
     }
     pub fn code(&self) -> &'static str {
@@ -57,6 +81,7 @@ impl ShellError {
             Self::ProviderTimeout => "provider_timeout",
             Self::ProviderExecFailed => "provider_exec_failed",
             Self::ProviderNotFound => "provider_not_found",
+            Self::Context { source, .. } => source.code(),
         }
     }
     pub fn stable_code(&self) -> u16 {

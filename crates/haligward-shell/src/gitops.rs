@@ -50,6 +50,72 @@ impl Drop for GitChild {
 /// No user configuration, prompts, hooks, redirects or shell expansion.
 /// HALIGWARD_GIT_TIMEOUT_SECS overrides the default 60 second budget.
 fn git(repo: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, ProfileError> {
+    git_exec(repo, args, false, &[])
+}
+/// Read-only extraction of credential helpers and HTTP version from operator gitconfig
+/// for authenticated private HTTPS fetches. Never forwards URL rewrites, hooks, or ambient GIT_*.
+fn https_transport_config() -> Vec<String> {
+    let mut command = Command::new("git");
+    command.env_clear();
+    for key in ["PATH", "HOME", "XDG_CONFIG_HOME"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    command.envs([("GIT_TERMINAL_PROMPT", "0"), ("LC_ALL", "C")]);
+    command.args(["config", "--list", "--null"]);
+    let Ok(output) = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let mut extra = Vec::new();
+    for entry in output.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        let Ok(text) = std::str::from_utf8(entry) else {
+            continue;
+        };
+        let Some((key, value)) = text.split_once('\n') else {
+            continue;
+        };
+        if value.contains(['\0', '\n', '\r']) {
+            continue;
+        }
+        let allowed = key == "credential.helper"
+            || (key.starts_with("credential.") && key.ends_with(".helper"))
+            || (key == "http.version" && matches!(value, "HTTP/1.1" | "HTTP/2"));
+        if allowed {
+            extra.push("-c".into());
+            extra.push(format!("{key}={value}"));
+        }
+    }
+    extra
+}
+/// Network clone/fetch lane: keeps GIT_CONFIG_GLOBAL=/dev/null so insteadOf/hooks/remote
+/// rewrites never execute, while passing safe transport env and HTTPS credential helpers.
+fn git_network(
+    repo: Option<&Path>,
+    fetch_url: &str,
+    args: &[&str],
+) -> Result<Vec<u8>, ProfileError> {
+    let extra = if fetch_url.starts_with("https://") {
+        https_transport_config()
+    } else {
+        Vec::new()
+    };
+    git_exec(repo, args, true, &extra)
+}
+fn git_exec(
+    repo: Option<&Path>,
+    args: &[&str],
+    network: bool,
+    extra_config: &[String],
+) -> Result<Vec<u8>, ProfileError> {
     let mut command = Command::new("git");
     #[cfg(unix)]
     {
@@ -57,11 +123,26 @@ fn git(repo: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, ProfileError> {
         command.process_group(0);
     }
     command.env_clear();
-    if let Some(path) = std::env::var_os("PATH") {
-        command.env("PATH", path);
-    }
-    if let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
-        command.env("SSH_AUTH_SOCK", socket);
+    let allow_env: &[&str] = if network {
+        &[
+            "PATH",
+            "HOME",
+            "USER",
+            "LOGNAME",
+            "TMPDIR",
+            "SSH_AUTH_SOCK",
+            "GIT_ASKPASS",
+            "XDG_CONFIG_HOME",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        ]
+    } else {
+        &["PATH", "SSH_AUTH_SOCK"]
+    };
+    for key in allow_env {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
     }
     command.envs([
         ("GIT_TERMINAL_PROMPT", "0"),
@@ -81,12 +162,19 @@ fn git(repo: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, ProfileError> {
         "-c",
         "protocol.ssh.allow=always",
         "-c",
-        "protocol.file.allow=user",
+        if network {
+            "protocol.file.allow=never"
+        } else {
+            "protocol.file.allow=user"
+        },
         "-c",
         "http.followRedirects=false",
         "-c",
+        "http.sslVerify=true",
+        "-c",
         "core.fsmonitor=false",
     ]);
+    command.args(extra_config);
     if let Some(repo) = repo {
         command.arg("-C").arg(repo);
     }
@@ -272,7 +360,15 @@ pub fn fetch_or_open_repo(
         if SourceId::parse(raw_url)? != *canonical_id {
             return Err(ProfileError::Invalid("source identity mismatch"));
         }
-        raw_url.to_owned()
+        if raw_url.contains("://")
+            || raw_url
+                .split_once(':')
+                .is_some_and(|(host, _)| !host.contains('/'))
+        {
+            raw_url.to_owned()
+        } else {
+            format!("https://{canonical_id}")
+        }
     };
     crate::profiles::reject_symlinks(cache_dir)?;
     if cache_dir.try_exists()? {
@@ -284,21 +380,23 @@ pub fn fetch_or_open_repo(
         if local && origin != fetch_url {
             return Err(ProfileError::Invalid("cached local origin mismatch"));
         }
-        git(
-            Some(cache_dir),
-            &[
-                "fetch",
-                "--quiet",
-                "--force",
-                "--prune",
-                "--prune-tags",
-                "--no-recurse-submodules",
-                "--",
-                &fetch_url,
-                "+refs/heads/*:refs/heads/*",
-                "+refs/tags/*:refs/tags/*",
-            ],
-        )?;
+        let fetch_args = [
+            "fetch",
+            "--quiet",
+            "--force",
+            "--prune",
+            "--prune-tags",
+            "--no-recurse-submodules",
+            "--",
+            &fetch_url,
+            "+refs/heads/*:refs/heads/*",
+            "+refs/tags/*:refs/tags/*",
+        ];
+        if local {
+            git(Some(cache_dir), &fetch_args)?;
+        } else {
+            git_network(Some(cache_dir), &fetch_url, &fetch_args)?;
+        }
     } else {
         let parent = cache_dir
             .parent()
@@ -321,7 +419,11 @@ pub fn fetch_or_open_repo(
             &fetch_url,
             destination,
         ]);
-        git(None, &args)?;
+        if local {
+            git(None, &args)?;
+        } else {
+            git_network(None, &fetch_url, &args)?;
+        }
         git(
             Some(&repo),
             &["config", "haligward.sourceId", canonical_id.as_str()],

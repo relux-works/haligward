@@ -209,7 +209,10 @@ fn optional_string(args: &Arguments, name: &str) -> Result<Option<String>> {
 }
 fn optional_bool(args: &Arguments, name: &str) -> Result<Option<bool>> {
     args.get(name)
-        .map(|v| v.as_bool().ok_or_else(|| WireError::InvalidKnobValue.into()))
+        .map(|v| {
+            v.as_bool()
+                .ok_or_else(|| WireError::InvalidKnobValue.into())
+        })
         .transpose()
 }
 fn address(args: &Arguments) -> Result<Option<KnobAddress>> {
@@ -255,7 +258,9 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             ConfigOp::SetEnv(a, v)
         }
         "unset_env" => ConfigOp::UnsetEnv(must_address(args)?),
-        "set_source_signers" => ConfigOp::SetSourceSigners(source()?, required(args, "signers")?.clone()),
+        "set_source_signers" => {
+            ConfigOp::SetSourceSigners(source()?, required(args, "signers")?.clone())
+        }
         "unset_source_signer" => ConfigOp::UnsetSourceSigner(source()?),
         "set_credential_store" => {
             ConfigOp::SetCredentialStore(profile()?, harness()?, string(args, "store")?.into())
@@ -296,7 +301,10 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             ConfigOp::SetProvider(role, entry)
         }
         "unset_provider" => ConfigOp::UnsetProvider(provider_role(string(args, "role")?)?),
-        "set_top" => ConfigOp::SetTop(string(args, "key")?.into(), required(args, "value")?.clone()),
+        "set_top" => ConfigOp::SetTop(
+            string(args, "key")?.into(),
+            required(args, "value")?.clone(),
+        ),
         "unset_top" => ConfigOp::UnsetTop(string(args, "key")?.into()),
         "set_startup_verification" => ConfigOp::SetStartupVerification(
             required(args, "level")?
@@ -336,7 +344,12 @@ impl AgentApi {
     pub fn execute(&self, dsl: &str, mutations: bool, options: ApiOptions) -> Result<Value> {
         self.execute_query(&agentquery::parse(dsl)?, mutations, options)
     }
-    pub fn execute_query(&self, query: &Query, mutations: bool, options: ApiOptions) -> Result<Value> {
+    pub fn execute_query(
+        &self,
+        query: &Query,
+        mutations: bool,
+        options: ApiOptions,
+    ) -> Result<Value> {
         // Roundtrip through the bounded wire parser even for programmatically built CLI ASTs.
         let query = agentquery::parse(&agentquery::render(query)?)?;
         let mut prepared = Vec::new();
@@ -436,5 +449,20 @@ fn project(value: Value, fields: &[String]) -> Result<Value> {
     Ok(Value::Object(out))
 }
 pub fn error_value(error: &ShellError) -> Value {
-    json!({"ok":false,"error":{"code":error.code(),"stable_code":error.stable_code(),"verdict":match error.verdict_kind() { VerdictKind::Admit => "Admit",VerdictKind::Refuse => "Refuse",VerdictKind::Close => "Close" }}})
+    let mut err = serde_json::Map::from_iter([
+        ("code".into(), json!(error.code())),
+        ("stable_code".into(), json!(error.stable_code())),
+        (
+            "verdict".into(),
+            json!(match error.verdict_kind() {
+                VerdictKind::Admit => "Admit",
+                VerdictKind::Refuse => "Refuse",
+                VerdictKind::Close => "Close",
+            }),
+        ),
+    ]);
+    if let Some(detail) = error.detail() {
+        err.insert("detail".into(), json!(detail));
+    }
+    json!({"ok":false,"error":Value::Object(err)})
 }

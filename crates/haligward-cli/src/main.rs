@@ -35,27 +35,121 @@ use std::{
 const HELP: &str = "haligward (curator compatible)\n\
 Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run] [--confirm] COMMAND\n\
   guide | schema | q <dsl> | m <dsl>\n\
-  profile install <source> [--name ID] [--ref REV] [--subdir PATH] [--replace] [--confirm]\n\
-  profile sync [NAME] [--ref REV] | list | use NAME | remove NAME [--confirm]\n\
-  profile status|compose|graph [NAME]\n\
+  profile install <source> [--as|--name ID] [--directory|--subdir PATH] [--revision|--ref REV | --tag TAG] [--replace|--force] [--resolve] [--use] [--confirm]\n\
+  profile sync [NAME] [--revision|--ref REV | --tag TAG] [--resolve]\n\
+  profile list | use NAME | remove NAME [--confirm] | status|compose|graph [NAME]\n\
   env status [--profile NAME] | resolve [--profile NAME] [--harness ID]\n\
   env config get|show|set|unset [KNOB] [VALUE]\n\
   runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
   run HARNESS [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n\
   up [SEAT|--all] | doctor [--harness ID] [--strict] | skill check PATH\n\
-  --version, -V | --help, -h\n\
+  --version, -V | --help, -h | <command> [subcommand] --help\n\
 Global options precede COMMAND; profile install/remove also accept --confirm. Replacement and removal require confirmation.\n\
 Exit codes: 0 success, 1 validation, 2 usage, 3 unavailable, 4 refused; run preserves child status.";
+fn subcommand_help(command: &str, action: Option<&str>) -> &'static str {
+    match (command, action) {
+        ("profile", Some("install")) => {
+            "Usage: haligward profile install <source> [OPTIONS]\n\
+Install a signed context/skill profile into the managed store and materialize enabled homes.\n\
+Options:\n\
+  --as, --name <ID>            Profile alias (defaults to root manifest name)\n\
+  --directory, --subdir <PATH> Package subdirectory inside a git repository\n\
+  --revision, --ref <REV>      Exact commit OID or refs/{heads,tags}/* (default: refs/heads/main)\n\
+  --tag <TAG>                  Exact git tag (normalized to refs/tags/<TAG>)\n\
+  --replace, --force           Replace an existing installed profile (requires --confirm)\n\
+  --resolve                    Verify materialized managed homes have zero drift after install\n\
+  --use                        Activate the installed profile as current\n\
+  --confirm                    Confirm replacing an existing profile"
+        }
+        ("profile", Some("sync")) => {
+            "Usage: haligward profile sync [NAME] [OPTIONS]\n\
+Re-fetch, verify signatures, and re-materialize an installed profile (supports metadata.json and legacy source.json).\n\
+Options:\n\
+  --revision, --ref <REV>      Override commit OID or refs/{heads,tags}/*\n\
+  --tag <TAG>                  Override git tag (normalized to refs/tags/<TAG>)\n\
+  --resolve                    Verify materialized managed homes have zero drift after sync"
+        }
+        ("profile", Some("use")) => {
+            "Usage: haligward profile use <NAME>\nActivate an installed profile as current."
+        }
+        ("profile", Some("remove")) => {
+            "Usage: haligward profile remove <NAME> --confirm\nRemove a non-current installed profile."
+        }
+        ("profile", Some("list")) => {
+            "Usage: haligward profile list\nList installed profiles across primary and legacy tiers."
+        }
+        ("profile", Some("status")) => {
+            "Usage: haligward profile status [NAME]\nInspect lock integrity and managed home drift."
+        }
+        ("profile", Some("compose")) => {
+            "Usage: haligward profile compose [NAME]\nRender the composed root context document offline."
+        }
+        ("profile", Some("graph")) => {
+            "Usage: haligward profile graph [NAME]\nEmit the deterministic lock dependency graph JSON."
+        }
+        ("profile", _) => {
+            "Usage: haligward profile <install|sync|list|use|remove|status|compose|graph> [OPTIONS]\nRun `haligward profile <subcommand> --help` for subcommand details."
+        }
+        ("env", Some("config")) => {
+            "Usage: haligward env config <get|show|set|unset> [KNOB] [VALUE]\nInspect or mutate typed environment configuration knobs."
+        }
+        ("env", Some("resolve")) => {
+            "Usage: haligward env resolve [--profile NAME] [--harness ID]\nResolve the verified managed home and environment variable binding for a harness."
+        }
+        ("env", Some("status")) => {
+            "Usage: haligward env status [--profile NAME]\nShow security posture, active profile, source signers, and home drift."
+        }
+        ("env", _) => "Usage: haligward env <status|resolve|config> [OPTIONS]",
+        ("runtime", _) => {
+            "Usage: haligward runtime <guide|list|set|enable|disable|unset> [HARNESS] [OPTIONS]"
+        }
+        ("provider", _) => "Usage: haligward provider <list|set|unset|check> [ROLE] [OPTIONS]",
+        ("run", _) => {
+            "Usage: haligward run <HARNESS> [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]"
+        }
+        ("up", _) => {
+            "Usage: haligward up [SEAT|--all]\nReconcile saved seat launch specs via the configured session_host provider."
+        }
+        ("doctor", _) => {
+            "Usage: haligward doctor [--harness ID] [--strict]\nCheck config health, runtime provider drift, and session host health."
+        }
+        ("skill", _) => {
+            "Usage: haligward skill check <PATH>\nValidate an inert skill directory against quick-validate and security guards."
+        }
+        ("guide", _) => {
+            "Usage: haligward guide\nPrint machine configuration guide and agentquery schema."
+        }
+        ("schema", _) => "Usage: haligward schema\nPrint agentquery operations schema.",
+        ("q", _) => "Usage: haligward q '<dsl>'\nExecute read-only agentquery statements.",
+        ("m", _) => {
+            "Usage: haligward m '<dsl>'\nExecute validated agentquery mutations (use --dry-run / --confirm)."
+        }
+        _ => HELP,
+    }
+}
 fn invalid<T>() -> Result<T> {
     Err(WireError::InvalidKnobValue.into())
+}
+fn invalid_detail<T>(detail: impl Into<String>) -> Result<T> {
+    Err(ShellError::from(WireError::InvalidKnobValue).with_detail(detail))
+}
+fn sanitize_token(token: &str) -> String {
+    token
+        .chars()
+        .filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\'))
+        .take(48)
+        .collect()
 }
 fn profile_error(e: ProfileError) -> ShellError {
     match e {
         ProfileError::Wire(e) => e.into(),
         ProfileError::Core(e) => e.into(),
         ProfileError::Io(e) => e.into(),
-        ProfileError::Invalid(_) => WireError::InvalidKnobValue.into(),
+        ProfileError::ConfirmationRequired => ShellError::ConfirmationRequired,
+        ProfileError::Invalid(msg) => {
+            ShellError::from(WireError::InvalidKnobValue).with_detail(msg)
+        }
     }
 }
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -187,14 +281,15 @@ impl Cli {
     fn profile_report(&self, name: &str) -> Result<Value> {
         let manager = self.read_manager(name)?;
         if exists_no_links(&manager.home.join("profiles").join(name))? {
-            let report = shared(manager.profile_status(name))?;
+            let report = shared(manager.profile_status_with_mask(name, self.mask()?))?;
             Ok(
                 json!({"name":report.name,"lock_sha256":report.lock_sha256,"homes":home_values(report.homes)}),
             )
         } else {
             let root = manager.home.join("environments").join(name);
             if !exists_no_links(&root)? {
-                return Err(CoreError::EvidenceUnavailable.into());
+                return Err(ShellError::from(CoreError::EvidenceUnavailable)
+                    .with_detail(format!("profile '{name}' not found")));
             }
             let homes = inspect_managed_homes(&root, self.mask()?).map_err(profile_error)?;
             Ok(json!({"name":name,"lock_sha256":null,"homes":home_values(homes)}))
@@ -460,14 +555,53 @@ impl Cli {
         }
         Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":{key:home}}))
     }
+    fn activate_profile(&self, manager: &ProfileManager, name: &str) -> Result<Value> {
+        if !self.options.dry_run {
+            shared(manager.recover_publication())?;
+        }
+        let _guard = publication_guard(&manager.home, !self.options.dry_run)?;
+        if exists_no_links(&manager.home.join(".publication.json"))? {
+            return invalid_detail("incomplete publication journal present");
+        }
+        shared(manager.profile_status(name))?;
+        let current = manager.home.join("current");
+        let previous = if exists_no_links(&current)? {
+            Some(read(&current)?)
+        } else {
+            None
+        };
+        if !self.options.dry_run {
+            atomic_write_file(&current, format!("{name}\n").as_bytes(), 0o600)?;
+        }
+        let result = self.api_call(
+            "use_profile",
+            BTreeMap::from([("profile".into(), name.to_owned())]),
+        );
+        if result.is_err() && !self.options.dry_run {
+            match previous {
+                Some(bytes) => atomic_write_file(&current, &bytes, 0o600)?,
+                None => fs::remove_file(&current)?,
+            }
+        }
+        result
+    }
     fn profile(&self, action: &str, tail: &[String]) -> Result<Value> {
         let (positional, flags, switches) = match action {
-            "install" => ("source", "name ref subdir", "replace confirm"),
-            "sync" => ("name", "ref", ""),
+            "install" => (
+                "source",
+                "name as ref revision tag range subdir directory",
+                "replace force confirm resolve use",
+            ),
+            "sync" => ("name", "ref revision tag range", "resolve"),
             "list" => ("", "", ""),
             "remove" => ("name", "", "confirm"),
             "use" | "status" | "compose" | "graph" => ("name", "", ""),
-            _ => return invalid(),
+            _ => {
+                return invalid_detail(format!(
+                    "unknown profile subcommand '{}'",
+                    sanitize_token(action)
+                ));
+            }
         };
         let args = Args::parse(tail, positional, flags, switches)?;
         if words("use remove", action) {
@@ -479,65 +613,95 @@ impl Cli {
         }
         if action == "install" || action == "sync" {
             let mut config = self.api.store.load_effective()?.effective;
-            let request = if action == "install" {
+            let ref_override = resolve_ref_override(&args)?;
+            let (request, replace_gate) = if action == "install" {
+                if args.has("name") && args.has("as") {
+                    return Err(ShellError::from(WireError::DuplicateArgument)
+                        .with_detail("conflicting flags '--as' and '--name'"));
+                }
+                if args.has("subdir") && args.has("directory") {
+                    return Err(ShellError::from(WireError::DuplicateArgument)
+                        .with_detail("conflicting flags '--directory' and '--subdir'"));
+                }
                 let (source, source_id) = source_identity(args.required("source")?)?;
-                let default_name = source_id
-                    .as_str()
-                    .rsplit('/')
-                    .next()
-                    .ok_or(WireError::InvalidKnobValue)?;
-                let name = args.get("name").unwrap_or(default_name).to_owned();
-                ProfileId::parse(&name)?;
-                if exists_no_links(&manager.home.join("profiles").join(&name))? {
-                    if !args.has("replace") {
-                        return invalid();
+                let name = args
+                    .get("as")
+                    .or_else(|| args.get("name"))
+                    .unwrap_or("")
+                    .to_owned();
+                if !name.is_empty() {
+                    ProfileId::parse(&name)?;
+                }
+                let allow_replace = args.has("replace") || args.has("force");
+                let confirmed = self.options.confirm || args.has("confirm");
+                if !name.is_empty() && exists_no_links(&manager.home.join("profiles").join(&name))?
+                {
+                    if !allow_replace {
+                        return invalid_detail(format!(
+                            "profile '{name}' already exists; pass --replace --confirm"
+                        ));
                     }
-                    if !self.options.confirm && !args.has("confirm") {
-                        return Err(ShellError::ConfirmationRequired);
+                    if !confirmed {
+                        return Err(ShellError::ConfirmationRequired.with_detail(format!(
+                            "replacing existing profile '{name}' requires --confirm"
+                        )));
                     }
                 }
                 require_local_signers(&source, &mut config)?;
-                InstallRequest {
-                    name,
-                    source,
-                    source_id: source_id.to_string(),
-                    ref_spec: args.get("ref").unwrap_or("refs/heads/main").into(),
-                    directory: args.get("subdir").unwrap_or("").into(),
-                    config,
-                    enabled_mask: self.mask()?,
-                }
+                let directory = args
+                    .get("directory")
+                    .or_else(|| args.get("subdir"))
+                    .unwrap_or("")
+                    .to_owned();
+                (
+                    InstallRequest {
+                        name,
+                        source,
+                        source_id: source_id.to_string(),
+                        ref_spec: ref_override.unwrap_or_else(|| "refs/heads/main".into()),
+                        directory,
+                        config,
+                        enabled_mask: self.mask()?,
+                    },
+                    Some((allow_replace, confirmed)),
+                )
             } else {
                 let name = self.current(args.get("name"))?;
-                // The shared manager owns publication; only its saved install inputs are adapted here.
-                let saved = json_ccj::parse(&read(
-                    &self
-                        .read_manager(&name)?
-                        .home
-                        .join("profiles")
-                        .join(&name)
-                        .join("metadata.json"),
-                )?)?;
-                let field = |key| {
-                    saved
-                        .get(key)
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .ok_or(WireError::InvalidKnobValue)
+                // Supports both Rust `metadata.json` and legacy Go `source.json` + `lock.json`.
+                let saved = self
+                    .read_manager(&name)?
+                    .saved_install_inputs(&name)
+                    .map_err(|e| match e {
+                        ProfileError::Core(CoreError::EvidenceUnavailable) => {
+                            ShellError::from(CoreError::EvidenceUnavailable).with_detail(format!(
+                                "profile '{name}' has neither metadata.json nor source.json"
+                            ))
+                        }
+                        other => profile_error(other),
+                    })?;
+                let (source, source_id) = source_identity(&saved.source)?;
+                let ref_spec = match ref_override {
+                    Some(selected) => selected,
+                    None if !saved.ref_spec.is_empty() => saved.ref_spec,
+                    None => {
+                        return invalid_detail(
+                            "legacy range profile requires explicit --revision or --tag",
+                        );
+                    }
                 };
-                let (source, source_id) = source_identity(&field("source")?)?;
                 require_local_signers(&source, &mut config)?;
-                InstallRequest {
-                    name,
-                    source,
-                    source_id: source_id.to_string(),
-                    ref_spec: args
-                        .get("ref")
-                        .map(str::to_owned)
-                        .unwrap_or(field("ref_spec")?),
-                    directory: field("directory")?,
-                    config,
-                    enabled_mask: self.mask()?,
-                }
+                (
+                    InstallRequest {
+                        name,
+                        source,
+                        source_id: source_id.to_string(),
+                        ref_spec,
+                        directory: saved.directory,
+                        config,
+                        enabled_mask: self.mask()?,
+                    },
+                    None,
+                )
             };
             // Preview runs the identical manager pipeline in an ephemeral, private publication root.
             let scratch = self.options.dry_run.then(Scratch::new).transpose()?;
@@ -556,65 +720,82 @@ impl Cli {
             let target = scratch
                 .as_ref()
                 .map(|s| ProfileManager::new(&s.0))
-                .unwrap_or(manager);
-            let report = shared(target.install_profile(request))?;
-            return Ok(
-                json!({"ok":true,"dry_run":self.options.dry_run,"name":report.name,"lock_sha256":report.lock_sha256,"emitted_order":report.emitted_order}),
-            );
+                .unwrap_or_else(|| manager.clone());
+            let report = match replace_gate {
+                Some((allow_replace, confirmed)) => target
+                    .install_profile_checked(request, allow_replace, confirmed)
+                    .map_err(|e| match e {
+                        ProfileError::ConfirmationRequired => ShellError::ConfirmationRequired
+                            .with_detail("replacing existing profile requires --confirm"),
+                        other => profile_error(other),
+                    })?,
+                None => shared(target.install_profile(request))?,
+            };
+            let mut out = json!({
+                "ok": true,
+                "dry_run": self.options.dry_run,
+                "name": report.name,
+                "root": report.lock.root,
+                "lock_sha256": report.lock_sha256,
+                "emitted_order": report.emitted_order,
+            });
+            if args.has("resolve") {
+                let status = shared(target.profile_status(&report.name))?;
+                if status.homes.homes.iter().any(|h| !h.drift.is_empty()) {
+                    return Err(ShellError::from(CoreError::EvidenceUnavailable)
+                        .with_detail("resolved managed homes reported drift"));
+                }
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("resolved".into(), json!(true));
+                    obj.insert("homes".into(), json!(home_values(status.homes)));
+                }
+            }
+            if action == "install" && args.has("use") {
+                if !self.options.dry_run {
+                    self.activate_profile(&manager, &report.name)?;
+                }
+                if let Some(obj) = out.as_object_mut() {
+                    obj.insert("activated".into(), json!(true));
+                }
+            }
+            return Ok(out);
         }
         let name = self.current(args.get("name"))?;
         match action {
-            "use" => {
-                if !self.options.dry_run {
-                    shared(manager.recover_publication())?;
-                }
-                let _guard = publication_guard(&manager.home, !self.options.dry_run)?;
-                if exists_no_links(&manager.home.join(".publication.json"))? {
-                    return invalid();
-                }
-                shared(manager.profile_status(&name))?;
-                let current = manager.home.join("current");
-                let previous = if exists_no_links(&current)? {
-                    Some(read(&current)?)
-                } else {
-                    None
-                };
-                if !self.options.dry_run {
-                    atomic_write_file(&current, format!("{name}\n").as_bytes(), 0o600)?;
-                }
-                let result = self.api_call(
-                    "use_profile",
-                    BTreeMap::from([("profile".into(), name.clone())]),
-                );
-                if result.is_err() && !self.options.dry_run {
-                    match previous {
-                        Some(bytes) => atomic_write_file(&current, &bytes, 0o600)?,
-                        None => fs::remove_file(&current)?,
-                    }
-                }
-                result
-            }
+            "use" => self.activate_profile(&manager, &name),
             "remove" => {
                 if !self.options.confirm && !args.has("confirm") {
-                    return Err(ShellError::ConfirmationRequired);
+                    return Err(ShellError::ConfirmationRequired
+                        .with_detail(format!("removing profile '{name}' requires --confirm")));
                 }
                 shared(manager.profile_status(&name))?;
                 if self.selected(None)?.as_deref() == Some(&name)
                     || shared(manager.current_profile())?.as_deref() == Some(&name)
                 {
-                    return invalid();
+                    return invalid_detail(format!("cannot remove active profile '{name}'"));
                 }
                 if !self.options.dry_run {
                     shared(manager.remove_profile(&name))?;
                 }
                 Ok(json!({"ok":true,"dry_run":self.options.dry_run,"name":name}))
             }
-            "compose" => Ok(json!(
-                String::from_utf8(shared(self.read_manager(&name)?.compose_profile(&name))?)
-                    .map_err(|_| WireError::InvalidKnobValue)?
-            )),
+            "compose" => {
+                let read_mgr = self.read_manager(&name)?;
+                let bytes = read_mgr.compose_profile(&name).map_err(|e| match e {
+                    ProfileError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
+                        ShellError::from(CoreError::EvidenceUnavailable).with_detail(format!(
+                            "profile '{name}' has no local store metadata; run 'haligward profile sync {name}'"
+                        ))
+                    }
+                    other => profile_error(other),
+                })?;
+                Ok(json!(
+                    String::from_utf8(bytes).map_err(|_| WireError::InvalidKnobValue)?
+                ))
+            }
             "graph" => Ok(json_ccj::parse(&shared(
-                self.read_manager(&name)?.profile_graph(&name),
+                self.read_manager(&name)?
+                    .profile_graph_with_mask(&name, self.mask()?),
             )?)?),
             "status" => self.profile_report(&name),
             _ => invalid(),
@@ -913,6 +1094,111 @@ fn home_values(report: HomeMaterializeReport) -> Vec<Value> {
         .map(|h| json!({"harness":h.harness,"marker_version":h.marker_version,"drift":h.drift}))
         .collect()
 }
+fn resolve_ref_override(args: &Args) -> Result<Option<String>> {
+    let selectors = ["ref", "revision", "tag", "range"]
+        .into_iter()
+        .filter(|k| args.has(k))
+        .count();
+    if selectors > 1 {
+        return Err(ShellError::from(WireError::DuplicateArgument)
+            .with_detail("specify at most one of --ref, --revision, --tag, --range"));
+    }
+    if args.has("range") {
+        return invalid_detail(
+            "--range is unsupported; pass exact --revision <commit> or --tag <tag>",
+        );
+    }
+    if let Some(tag) = args.get("tag") {
+        if tag.is_empty() {
+            return invalid_detail("flag '--tag' must not be empty");
+        }
+        return Ok(Some(if tag.starts_with("refs/tags/") {
+            tag.to_owned()
+        } else {
+            format!("refs/tags/{tag}")
+        }));
+    }
+    Ok(args
+        .get("revision")
+        .or_else(|| args.get("ref"))
+        .map(str::to_owned))
+}
+fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
+    match (command, action) {
+        ("profile", Some("install")) => "name as ref revision tag range subdir directory",
+        ("profile", Some("sync")) => "ref revision tag range",
+        ("env", Some("resolve")) => "profile harness",
+        ("env", Some("status")) => "profile",
+        ("env", Some("config")) => "knob value",
+        ("runtime", Some("set")) => "enabled binary credential_store notes",
+        ("provider", Some("set")) => "executable entry args timeout_seconds env enabled",
+        ("run", _) => "profile model reasoning effort workspace seat permissions resume",
+        ("doctor", _) => "harness",
+        _ => "",
+    }
+}
+/// Detect `--help`/`-h`/`help` in either the global prefix or a subcommand slot without
+/// ever hijacking value arguments (such as `run codex --model -h`) or tokens after `--`.
+fn detect_help(args: &[String]) -> Option<&'static str> {
+    let mut i = 0;
+    while let Some(arg) = args.get(i) {
+        match arg.as_str() {
+            "--" => return None,
+            "--help" | "-h" => return Some(HELP),
+            "help" => {
+                let cmd = args.get(i + 1).map(String::as_str);
+                let act = args.get(i + 2).map(String::as_str);
+                return Some(match cmd {
+                    Some(c) => subcommand_help(c, act),
+                    None => HELP,
+                });
+            }
+            "--home" | "--config" | "--format" => i += 2,
+            "--json" | "--confirm" | "--dry-run" => i += 1,
+            _ => break,
+        }
+    }
+    let command = args.get(i)?.as_str();
+    let tail = args.get(i + 1..)?;
+    if matches!(command, "q" | "m") {
+        return tail
+            .first()
+            .filter(|a| matches!(a.as_str(), "--help" | "-h"))
+            .map(|_| subcommand_help(command, None));
+    }
+    let two_level = matches!(
+        command,
+        "profile" | "env" | "runtime" | "provider" | "skill"
+    );
+    let (action, rest) = if two_level {
+        match tail.split_first() {
+            Some((first, _)) if matches!(first.as_str(), "--help" | "-h") => {
+                return Some(subcommand_help(command, None));
+            }
+            Some((first, rest)) => (Some(first.as_str()), rest),
+            None => (None, tail),
+        }
+    } else {
+        (None, tail)
+    };
+    let flags = command_value_flags(command, action);
+    let mut iter = rest.iter();
+    while let Some(token) = iter.next() {
+        if token == "--" {
+            return None;
+        }
+        if matches!(token.as_str(), "--help" | "-h") {
+            return Some(subcommand_help(command, action));
+        }
+        if let Some(flag) = token.strip_prefix("--")
+            && !flag.contains('=')
+            && words(flags, &flag.replace('-', "_"))
+        {
+            iter.next();
+        }
+    }
+    None
+}
 #[derive(Default)]
 struct Args {
     values: BTreeMap<String, String>,
@@ -926,32 +1212,58 @@ impl Args {
         while let Some(value) = input.next() {
             if value == "--" {
                 if positional != "harness" || !words(flags, "workspace") {
-                    return invalid();
+                    return invalid_detail("'--' native arguments are only supported by 'run'");
                 }
                 out.native.extend(input.cloned());
                 break;
             }
-            let (key, value) = if let Some(key) = value.strip_prefix("--") {
-                let key = key.replace('-', "_");
+            let (key, value) = if let Some(raw_flag) = value.strip_prefix("--") {
+                let (raw_key, inline) = match raw_flag.split_once('=') {
+                    Some((k, v)) => (k, Some(v)),
+                    None => (raw_flag, None),
+                };
+                let key = raw_key.replace('-', "_");
                 let value = if words(switches, &key) {
+                    if inline.is_some() {
+                        return invalid_detail(format!(
+                            "switch '--{}' does not take a value",
+                            sanitize_token(raw_key)
+                        ));
+                    }
                     "true".into()
                 } else if words(flags, &key) {
-                    input.next().ok_or(WireError::InvalidKnobValue)?.clone()
+                    match inline {
+                        Some(v) => v.to_owned(),
+                        None => input
+                            .next()
+                            .ok_or_else(|| {
+                                ShellError::from(WireError::InvalidKnobValue).with_detail(format!(
+                                    "flag '--{}' requires a value",
+                                    sanitize_token(raw_key)
+                                ))
+                            })?
+                            .clone(),
+                    }
                 } else {
-                    return Err(WireError::UnknownField.into());
+                    return Err(ShellError::from(WireError::UnknownField)
+                        .with_detail(format!("unknown flag '--{}'", sanitize_token(raw_key))));
                 };
                 (key, value)
             } else {
                 (
                     position
                         .next()
-                        .ok_or(WireError::InvalidKnobValue)?
+                        .ok_or_else(|| {
+                            ShellError::from(WireError::InvalidKnobValue)
+                                .with_detail("unexpected positional argument")
+                        })?
                         .to_string(),
                     value.clone(),
                 )
             };
-            if out.values.insert(key, value).is_some() {
-                return Err(WireError::DuplicateArgument.into());
+            if out.values.insert(key.clone(), value).is_some() {
+                return Err(ShellError::from(WireError::DuplicateArgument)
+                    .with_detail(format!("duplicate argument '--{}'", sanitize_token(&key))));
             }
         }
         Ok(out)
@@ -960,8 +1272,10 @@ impl Args {
         self.values.get(key).map(String::as_str)
     }
     fn required(&self, key: &str) -> Result<&str> {
-        self.get(key)
-            .ok_or_else(|| WireError::InvalidKnobValue.into())
+        self.get(key).ok_or_else(|| {
+            ShellError::from(WireError::InvalidKnobValue)
+                .with_detail(format!("missing required argument '{key}'"))
+        })
     }
     fn has(&self, key: &str) -> bool {
         self.values.contains_key(key)
@@ -1105,14 +1419,16 @@ fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Re
         targets.push((name.into(), mask));
     }
     for (name, mask) in targets {
-        paths.insert(PathBuf::from("profiles").join(&name));
-        for h in CATALOG {
-            if harness_effect_allowed(mask, h).is_ok() {
-                paths.insert(
-                    PathBuf::from("environments")
-                        .join(&name)
-                        .join(h.canonical()),
-                );
+        if !name.is_empty() {
+            paths.insert(PathBuf::from("profiles").join(&name));
+            for h in CATALOG {
+                if harness_effect_allowed(mask, h).is_ok() {
+                    paths.insert(
+                        PathBuf::from("environments")
+                            .join(&name)
+                            .join(h.canonical()),
+                    );
+                }
             }
         }
     }
@@ -1261,16 +1577,16 @@ fn run() -> Result<u8> {
                 )?;
                 return Ok(0);
             }
-            "--help" | "-h" | "help" => {
-                output(&mut io::stdout().lock(), HELP)?;
-                return Ok(0);
-            }
             "--home" | "--config" | "--format" => {
                 prefix.next();
             }
             "--json" | "--confirm" | "--dry-run" => {}
             _ => break,
         }
+    }
+    if let Some(help) = detect_help(&args) {
+        output(&mut io::stdout().lock(), help)?;
+        return Ok(0);
     }
     let cli = Cli::parse(args)?;
     let value = cli.dispatch()?;
@@ -1305,7 +1621,7 @@ fn run() -> Result<u8> {
     Ok(0)
 }
 fn broken_pipe(error: &ShellError) -> bool {
-    matches!(error, ShellError::Io(e) if e.kind() == io::ErrorKind::BrokenPipe)
+    matches!(error.root_cause(), ShellError::Io(e) if e.kind() == io::ErrorKind::BrokenPipe)
 }
 fn main() -> ExitCode {
     match run() {
@@ -1316,7 +1632,7 @@ fn main() -> ExitCode {
             {
                 return ExitCode::SUCCESS;
             }
-            let code = match &error {
+            let code = match error.root_cause() {
                 ShellError::Wire(
                     WireError::InvalidKnobValue
                     | WireError::UnknownField

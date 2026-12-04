@@ -1777,3 +1777,157 @@ fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Resul
     ));
     Ok(())
 }
+
+#[test]
+fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Result {
+    let f = Fixture::new()?;
+    write(
+        &f.repo,
+        "roles/writer/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-writer",
+            "version": "1.3.0",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": {
+                    "ap-layer-discipline": { "directory": "layers/discipline", "weight": 10 },
+                    "ap-cap-writer": { "directory": "capabilities/writer", "weight": 50 }
+                }
+            }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "roles/writer/context/ROLE.md",
+        "Role instructions.\n",
+    )?;
+    write(
+        &f.repo,
+        "layers/discipline/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-layer-discipline",
+            "version": "0.1.6",
+            "context": { "modules": [{ "path": "SHORT.md" }] },
+            "requires": {}
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "layers/discipline/context/SHORT.md",
+        "Discipline rules.\n",
+    )?;
+    write(
+        &f.repo,
+        "capabilities/writer/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-cap-writer",
+            "version": "1.3.0",
+            "context": { "modules": [{ "path": "CORE.md" }] }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "capabilities/writer/context/CORE.md",
+        "Writer craft.\n",
+    )?;
+    let rev = f.commit()?;
+
+    // Positive 1: profile alias ("writer") differs from root manifest name ("ap-role-writer").
+    let mut req = f.request()?;
+    req.name = "writer".into();
+    req.directory = "roles/writer".into();
+    req.ref_spec = rev.clone();
+    let manager = f.manager();
+    let report = manager.install_profile(req)?;
+    assert_eq!(report.name, "writer");
+    assert_eq!(report.lock.root, "ap-role-writer");
+    assert_eq!(
+        report.emitted_order,
+        vec!["ap-role-writer", "ap-layer-discipline", "ap-cap-writer"]
+    );
+    let status = manager.profile_status("writer")?;
+    assert!(status.homes.homes.iter().all(|h| h.drift.is_empty()));
+    let composed = String::from_utf8(manager.compose_profile("writer")?)?;
+    assert!(composed.contains("root: ap-role-writer 1.3.0 commit"));
+    assert!(composed.find("Role instructions.") < composed.find("Discipline rules."));
+    assert!(composed.find("Discipline rules.") < composed.find("Writer craft."));
+
+    // Positive 2: empty req.name defaults to root manifest name ("ap-role-writer").
+    let mut default_req = f.request()?;
+    default_req.name = String::new();
+    default_req.directory = "roles/writer".into();
+    default_req.ref_spec = rev.clone();
+    let default_report = manager.install_profile(default_req)?;
+    assert_eq!(default_report.name, "ap-role-writer");
+    assert_eq!(default_report.lock.root, "ap-role-writer");
+
+    // Positive 3: legacy Go source.json + lock.json (without metadata.json) resolves cleanly.
+    let legacy_dir = f.home.join("profiles/legacy-writer");
+    fs::create_dir_all(&legacy_dir)?;
+    fs::copy(
+        f.home.join("profiles/writer/lock.json"),
+        legacy_dir.join("lock.json"),
+    )?;
+    fs::write(
+        legacy_dir.join("source.json"),
+        serde_json::to_vec(&json!({
+            "kind": "git",
+            "git": "example.com/team/profile",
+            "directory": "roles/writer",
+            "requirement": { "revision": rev }
+        }))?,
+    )?;
+    let saved = manager.saved_install_inputs("legacy-writer")?;
+    assert_eq!(saved.source, "https://example.com/team/profile");
+    assert_eq!(saved.source_id, "example.com/team/profile");
+    assert_eq!(saved.directory, "roles/writer");
+    assert_eq!(saved.ref_spec, rev);
+    assert!(
+        manager
+            .profile_graph_with_mask("legacy-writer", HARNESS_CODEX_CLI_BIT)
+            .is_ok()
+    );
+
+    // Negative 1: ambiguous legacy source.json (both revision and tag) is refused.
+    fs::write(
+        legacy_dir.join("source.json"),
+        serde_json::to_vec(&json!({
+            "kind": "git",
+            "git": "example.com/team/profile",
+            "requirement": { "revision": rev, "tag": "v1.0.0" }
+        }))?,
+    )?;
+    assert!(manager.saved_install_inputs("legacy-writer").is_err());
+
+    // Negative 2: missing both metadata.json and source.json -> EvidenceUnavailable.
+    fs::remove_file(legacy_dir.join("source.json"))?;
+    assert!(matches!(
+        manager.saved_install_inputs("legacy-writer"),
+        Err(ProfileError::Core(CoreError::EvidenceUnavailable))
+    ));
+
+    // Negative 3: child dependency name mismatch is still refused strictly.
+    write(
+        &f.repo,
+        "capabilities/writer/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "wrong-child-name",
+            "version": "1.3.0",
+            "context": { "modules": [{ "path": "CORE.md" }] }
+        }))?,
+    )?;
+    let bad_rev = f.commit()?;
+    let mut bad_req = f.request()?;
+    bad_req.name = "writer".into();
+    bad_req.directory = "roles/writer".into();
+    bad_req.ref_spec = bad_rev;
+    assert!(matches!(
+        manager.install_profile(bad_req),
+        Err(ProfileError::Invalid("context name mismatch"))
+    ));
+    Ok(())
+}

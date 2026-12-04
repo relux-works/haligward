@@ -30,6 +30,8 @@ pub enum ProfileError {
     Core(CoreError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("confirmation_required")]
+    ConfirmationRequired,
     #[error("{0}")]
     Invalid(&'static str),
 }
@@ -281,6 +283,39 @@ pub struct InstallReport {
     pub lock: ContextLock,
     pub lock_sha256: String,
     pub emitted_order: Vec<String>,
+}
+#[derive(Debug, Clone)]
+pub struct SavedInstallInputs {
+    pub source: String,
+    pub source_id: String,
+    pub ref_spec: String,
+    pub directory: String,
+}
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyRequirement {
+    #[serde(default)]
+    range: String,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    revision: String,
+}
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyProfileSource {
+    kind: String,
+    #[serde(default)]
+    git: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    directory: String,
+    #[serde(default)]
+    requirement: LegacyRequirement,
+    #[serde(default)]
+    #[allow(dead_code)]
+    imported_from_native: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -548,47 +583,58 @@ impl Closure<'_> {
     fn visit(
         &mut self,
         home: &Path,
-        name: &str,
+        expected_name: Option<&str>,
         pin: Pin<'_>,
         consumer: Option<&str>,
         requirement: &Value,
-    ) -> Result<(), ProfileError> {
+    ) -> Result<String, ProfileError> {
         let Pin {
             directory,
             source,
             commit,
             repo,
         } = pin;
-        ProfileId::parse(name)?;
-        let key = format!("context:{name}");
-        if self.active.contains(&key) {
-            core::check_cycle_detected(0, 1)?;
-        }
-        self.edges += u32::from(consumer.is_some());
-        core::admit_member_pin(
-            source == &self.source,
-            0,
-            0,
-            u64::from(source != &self.source),
-            u64::from(commit != self.commit),
-            (self.members.len() + self.active.len() + 1) as u32,
-            self.edges,
-        )?;
-        if let Some(member) = self.members.get_mut(&key) {
-            if member.lock.source != source.as_str()
-                || member.lock.commit != commit
-                || member.lock.directory != directory
-            {
-                return Err(CoreError::SameRepoCommitMismatch.into());
+        if let Some(expected) = expected_name {
+            ProfileId::parse(expected)?;
+            let key = format!("context:{expected}");
+            if self.active.contains(&key) {
+                core::check_cycle_detected(0, 1)?;
             }
-            if let Some(parent) = consumer {
-                member.lock.required_by.push(parent.into());
-                member.lock.required_by.sort();
-                member.lock.required_by.dedup();
+            self.edges += u32::from(consumer.is_some());
+            core::admit_member_pin(
+                source == &self.source,
+                0,
+                0,
+                u64::from(source != &self.source),
+                u64::from(commit != self.commit),
+                (self.members.len() + self.active.len() + 1) as u32,
+                self.edges,
+            )?;
+            if let Some(member) = self.members.get_mut(&key) {
+                if member.lock.source != source.as_str()
+                    || member.lock.commit != commit
+                    || member.lock.directory != directory
+                {
+                    return Err(CoreError::SameRepoCommitMismatch.into());
+                }
+                if let Some(parent) = consumer {
+                    member.lock.required_by.push(parent.into());
+                    member.lock.required_by.sort();
+                    member.lock.required_by.dedup();
+                }
+                return Ok(expected.to_owned());
             }
-            return Ok(());
+        } else {
+            core::admit_member_pin(
+                source == &self.source,
+                0,
+                0,
+                u64::from(source != &self.source),
+                u64::from(commit != self.commit),
+                (self.members.len() + self.active.len() + 1) as u32,
+                self.edges,
+            )?;
         }
-        self.active.insert(key.clone());
         let files: BTreeMap<_, _> = gitops::extract_tree_files(repo, commit, directory)?
             .into_iter()
             .map(|(p, b)| (p.to_string(), b))
@@ -601,9 +647,18 @@ impl Closure<'_> {
         let root = consumer.is_none();
         core::check_non_root_weights(root, manifest.raw().get("weights").is_some())?;
         manifest.validate_root(root)?;
-        if value_string(manifest.raw(), "name")? != name {
+        let name = value_string(manifest.raw(), "name")?.to_owned();
+        ProfileId::parse(&name)?;
+        if let Some(expected) = expected_name
+            && name != expected
+        {
             return Err(ProfileError::Invalid("context name mismatch"));
         }
+        let key = format!("context:{name}");
+        if self.active.contains(&key) {
+            core::check_cycle_detected(0, 1)?;
+        }
+        self.active.insert(key.clone());
         if root {
             self.weights = manifest.raw().get("weights").cloned().unwrap_or(json!({}));
         }
@@ -664,18 +719,20 @@ impl Closure<'_> {
                         (id, pin, repo)
                     };
                     match family.as_str() {
-                        "contexts" => self.visit(
-                            home,
-                            child,
-                            Pin {
-                                directory: child_directory,
-                                source: &child_source,
-                                commit: &child_commit,
-                                repo: &child_repo,
-                            },
-                            Some(name),
-                            declaration,
-                        )?,
+                        "contexts" => {
+                            self.visit(
+                                home,
+                                Some(child),
+                                Pin {
+                                    directory: child_directory,
+                                    source: &child_source,
+                                    commit: &child_commit,
+                                    repo: &child_repo,
+                                },
+                                Some(&name),
+                                declaration,
+                            )?;
+                        }
                         "skills" => self.skill(
                             child,
                             Pin {
@@ -684,7 +741,7 @@ impl Closure<'_> {
                                 commit: &child_commit,
                                 repo: &child_repo,
                             },
-                            name,
+                            &name,
                             declaration,
                         )?,
                         _ => {
@@ -698,14 +755,14 @@ impl Closure<'_> {
         }
         let weight = self
             .weights
-            .get(name)
+            .get(&name)
             .and_then(Value::as_i64)
             .or_else(|| requirement.get("weight").and_then(Value::as_i64))
             .or_else(|| raw.get("weight").and_then(Value::as_i64))
             .unwrap_or(0);
         let member = LockMember {
             kind: "context".into(),
-            name: name.into(),
+            name: name.clone(),
             source: source.to_string(),
             directory: directory.into(),
             version: value_string(&raw, "version")?.into(),
@@ -724,7 +781,7 @@ impl Closure<'_> {
                 manifest: raw,
             },
         );
-        Ok(())
+        Ok(name)
     }
     fn skill(
         &mut self,
@@ -893,14 +950,48 @@ impl ProfileManager {
         nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock)
             .map_err(|_| ProfileError::Invalid("profile publication busy"))
     }
-    pub fn install_profile(&self, mut req: InstallRequest) -> Result<InstallReport, ProfileError> {
+    pub fn install_profile(&self, req: InstallRequest) -> Result<InstallReport, ProfileError> {
+        self.install_profile_inner(req, None)
+    }
+    pub fn install_profile_checked(
+        &self,
+        req: InstallRequest,
+        allow_replace: bool,
+        confirmed: bool,
+    ) -> Result<InstallReport, ProfileError> {
+        self.install_profile_inner(req, Some((allow_replace, confirmed)))
+    }
+    fn install_profile_inner(
+        &self,
+        mut req: InstallRequest,
+        replace_gate: Option<(bool, bool)>,
+    ) -> Result<InstallReport, ProfileError> {
         let _guard = self.guard()?;
         self.recover()?;
         req.config = effective_profile_config(&req.config)?;
-        let name = ProfileId::parse(&req.name)?;
-        // Validate LIVE surfaces before staging; runtime entries are never read.
-        let mut targets = self.publication_targets(name.as_str(), req.enabled_mask, None)?;
-        let initial_preimages = self.preimages(&targets)?;
+        let initial_state = if !req.name.is_empty() {
+            let name = ProfileId::parse(&req.name)?;
+            if let Some((allow_replace, confirmed)) = replace_gate {
+                let existing = self.home.join("profiles").join(name.as_str());
+                reject_symlinks(&existing)?;
+                if existing.try_exists()? {
+                    if !allow_replace {
+                        return Err(ProfileError::Invalid(
+                            "profile already exists; pass --replace --confirm",
+                        ));
+                    }
+                    if !confirmed {
+                        return Err(ProfileError::ConfirmationRequired);
+                    }
+                }
+            }
+            // Validate LIVE surfaces before staging; runtime entries are never read.
+            let targets = self.publication_targets(name.as_str(), req.enabled_mask, None)?;
+            let preimages = self.preimages(&targets)?;
+            Some((targets, preimages))
+        } else {
+            None
+        };
         let source = SourceId::parse(&req.source_id)?;
         let (repo, commit) =
             open_source(&self.home, &req.source, &source, &req.ref_spec, &req.config)?;
@@ -913,9 +1004,9 @@ impl ProfileManager {
             edges: 0,
             weights: json!({}),
         };
-        closure.visit(
+        let root_pkg = closure.visit(
             &self.home,
-            name.as_str(),
+            None,
             Pin {
                 directory: &req.directory,
                 source: &source,
@@ -925,7 +1016,35 @@ impl ProfileManager {
             None,
             &json!({}),
         )?;
-        core::check_closure_budget(closure.members.len() as u32, closure.edges)?;
+        let closure_members = closure.members;
+        let closure_edges = closure.edges;
+        if req.name.is_empty() {
+            req.name = root_pkg.clone();
+        }
+        let (mut targets, initial_preimages) = match initial_state {
+            Some(state) => state,
+            None => {
+                let name = ProfileId::parse(&req.name)?;
+                if let Some((allow_replace, confirmed)) = replace_gate {
+                    let existing = self.home.join("profiles").join(name.as_str());
+                    reject_symlinks(&existing)?;
+                    if existing.try_exists()? {
+                        if !allow_replace {
+                            return Err(ProfileError::Invalid(
+                                "profile already exists; pass --replace --confirm",
+                            ));
+                        }
+                        if !confirmed {
+                            return Err(ProfileError::ConfirmationRequired);
+                        }
+                    }
+                }
+                let targets = self.publication_targets(name.as_str(), req.enabled_mask, None)?;
+                let preimages = self.preimages(&targets)?;
+                (targets, preimages)
+            }
+        };
+        core::check_closure_budget(closure_members.len() as u32, closure_edges)?;
         let precedence: Precedence = req
             .config
             .raw()
@@ -935,8 +1054,7 @@ impl ProfileManager {
             .map(|v| json_ccj::decode(&json_ccj::canonical(v)?))
             .transpose()?
             .unwrap_or_default();
-        let integrity: Vec<_> = closure
-            .members
+        let integrity: Vec<_> = closure_members
             .values()
             .filter(|m| m.lock.kind == "skill")
             .map(|m| {
@@ -947,17 +1065,16 @@ impl ProfileManager {
         let lock = ContextLock {
             schema_version: 6,
             hash_version: Some(2),
-            root: req.name.clone(),
-            members: closure.members.values().map(|m| m.lock.clone()).collect(),
+            root: root_pkg.clone(),
+            members: closure_members.values().map(|m| m.lock.clone()).collect(),
             precedence: Some(precedence.clone()),
             codex_settings: Some(BTreeMap::new()),
             codex_settings_contributions: Some(Vec::new()),
             skill_plan: None,
             skill_plan_sha256: None,
             skill_integrity: Some(integrity),
-            startup_verification_level: closure
-                .members
-                .get(&format!("context:{}", req.name))
+            startup_verification_level: closure_members
+                .get(&format!("context:{root_pkg}"))
                 .and_then(|m| m.manifest.get("startup_verification"))
                 .and_then(|v| v.get("level"))
                 .and_then(Value::as_u64)
@@ -971,8 +1088,7 @@ impl ProfileManager {
             order.len() as u32,
             lock.members.iter().filter(|m| m.kind == "context").count() as u32,
         )?;
-        let stores = closure
-            .members
+        let stores = closure_members
             .iter()
             .map(|(key, member)| Ok((key.clone(), self.store(&member.files)?)))
             .collect::<Result<_, ProfileError>>()?;
@@ -1076,16 +1192,114 @@ impl ProfileManager {
         }
         Ok(files)
     }
-    fn load(&self, name: &str) -> Result<(ContextLock, Metadata), ProfileError> {
+    fn load_lock(&self, name: &str) -> Result<ContextLock, ProfileError> {
         ProfileId::parse(name)?;
-        let directory = self.home.join("profiles").join(name);
-        let lock = ContextLock::parse(&read_file(&directory.join("lock.json"))?)?;
+        let lock = ContextLock::parse(&read_file(
+            &self.home.join("profiles").join(name).join("lock.json"),
+        )?)?;
         core::lock_schema_readable(lock.schema_version)?;
-        let metadata: Metadata = json_ccj::decode(&read_file(&directory.join("metadata.json"))?)?;
-        if metadata.name != name || lock.root != name || lock.hash()? != metadata.lock_sha256 {
+        Ok(lock)
+    }
+    fn load(&self, name: &str) -> Result<(ContextLock, Metadata), ProfileError> {
+        let lock = self.load_lock(name)?;
+        let metadata: Metadata = json_ccj::decode(&read_file(
+            &self.home.join("profiles").join(name).join("metadata.json"),
+        )?)?;
+        if metadata.name != name || lock.hash()? != metadata.lock_sha256 {
             return Err(ProfileError::Invalid("profile integrity mismatch"));
         }
         Ok((lock, metadata))
+    }
+    /// Read saved install inputs from Rust `metadata.json` or legacy Go `source.json` + `lock.json`.
+    pub fn saved_install_inputs(&self, name: &str) -> Result<SavedInstallInputs, ProfileError> {
+        ProfileId::parse(name)?;
+        let dir = self.home.join("profiles").join(name);
+        let meta_path = dir.join("metadata.json");
+        reject_symlinks(&meta_path)?;
+        if meta_path.try_exists()? {
+            let (_, m) = self.load(name)?;
+            return Ok(SavedInstallInputs {
+                source: m.source,
+                source_id: m.source_id,
+                ref_spec: m.ref_spec,
+                directory: m.directory,
+            });
+        }
+        let source_path = dir.join("source.json");
+        reject_symlinks(&source_path)?;
+        if !source_path.try_exists()? {
+            return Err(CoreError::EvidenceUnavailable.into());
+        }
+        let lock = self.load_lock(name)?;
+        let legacy: LegacyProfileSource = json_ccj::decode(&read_file(&source_path)?)?;
+        if !legacy.directory.is_empty() {
+            RepoRelPath::parse(&legacy.directory)?;
+        }
+        match legacy.kind.as_str() {
+            "git" => {
+                let source_id = SourceId::parse(&legacy.git)?;
+                let source = if legacy.git.contains("://")
+                    || legacy
+                        .git
+                        .split_once(':')
+                        .is_some_and(|(host, _)| !host.contains('/'))
+                {
+                    legacy.git
+                } else {
+                    format!("https://{source_id}")
+                };
+                let req = legacy.requirement;
+                let forms = [
+                    !req.revision.is_empty(),
+                    !req.tag.is_empty(),
+                    !req.range.is_empty(),
+                ]
+                .into_iter()
+                .filter(|b| *b)
+                .count();
+                if forms > 1 {
+                    return Err(ProfileError::Invalid("ambiguous legacy source requirement"));
+                }
+                let ref_spec = if !req.revision.is_empty() {
+                    req.revision
+                } else if !req.tag.is_empty() {
+                    if req.tag.starts_with("refs/tags/") {
+                        req.tag
+                    } else {
+                        format!("refs/tags/{}", req.tag)
+                    }
+                } else if !req.range.is_empty() {
+                    String::new()
+                } else {
+                    lock.members
+                        .iter()
+                        .find(|m| m.kind == "context" && m.name == lock.root)
+                        .map(|m| m.commit.clone())
+                        .filter(|c| !c.is_empty())
+                        .ok_or(CoreError::EvidenceUnavailable)?
+                };
+                Ok(SavedInstallInputs {
+                    source,
+                    source_id: source_id.to_string(),
+                    ref_spec,
+                    directory: legacy.directory,
+                })
+            }
+            "path" => {
+                if legacy.path.is_empty() {
+                    return Err(ProfileError::Invalid("legacy path source missing path"));
+                }
+                Ok(SavedInstallInputs {
+                    source: legacy.path,
+                    source_id: String::new(),
+                    ref_spec: "refs/heads/main".into(),
+                    directory: legacy.directory,
+                })
+            }
+            _ => Err(ProfileError::Invalid(
+                "profile source kind cannot be synced",
+            )),
+        }
     }
     fn compose(&self, lock: &ContextLock, metadata: &Metadata) -> Result<Vec<u8>, ProfileError> {
         let precedence = lock.precedence.clone().unwrap_or_default();
@@ -1114,7 +1328,8 @@ impl ProfileManager {
                     let path = value_string(module, "path")?;
                     RepoRelPath::parse(path)?;
                     let bytes = files
-                        .get(path)
+                        .get(&format!("context/{path}"))
+                        .or_else(|| files.get(path))
                         .ok_or(ProfileError::Invalid("context module missing"))?;
                     rendered.push(b'\n');
                     rendered.extend(bytes);
@@ -1190,7 +1405,11 @@ impl ProfileManager {
                 .map_err(|_| ProfileError::Invalid("profile name"))?;
             ProfileId::parse(&name)?;
             if entry.path().join("lock.json").try_exists()? {
-                self.load(&name)?;
+                if entry.path().join("metadata.json").try_exists()? {
+                    self.load(&name)?;
+                } else {
+                    self.load_lock(&name)?;
+                }
                 names.push(name);
             }
         }
@@ -1261,9 +1480,16 @@ impl ProfileManager {
                     .drift
                     .push("root-context: differs from installed lock and store".into());
             }
-            if !homes::read_surface_tree(&home.join(skills_path))
-                .is_ok_and(|files| files == expected_skills)
-            {
+            let skills_match = match homes::read_surface_tree(&home.join(skills_path)) {
+                Ok(files) => files == expected_skills,
+                Err(ProfileError::Io(e))
+                    if e.kind() == std::io::ErrorKind::NotFound && expected_skills.is_empty() =>
+                {
+                    true
+                }
+                Err(_) => false,
+            };
+            if !skills_match {
                 inspection
                     .drift
                     .push("skills: differ from installed lock and store".into());
@@ -1289,8 +1515,61 @@ impl ProfileManager {
             homes,
         })
     }
+    pub fn profile_status_with_mask(
+        &self,
+        name: &str,
+        fallback_mask: u32,
+    ) -> Result<ProfileStatus, ProfileError> {
+        ProfileId::parse(name)?;
+        let meta = self.home.join("profiles").join(name).join("metadata.json");
+        reject_symlinks(&meta)?;
+        if meta.try_exists()? {
+            return self.profile_status(name);
+        }
+        let lock = self.load_lock(name)?;
+        let env_root = self.home.join("environments").join(name);
+        let mut homes = homes::inspect_managed_homes(&env_root, fallback_mask)?;
+        let lock_digest = sha256_hex(&lock.canonical()?);
+        for inspection in &mut homes.homes {
+            let home = env_root.join(&inspection.harness);
+            let marker = read_file(&home.join(".agent-environment.json"))
+                .and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into));
+            if marker.is_ok_and(|marker| {
+                marker
+                    .raw()
+                    .get("profile")
+                    .and_then(|v| v.get("lock_sha256"))
+                    .and_then(Value::as_str)
+                    != Some(lock_digest.as_str())
+            }) {
+                inspection
+                    .drift
+                    .push("marker: installed lock digest mismatch".into());
+            }
+        }
+        Ok(ProfileStatus {
+            name: name.into(),
+            lock_sha256: lock.hash()?,
+            homes,
+        })
+    }
     pub fn profile_graph(&self, name: &str) -> Result<Vec<u8>, ProfileError> {
-        let (lock, metadata) = self.load(name)?;
+        let (_, metadata) = self.load(name)?;
+        self.profile_graph_with_mask(name, metadata.enabled_mask)
+    }
+    pub fn profile_graph_with_mask(
+        &self,
+        name: &str,
+        fallback_mask: u32,
+    ) -> Result<Vec<u8>, ProfileError> {
+        let meta = self.home.join("profiles").join(name).join("metadata.json");
+        reject_symlinks(&meta)?;
+        let (lock, enabled_mask) = if meta.try_exists()? {
+            let (lock, metadata) = self.load(name)?;
+            (lock, metadata.enabled_mask)
+        } else {
+            (self.load_lock(name)?, fallback_mask)
+        };
         let bytes = lock.canonical()?;
         let inputs = json!([{"root":name,"path":"lock.json","sha256":sha256_hex(&bytes),"bytes":bytes.len()}]);
         let id = |tuple: &[String]| {
@@ -1364,7 +1643,7 @@ impl ProfileManager {
         }
         let mut environments = Vec::new();
         for h in homes::CATALOG {
-            if core::harness_effect_allowed(metadata.enabled_mask, h).is_ok() {
+            if core::harness_effect_allowed(enabled_mask, h).is_ok() {
                 use haligward_wire::ident::HarnessExt;
                 environments.push(h.canonical());
             }
@@ -1448,8 +1727,7 @@ impl ProfileManager {
             .join("lock.json")
             .try_exists()?
         {
-            self.load(name)?
-                .0
+            self.load_lock(name)?
                 .members
                 .into_iter()
                 .filter(|m| m.kind == "skill")
