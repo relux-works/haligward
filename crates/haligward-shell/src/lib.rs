@@ -7,6 +7,10 @@ pub mod agentapi;
 pub mod config_store;
 pub mod error;
 pub mod fs_safe;
+pub mod gitops;
+pub mod homes;
+pub mod launch;
+pub mod profiles;
 pub mod providers;
 
 pub use error::{Result, ShellError};
