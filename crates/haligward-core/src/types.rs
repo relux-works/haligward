@@ -39,6 +39,7 @@ pub const MARKER_SCHEMA_V1: u16 = 0x0001;
 pub const MARKER_SCHEMA_V2: u16 = 0x0002;
 pub const MARKER_SCHEMA_V3: u16 = 0x0003;
 pub const MARKER_SCHEMA_V4: u16 = 0x0004;
+pub const MARKER_SCHEMA_V7: u16 = 0x0007;
 
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]

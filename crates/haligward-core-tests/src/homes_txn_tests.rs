@@ -103,7 +103,7 @@ fn recover_publication_table() {
 fn legacy_reader_schemas() {
     for s in (0u16..=64).chain([u16::MAX]) {
         let lock_ok = [1u16, 2, 4, 5, 6].contains(&s);
-        let marker_ok = (1..=4).contains(&s);
+        let marker_ok = [1u16, 2, 3, 4, 7].contains(&s);
         assert_eq!(lock_schema_readable(s).is_ok(), lock_ok, "{s}");
         assert_eq!(marker_schema_readable(s).is_ok(), marker_ok, "{s}");
         if !lock_ok {

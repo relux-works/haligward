@@ -6,7 +6,7 @@ use crate::types::{
     CoreError, HARNESS_ALL_MASK, HARNESS_ANTIGRAVITY_BIT, HARNESS_CLAUDE_CODE_BIT,
     HARNESS_CODEX_CLI_BIT, HARNESS_KIMI_CODE_BIT, Harness, LOCK_SCHEMA_V1, LOCK_SCHEMA_V2,
     LOCK_SCHEMA_V4, LOCK_SCHEMA_V5, LOCK_SCHEMA_V6, MARKER_SCHEMA_V1, MARKER_SCHEMA_V4,
-    MAX_PROVIDER_TIMEOUT_SECS, PublicationPhase,
+    MARKER_SCHEMA_V7, MAX_PROVIDER_TIMEOUT_SECS, PublicationPhase,
 };
 
 /// Single bit of a harness in an enabled-harness mask.
@@ -151,10 +151,11 @@ pub fn lock_schema_readable(schema: u16) -> Result<(), CoreError> {
     }
 }
 
-/// Legacy `.agent-environment` marker readers: schemas `{1, 2, 3, 4}`.
+/// Legacy `.agent-environment` marker readers: schemas `{1, 2, 3, 4, 7}`
+/// (matching live Go Codex-C v7 managed homes).
 pub fn marker_schema_readable(schema: u16) -> Result<(), CoreError> {
     match schema {
-        MARKER_SCHEMA_V1..=MARKER_SCHEMA_V4 => Ok(()),
+        MARKER_SCHEMA_V1..=MARKER_SCHEMA_V4 | MARKER_SCHEMA_V7 => Ok(()),
         _ => Err(CoreError::UnsupportedMarkerSchema),
     }
 }

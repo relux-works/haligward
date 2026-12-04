@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace haligward_core
 
 /-- [haligward_core::types::Harness]
-    Source: 'crates/haligward-core/src/types.rs', lines 68:0-73:1
+    Source: 'crates/haligward-core/src/types.rs', lines 69:0-74:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.Harness where
@@ -63,7 +63,7 @@ def homes_txn.harness_bit (h : types.Harness) : Result Std.U32 := do
   | types.Harness.KimiCode => ok types.HARNESS_KIMI_CODE_BIT
 
 /-- [haligward_core::types::CoreError]
-    Source: 'crates/haligward-core/src/types.rs', lines 159:0-208:1
+    Source: 'crates/haligward-core/src/types.rs', lines 160:0-209:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.CoreError where
@@ -209,7 +209,7 @@ def homes_txn.begin_staged_publication
   else ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted)
 
 /-- [haligward_core::types::PublicationPhase]
-    Source: 'crates/haligward-core/src/types.rs', lines 150:0-155:1
+    Source: 'crates/haligward-core/src/types.rs', lines 151:0-156:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.PublicationPhase where
@@ -332,7 +332,7 @@ def homes_txn.lock_schema_readable
             ok (core.result.Result.Err types.CoreError.UnsupportedLockSchema)
 
 /-- [haligward_core::homes_txn::marker_schema_readable]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 155:0-160:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 156:0-161:1
     Visibility: public -/
 def homes_txn.marker_schema_readable
   (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
@@ -340,11 +340,18 @@ def homes_txn.marker_schema_readable
   then
     if schema <= 4#u16
     then ok (core.result.Result.Ok ())
-    else ok (core.result.Result.Err types.CoreError.UnsupportedMarkerSchema)
-  else ok (core.result.Result.Err types.CoreError.UnsupportedMarkerSchema)
+    else
+      match schema with
+      | 7#uscalar => ok (core.result.Result.Ok ())
+      | _ =>
+        ok (core.result.Result.Err types.CoreError.UnsupportedMarkerSchema)
+  else
+    match schema with
+    | 7#uscalar => ok (core.result.Result.Ok ())
+    | _ => ok (core.result.Result.Err types.CoreError.UnsupportedMarkerSchema)
 
 /-- [haligward_core::homes_txn::validate_provider_timeout]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 163:0-168:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 164:0-169:1
     Visibility: public -/
 def homes_txn.validate_provider_timeout
   (secs : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
@@ -636,7 +643,7 @@ def ident.validate_canonical_length
   else ok (core.result.Result.Err types.CoreError.InvalidSourceIdentity)
 
 /-- [haligward_core::types::KnobKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 127:0-146:1
+    Source: 'crates/haligward-core/src/types.rs', lines 128:0-147:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.KnobKind where
@@ -804,7 +811,7 @@ def knob.validate_waiver_hash_version
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::ProfileSelKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 120:0-123:1
+    Source: 'crates/haligward-core/src/types.rs', lines 121:0-124:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.ProfileSelKind where
@@ -848,7 +855,7 @@ def knob.validate_knob_edit
       Std.U16 (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::PlacementRule]
-    Source: 'crates/haligward-core/src/types.rs', lines 105:0-108:1
+    Source: 'crates/haligward-core/src/types.rs', lines 106:0-109:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.PlacementRule where
@@ -856,7 +863,7 @@ inductive types.PlacementRule where
 | WinnerFirst : types.PlacementRule
 
 /-- [haligward_core::types::WinnerRule]
-    Source: 'crates/haligward-core/src/types.rs', lines 98:0-101:1
+    Source: 'crates/haligward-core/src/types.rs', lines 99:0-102:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.WinnerRule where
@@ -881,7 +888,7 @@ def order.emitted_ascending
     | types.PlacementRule.WinnerFirst => ok true
 
 /-- [haligward_core::types::OrderCmp]
-    Source: 'crates/haligward-core/src/types.rs', lines 112:0-116:1
+    Source: 'crates/haligward-core/src/types.rs', lines 113:0-117:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.OrderCmp where
@@ -950,7 +957,7 @@ def order.check_ccj_int_bounds
   else ok (core.result.Result.Err types.CoreError.CcjNumberOutOfBounds)
 
 /-- [haligward_core::types::Posture]
-    Source: 'crates/haligward-core/src/types.rs', lines 61:0-64:1
+    Source: 'crates/haligward-core/src/types.rs', lines 62:0-65:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.Posture where
@@ -987,7 +994,7 @@ def policy.effective_posture
     else ok user
 
 /-- [haligward_core::types::ObservationKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 53:0-57:1
+    Source: 'crates/haligward-core/src/types.rs', lines 54:0-58:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.ObservationKind where
@@ -1248,7 +1255,7 @@ def resolve.admit_member_pin
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::SigAlg]
-    Source: 'crates/haligward-core/src/types.rs', lines 87:0-94:1
+    Source: 'crates/haligward-core/src/types.rs', lines 88:0-95:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.SigAlg where
@@ -1619,8 +1626,13 @@ def types.MIN_CCJ_SAFE_INT : Std.I64 := (-9007199254740991)#i64
     Visibility: public -/
 @[global_simps, irreducible] def types.MARKER_SCHEMA_V4 : Std.U16 := 4#u16
 
+/-- [haligward_core::types::MARKER_SCHEMA_V7]
+    Source: 'crates/haligward-core/src/types.rs', lines 42:0-42:41
+    Visibility: public -/
+@[global_simps, irreducible] def types.MARKER_SCHEMA_V7 : Std.U16 := 7#u16
+
 /-- [haligward_core::types::VerdictKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 45:0-49:1
+    Source: 'crates/haligward-core/src/types.rs', lines 46:0-50:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.VerdictKind where
@@ -1629,14 +1641,14 @@ inductive types.VerdictKind where
 | Close : types.VerdictKind
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::VerdictKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 44:9-44:14
+    Source: 'crates/haligward-core/src/types.rs', lines 45:9-45:14
     Visibility: public -/
 def types.VerdictKind.Insts.CoreCloneClone.clone
   (self : types.VerdictKind) : Result types.VerdictKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::VerdictKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 44:9-44:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 45:9-45:14 -/
 @[reducible]
 def types.VerdictKind.Insts.CoreCloneClone : core.clone.Clone types.VerdictKind
   := {
@@ -1644,7 +1656,7 @@ def types.VerdictKind.Insts.CoreCloneClone : core.clone.Clone types.VerdictKind
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::VerdictKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 44:16-44:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 45:16-45:20 -/
 @[reducible]
 def types.VerdictKind.Insts.CoreMarkerCopy : core.marker.Copy types.VerdictKind
   := {
@@ -1652,14 +1664,14 @@ def types.VerdictKind.Insts.CoreMarkerCopy : core.marker.Copy types.VerdictKind
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ObservationKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 52:9-52:14
+    Source: 'crates/haligward-core/src/types.rs', lines 53:9-53:14
     Visibility: public -/
 def types.ObservationKind.Insts.CoreCloneClone.clone
   (self : types.ObservationKind) : Result types.ObservationKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ObservationKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 52:9-52:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 53:9-53:14 -/
 @[reducible]
 def types.ObservationKind.Insts.CoreCloneClone : core.clone.Clone
   types.ObservationKind := {
@@ -1667,7 +1679,7 @@ def types.ObservationKind.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::ObservationKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 52:16-52:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 53:16-53:20 -/
 @[reducible]
 def types.ObservationKind.Insts.CoreMarkerCopy : core.marker.Copy
   types.ObservationKind := {
@@ -1675,49 +1687,49 @@ def types.ObservationKind.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Posture}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 60:9-60:14
+    Source: 'crates/haligward-core/src/types.rs', lines 61:9-61:14
     Visibility: public -/
 def types.Posture.Insts.CoreCloneClone.clone
   (self : types.Posture) : Result types.Posture := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Posture}]
-    Source: 'crates/haligward-core/src/types.rs', lines 60:9-60:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 61:9-61:14 -/
 @[reducible]
 def types.Posture.Insts.CoreCloneClone : core.clone.Clone types.Posture := {
   clone := types.Posture.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::Posture}]
-    Source: 'crates/haligward-core/src/types.rs', lines 60:16-60:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 61:16-61:20 -/
 @[reducible]
 def types.Posture.Insts.CoreMarkerCopy : core.marker.Copy types.Posture := {
   cloneInst := types.Posture.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Harness}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 67:9-67:14
+    Source: 'crates/haligward-core/src/types.rs', lines 68:9-68:14
     Visibility: public -/
 def types.Harness.Insts.CoreCloneClone.clone
   (self : types.Harness) : Result types.Harness := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Harness}]
-    Source: 'crates/haligward-core/src/types.rs', lines 67:9-67:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 68:9-68:14 -/
 @[reducible]
 def types.Harness.Insts.CoreCloneClone : core.clone.Clone types.Harness := {
   clone := types.Harness.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::Harness}]
-    Source: 'crates/haligward-core/src/types.rs', lines 67:16-67:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 68:16-68:20 -/
 @[reducible]
 def types.Harness.Insts.CoreMarkerCopy : core.marker.Copy types.Harness := {
   cloneInst := types.Harness.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::ProviderRole]
-    Source: 'crates/haligward-core/src/types.rs', lines 77:0-83:1
+    Source: 'crates/haligward-core/src/types.rs', lines 78:0-84:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.ProviderRole where
@@ -1728,14 +1740,14 @@ inductive types.ProviderRole where
 | EgressFirewall : types.ProviderRole
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProviderRole}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 76:9-76:14
+    Source: 'crates/haligward-core/src/types.rs', lines 77:9-77:14
     Visibility: public -/
 def types.ProviderRole.Insts.CoreCloneClone.clone
   (self : types.ProviderRole) : Result types.ProviderRole := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProviderRole}]
-    Source: 'crates/haligward-core/src/types.rs', lines 76:9-76:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 77:9-77:14 -/
 @[reducible]
 def types.ProviderRole.Insts.CoreCloneClone : core.clone.Clone
   types.ProviderRole := {
@@ -1743,7 +1755,7 @@ def types.ProviderRole.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::ProviderRole}]
-    Source: 'crates/haligward-core/src/types.rs', lines 76:16-76:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 77:16-77:20 -/
 @[reducible]
 def types.ProviderRole.Insts.CoreMarkerCopy : core.marker.Copy
   types.ProviderRole := {
@@ -1751,35 +1763,35 @@ def types.ProviderRole.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SigAlg}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 86:9-86:14
+    Source: 'crates/haligward-core/src/types.rs', lines 87:9-87:14
     Visibility: public -/
 def types.SigAlg.Insts.CoreCloneClone.clone
   (self : types.SigAlg) : Result types.SigAlg := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SigAlg}]
-    Source: 'crates/haligward-core/src/types.rs', lines 86:9-86:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 87:9-87:14 -/
 @[reducible]
 def types.SigAlg.Insts.CoreCloneClone : core.clone.Clone types.SigAlg := {
   clone := types.SigAlg.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SigAlg}]
-    Source: 'crates/haligward-core/src/types.rs', lines 86:16-86:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 87:16-87:20 -/
 @[reducible]
 def types.SigAlg.Insts.CoreMarkerCopy : core.marker.Copy types.SigAlg := {
   cloneInst := types.SigAlg.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::WinnerRule}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 97:9-97:14
+    Source: 'crates/haligward-core/src/types.rs', lines 98:9-98:14
     Visibility: public -/
 def types.WinnerRule.Insts.CoreCloneClone.clone
   (self : types.WinnerRule) : Result types.WinnerRule := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::WinnerRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 97:9-97:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 98:9-98:14 -/
 @[reducible]
 def types.WinnerRule.Insts.CoreCloneClone : core.clone.Clone types.WinnerRule
   := {
@@ -1787,7 +1799,7 @@ def types.WinnerRule.Insts.CoreCloneClone : core.clone.Clone types.WinnerRule
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::WinnerRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 97:16-97:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 98:16-98:20 -/
 @[reducible]
 def types.WinnerRule.Insts.CoreMarkerCopy : core.marker.Copy types.WinnerRule
   := {
@@ -1795,14 +1807,14 @@ def types.WinnerRule.Insts.CoreMarkerCopy : core.marker.Copy types.WinnerRule
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PlacementRule}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 104:9-104:14
+    Source: 'crates/haligward-core/src/types.rs', lines 105:9-105:14
     Visibility: public -/
 def types.PlacementRule.Insts.CoreCloneClone.clone
   (self : types.PlacementRule) : Result types.PlacementRule := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PlacementRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 104:9-104:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 105:9-105:14 -/
 @[reducible]
 def types.PlacementRule.Insts.CoreCloneClone : core.clone.Clone
   types.PlacementRule := {
@@ -1810,7 +1822,7 @@ def types.PlacementRule.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::PlacementRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 104:16-104:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 105:16-105:20 -/
 @[reducible]
 def types.PlacementRule.Insts.CoreMarkerCopy : core.marker.Copy
   types.PlacementRule := {
@@ -1818,35 +1830,35 @@ def types.PlacementRule.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::OrderCmp}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 111:9-111:14
+    Source: 'crates/haligward-core/src/types.rs', lines 112:9-112:14
     Visibility: public -/
 def types.OrderCmp.Insts.CoreCloneClone.clone
   (self : types.OrderCmp) : Result types.OrderCmp := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::OrderCmp}]
-    Source: 'crates/haligward-core/src/types.rs', lines 111:9-111:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 112:9-112:14 -/
 @[reducible]
 def types.OrderCmp.Insts.CoreCloneClone : core.clone.Clone types.OrderCmp := {
   clone := types.OrderCmp.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::OrderCmp}]
-    Source: 'crates/haligward-core/src/types.rs', lines 111:16-111:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 112:16-112:20 -/
 @[reducible]
 def types.OrderCmp.Insts.CoreMarkerCopy : core.marker.Copy types.OrderCmp := {
   cloneInst := types.OrderCmp.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProfileSelKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 119:9-119:14
+    Source: 'crates/haligward-core/src/types.rs', lines 120:9-120:14
     Visibility: public -/
 def types.ProfileSelKind.Insts.CoreCloneClone.clone
   (self : types.ProfileSelKind) : Result types.ProfileSelKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProfileSelKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 119:9-119:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 120:9-120:14 -/
 @[reducible]
 def types.ProfileSelKind.Insts.CoreCloneClone : core.clone.Clone
   types.ProfileSelKind := {
@@ -1854,7 +1866,7 @@ def types.ProfileSelKind.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::ProfileSelKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 119:16-119:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 120:16-120:20 -/
 @[reducible]
 def types.ProfileSelKind.Insts.CoreMarkerCopy : core.marker.Copy
   types.ProfileSelKind := {
@@ -1862,35 +1874,35 @@ def types.ProfileSelKind.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::KnobKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 126:9-126:14
+    Source: 'crates/haligward-core/src/types.rs', lines 127:9-127:14
     Visibility: public -/
 def types.KnobKind.Insts.CoreCloneClone.clone
   (self : types.KnobKind) : Result types.KnobKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::KnobKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 126:9-126:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 127:9-127:14 -/
 @[reducible]
 def types.KnobKind.Insts.CoreCloneClone : core.clone.Clone types.KnobKind := {
   clone := types.KnobKind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::KnobKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 126:16-126:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 127:16-127:20 -/
 @[reducible]
 def types.KnobKind.Insts.CoreMarkerCopy : core.marker.Copy types.KnobKind := {
   cloneInst := types.KnobKind.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PublicationPhase}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 149:9-149:14
+    Source: 'crates/haligward-core/src/types.rs', lines 150:9-150:14
     Visibility: public -/
 def types.PublicationPhase.Insts.CoreCloneClone.clone
   (self : types.PublicationPhase) : Result types.PublicationPhase := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PublicationPhase}]
-    Source: 'crates/haligward-core/src/types.rs', lines 149:9-149:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 150:9-150:14 -/
 @[reducible]
 def types.PublicationPhase.Insts.CoreCloneClone : core.clone.Clone
   types.PublicationPhase := {
@@ -1898,7 +1910,7 @@ def types.PublicationPhase.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::PublicationPhase}]
-    Source: 'crates/haligward-core/src/types.rs', lines 149:16-149:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 150:16-150:20 -/
 @[reducible]
 def types.PublicationPhase.Insts.CoreMarkerCopy : core.marker.Copy
   types.PublicationPhase := {
@@ -1906,14 +1918,14 @@ def types.PublicationPhase.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::CoreError}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 158:9-158:14
+    Source: 'crates/haligward-core/src/types.rs', lines 159:9-159:14
     Visibility: public -/
 def types.CoreError.Insts.CoreCloneClone.clone
   (self : types.CoreError) : Result types.CoreError := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::CoreError}]
-    Source: 'crates/haligward-core/src/types.rs', lines 158:9-158:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 159:9-159:14 -/
 @[reducible]
 def types.CoreError.Insts.CoreCloneClone : core.clone.Clone types.CoreError
   := {
@@ -1921,7 +1933,7 @@ def types.CoreError.Insts.CoreCloneClone : core.clone.Clone types.CoreError
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::CoreError}]
-    Source: 'crates/haligward-core/src/types.rs', lines 158:16-158:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 159:16-159:20 -/
 @[reducible]
 def types.CoreError.Insts.CoreMarkerCopy : core.marker.Copy types.CoreError
   := {
@@ -1929,7 +1941,7 @@ def types.CoreError.Insts.CoreMarkerCopy : core.marker.Copy types.CoreError
 }
 
 /-- [haligward_core::types::Verdict]
-    Source: 'crates/haligward-core/src/types.rs', lines 212:0-216:1
+    Source: 'crates/haligward-core/src/types.rs', lines 213:0-217:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.Verdict where
@@ -1938,21 +1950,21 @@ inductive types.Verdict where
 | Close : Std.U16 → types.Verdict
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Verdict}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 211:9-211:14
+    Source: 'crates/haligward-core/src/types.rs', lines 212:9-212:14
     Visibility: public -/
 def types.Verdict.Insts.CoreCloneClone.clone
   (self : types.Verdict) : Result types.Verdict := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Verdict}]
-    Source: 'crates/haligward-core/src/types.rs', lines 211:9-211:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 212:9-212:14 -/
 @[reducible]
 def types.Verdict.Insts.CoreCloneClone : core.clone.Clone types.Verdict := {
   clone := types.Verdict.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::Verdict}]
-    Source: 'crates/haligward-core/src/types.rs', lines 211:16-211:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 212:16-212:20 -/
 @[reducible]
 def types.Verdict.Insts.CoreMarkerCopy : core.marker.Copy types.Verdict := {
   cloneInst := types.Verdict.Insts.CoreCloneClone

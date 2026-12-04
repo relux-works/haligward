@@ -47,7 +47,10 @@ pub struct Precedence {
 }
 impl Default for Precedence {
     fn default() -> Self {
-        Self { winner: "higher-weight".into(), placement: "winner-last".into() }
+        Self {
+            winner: "higher-weight".into(),
+            placement: "winner-last".into(),
+        }
     }
 }
 impl Precedence {
@@ -90,9 +93,13 @@ pub struct ContextLock {
 }
 fn package_version(s: &str) -> bool {
     let (base, pre) = s.split_once('-').map_or((s, None), |(b, p)| (b, Some(p)));
-    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'));
+    let numeric = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s == "0" || !s.starts_with('0'))
+    };
     base.split('.').count() == 3
-        && base.split('.').all(|p| numeric(p) && p.parse::<i64>().is_ok())
+        && base
+            .split('.')
+            .all(|p| numeric(p) && p.parse::<i64>().is_ok())
         && pre.is_none_or(|p| {
             p.split('.').all(|id| {
                 !id.is_empty()
@@ -102,7 +109,9 @@ fn package_version(s: &str) -> bool {
         })
 }
 fn digest(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn prefixed_digest(s: &str) -> bool {
     s.strip_prefix("sha256:").is_some_and(digest)
@@ -123,11 +132,22 @@ impl ContextLock {
         {
             return Err(WireError::UnsupportedLockSchema);
         }
-        if self.members.len() > 256 || self.members.iter().map(|m| m.required_by.len()).sum::<usize>() > 1024 {
+        if self.members.len() > 256
+            || self
+                .members
+                .iter()
+                .map(|m| m.required_by.len())
+                .sum::<usize>()
+                > 1024
+        {
             return Err(WireError::ClosureBudgetExceeded);
         }
         ProfileId::parse(&self.root)?;
-        if !self.members.iter().any(|m| m.kind == "context" && m.name == self.root) {
+        if !self
+            .members
+            .iter()
+            .any(|m| m.kind == "context" && m.name == self.root)
+        {
             return Err(WireError::InvalidKnobValue);
         }
         let mut previous = None;
@@ -152,11 +172,16 @@ impl ContextLock {
                 {
                     return Err(WireError::SameRepoCommitMismatch);
                 }
-            } else if !digest(&m.state_sha256) || m.kind != "context" || !m.source.is_empty() || !m.directory.is_empty()
+            } else if !digest(&m.state_sha256)
+                || m.kind != "context"
+                || !m.source.is_empty()
+                || !m.directory.is_empty()
             {
                 return Err(WireError::InvalidKnobValue);
             }
-            if !m.directory.is_empty() && !(self.schema_version == 5 && m.kind == "skill" && m.directory == ".") {
+            if !m.directory.is_empty()
+                && !(self.schema_version == 5 && m.kind == "skill" && m.directory == ".")
+            {
                 RepoRelPath::parse(&m.directory)?;
             }
             if (m.kind != "skill" || !m.version.is_empty()) && !package_version(&m.version)
@@ -165,7 +190,11 @@ impl ContextLock {
             {
                 return Err(WireError::InvalidKnobValue);
             }
-            if !m.required_by.windows(2).all(|w| matches!(w, [a,b] if a < b)) {
+            if !m
+                .required_by
+                .windows(2)
+                .all(|w| matches!(w, [a,b] if a < b))
+            {
                 return Err(WireError::InvalidKnobValue);
             }
             for name in &m.required_by {
@@ -173,9 +202,15 @@ impl ContextLock {
             }
         }
         if self.schema_version >= 4 {
-            self.precedence.as_ref().ok_or(WireError::InvalidKnobValue)?.rules()?;
+            self.precedence
+                .as_ref()
+                .ok_or(WireError::InvalidKnobValue)?
+                .rules()?;
             if !self.codex_settings.as_ref().is_some_and(BTreeMap::is_empty)
-                || !self.codex_settings_contributions.as_ref().is_some_and(Vec::is_empty)
+                || !self
+                    .codex_settings_contributions
+                    .as_ref()
+                    .is_some_and(Vec::is_empty)
             {
                 return Err(WireError::InvalidKnobValue);
             }
@@ -186,7 +221,10 @@ impl ContextLock {
             return Err(WireError::UnsupportedLockSchema);
         }
         if self.schema_version == 5 {
-            let plan = self.skill_plan.as_ref().ok_or(WireError::EvidenceUnavailable)?;
+            let plan = self
+                .skill_plan
+                .as_ref()
+                .ok_or(WireError::EvidenceUnavailable)?;
             validate_plan(plan)?;
             if self.skill_plan_sha256.as_deref() != Some(hashed(plan)?.as_str()) {
                 return Err(WireError::LockDigestMismatch);
@@ -198,7 +236,10 @@ impl ContextLock {
             if self.startup_verification_level.is_some_and(|n| n > 3) {
                 return Err(WireError::InvalidKnobValue);
             }
-            let entries = self.skill_integrity.as_ref().ok_or(WireError::EvidenceUnavailable)?;
+            let entries = self
+                .skill_integrity
+                .as_ref()
+                .ok_or(WireError::EvidenceUnavailable)?;
             let skills: Vec<_> = self.members.iter().filter(|m| m.kind == "skill").collect();
             if entries.len() != skills.len() {
                 return Err(WireError::EvidenceUnavailable);
@@ -211,7 +252,11 @@ impl ContextLock {
         } else if self.skill_integrity.is_some() || self.startup_verification_level.is_some() {
             return Err(WireError::UnsupportedLockSchema);
         }
-        emitted_order(&self.members, WinnerRule::HigherWeight, PlacementRule::WinnerLast)?;
+        emitted_order(
+            &self.members,
+            WinnerRule::HigherWeight,
+            PlacementRule::WinnerLast,
+        )?;
         Ok(())
     }
     pub fn canonical(&self) -> Result<Vec<u8>> {
@@ -238,12 +283,18 @@ impl ContextLock {
     }
 }
 fn validate_plan(v: &Value) -> Result<()> {
-    shape(v, "schema_version!:n nodes!:a edges!:a direct_constraints!:a")?;
+    shape(
+        v,
+        "schema_version!:n nodes!:a edges!:a direct_constraints!:a",
+    )?;
     if member(v, "schema_version")?.as_u64() != Some(1) {
         return Err(WireError::UnsupportedSchemaVersion);
     }
     for n in array(member(v, "nodes")?)? {
-        shape(n, "kind!:s name!:s source!:s commit!:s directory!:s hash_version!:n content_sha256!:s")?;
+        shape(
+            n,
+            "kind!:s name!:s source!:s commit!:s directory!:s hash_version!:n content_sha256!:s",
+        )?;
     }
     for e in array(member(v, "edges")?)? {
         shape(e, "consumer!:o provider!:s ref!:o mode!:s commands:l")?;
@@ -251,12 +302,20 @@ fn validate_plan(v: &Value) -> Result<()> {
         shape(member(e, "ref")?, "kind!:s value!:s")?;
     }
     for d in array(member(v, "direct_constraints")?)? {
-        shape(d, "name!:s source!:s commit!:s directory!:s ref!:o declaration_sha256!:s")?;
+        shape(
+            d,
+            "name!:s source!:s commit!:s directory!:s ref!:o declaration_sha256!:s",
+        )?;
         shape(member(d, "ref")?, "kind!:s value!:s")?;
     }
     Ok(())
 }
-fn validate_integrity(entry: &Value, skill: &LockMember, count: &mut u64, bytes: &mut u64) -> Result<()> {
+fn validate_integrity(
+    entry: &Value,
+    skill: &LockMember,
+    count: &mut u64,
+    bytes: &mut u64,
+) -> Result<()> {
     shape(entry, "manifest!:o manifest_sha256!:s")?;
     let m = member(entry, "manifest")?;
     shape(
@@ -293,7 +352,11 @@ fn validate_integrity(entry: &Value, skill: &LockMember, count: &mut u64, bytes:
         prior = Some(path);
         *count += 1;
         *bytes = bytes
-            .checked_add(member(f, "size")?.as_u64().ok_or(WireError::InvalidKnobValue)?)
+            .checked_add(
+                member(f, "size")?
+                    .as_u64()
+                    .ok_or(WireError::InvalidKnobValue)?,
+            )
             .ok_or(WireError::ClosureBudgetExceeded)?;
         if *count > 16384 || *bytes > 64 * 1024 * 1024 {
             return Err(WireError::ClosureBudgetExceeded);
@@ -308,7 +371,11 @@ fn validate_integrity(entry: &Value, skill: &LockMember, count: &mut u64, bytes:
     }
     Ok(())
 }
-pub fn emitted_order(members: &[LockMember], winner: WinnerRule, placement: PlacementRule) -> Result<Vec<LockMember>> {
+pub fn emitted_order(
+    members: &[LockMember],
+    winner: WinnerRule,
+    placement: PlacementRule,
+) -> Result<Vec<LockMember>> {
     if members.len() > 256 || members.iter().map(|m| m.required_by.len()).sum::<usize>() > 1024 {
         return Err(WireError::ClosureBudgetExceeded);
     }
@@ -321,7 +388,12 @@ pub fn emitted_order(members: &[LockMember], winner: WinnerRule, placement: Plac
     let mut indegree: BTreeMap<_, usize> = map.keys().map(|n| (n.clone(), 0)).collect();
     let mut outgoing = BTreeMap::new();
     for (name, m) in &map {
-        let consumers: BTreeSet<_> = m.required_by.iter().filter(|n| map.contains_key(*n)).cloned().collect();
+        let consumers: BTreeSet<_> = m
+            .required_by
+            .iter()
+            .filter(|n| map.contains_key(*n))
+            .cloned()
+            .collect();
         for n in &consumers {
             if let Some(d) = indegree.get_mut(n) {
                 *d += 1;
@@ -329,7 +401,11 @@ pub fn emitted_order(members: &[LockMember], winner: WinnerRule, placement: Plac
         }
         outgoing.insert(name.clone(), consumers);
     }
-    let mut ready: BTreeSet<_> = indegree.iter().filter(|(_, d)| **d == 0).map(|(n, _)| n.clone()).collect();
+    let mut ready: BTreeSet<_> = indegree
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(n, _)| n.clone())
+        .collect();
     let mut ordered = Vec::new();
     while let Some(name) = ready.pop_first() {
         ordered.push((*map.get(&name).ok_or(WireError::ClosureCycleDetected)?).clone());
@@ -347,21 +423,40 @@ pub fn emitted_order(members: &[LockMember], winner: WinnerRule, placement: Plac
     if ordered.len() != map.len() {
         return Err(WireError::ClosureCycleDetected);
     }
-    let ascending = matches!(winner, WinnerRule::HigherWeight) == matches!(placement, PlacementRule::WinnerLast);
-    ordered.sort_by(|a, b| if ascending { a.weight.cmp(&b.weight) } else { b.weight.cmp(&a.weight) });
+    let ascending = matches!(winner, WinnerRule::HigherWeight)
+        == matches!(placement, PlacementRule::WinnerLast);
+    ordered.sort_by(|a, b| {
+        if ascending {
+            a.weight.cmp(&b.weight)
+        } else {
+            b.weight.cmp(&a.weight)
+        }
+    });
     Ok(ordered)
 }
 /// Exact Go Header bytes; callers append chapter/module parts with one LF.
-pub fn render_root_context_v2(lock: &ContextLock, lock_hash: &str, precedence: &Precedence) -> Result<String> {
+pub fn render_root_context_v2(
+    lock: &ContextLock,
+    lock_hash: &str,
+    precedence: &Precedence,
+) -> Result<String> {
     lock.validate()?;
     if lock.hash()? != lock_hash {
         return Err(WireError::LockDigestMismatch);
     }
     let (w, p) = precedence.rules()?;
     let order = emitted_order(&lock.members, w, p)?;
-    let root =
-        lock.members.iter().find(|m| m.kind == "context" && m.name == lock.root).ok_or(WireError::InvalidKnobValue)?;
-    let mut out = format!("<!--\ncurator-root-context-v2\nroot: {} {} {}\n", root.name, root.version, root.pin());
+    let root = lock
+        .members
+        .iter()
+        .find(|m| m.kind == "context" && m.name == lock.root)
+        .ok_or(WireError::InvalidKnobValue)?;
+    let mut out = format!(
+        "<!--\ncurator-root-context-v2\nroot: {} {} {}\n",
+        root.name,
+        root.version,
+        root.pin()
+    );
     for m in order {
         out.push_str(&format!(
             "member: {} {} {} weight {}{}\n",
@@ -395,7 +490,9 @@ macro_rules! document {
             }
         }
         impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                d: D,
+            ) -> std::result::Result<Self, D::Error> {
                 let raw = Box::<serde_json::value::RawValue>::deserialize(d)?;
                 Self::parse(raw.get().as_bytes()).map_err(serde::de::Error::custom)
             }
@@ -407,7 +504,11 @@ document!(SkillManifest, validate_skill);
 document!(EnvMarker, validate_marker);
 impl ContextManifest {
     pub fn validate_root(&self, is_root: bool) -> Result<()> {
-        if !is_root && self.0.get("weights").is_some() { Err(WireError::NonRootWeightsForbidden) } else { Ok(()) }
+        if !is_root && self.0.get("weights").is_some() {
+            Err(WireError::NonRootWeightsForbidden)
+        } else {
+            Ok(())
+        }
     }
 }
 fn validate_context(v: &Value) -> Result<()> {
@@ -423,11 +524,12 @@ fn validate_context(v: &Value) -> Result<()> {
     if !package_version(string(member(v, "version")?)?) {
         return Err(WireError::InvalidKnobValue);
     }
-    for weight in v
-        .get("weight")
-        .into_iter()
-        .chain(v.get("weights").and_then(Value::as_object).into_iter().flat_map(|m| m.values()))
-    {
+    for weight in v.get("weight").into_iter().chain(
+        v.get("weights")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|m| m.values()),
+    ) {
         if !weight.as_u64().is_some_and(|w| w <= 2_147_483_647) {
             return Err(WireError::InvalidKnobValue);
         }
@@ -488,7 +590,10 @@ fn validate_context(v: &Value) -> Result<()> {
                 if let Some(git) = git.filter(|g| *g != "self") {
                     SourceId::parse_network_uri(git)?;
                 }
-                let selectors = ["range", "tag", "revision"].iter().filter(|k| r.get(**k).is_some()).count();
+                let selectors = ["range", "tag", "revision"]
+                    .iter()
+                    .filter(|k| r.get(**k).is_some())
+                    .count();
                 if selectors > 1 || !relative && selectors != 1 {
                     return Err(WireError::InvalidKnobValue);
                 }
@@ -520,8 +625,10 @@ fn validate_skill(v: &Value) -> Result<()> {
     fn executable(v: &Value) -> bool {
         match v {
             Value::Object(m) => m.iter().any(|(k, v)| {
-                matches!(k.as_str(), "build" | "execution_policy" | "script_worker" | "driver" | "source_dir")
-                    || k == "commands" && v.as_object().is_none_or(|m| !m.is_empty())
+                matches!(
+                    k.as_str(),
+                    "build" | "execution_policy" | "script_worker" | "driver" | "source_dir"
+                ) || k == "commands" && v.as_object().is_none_or(|m| !m.is_empty())
                     || executable(v)
             }),
             Value::Array(a) => a.iter().any(executable),
@@ -537,7 +644,8 @@ fn validate_skill(v: &Value) -> Result<()> {
     )?;
     for k in ["runtime_roots", "build_roots", "build_repositories"] {
         if v.get(k).is_some_and(|v| {
-            v.as_array().is_some_and(|a| !a.is_empty()) || v.as_object().is_some_and(|m| !m.is_empty())
+            v.as_array().is_some_and(|a| !a.is_empty())
+                || v.as_object().is_some_and(|m| !m.is_empty())
         }) {
             return Err(WireError::UnsupportedExecutableSkill);
         }
@@ -551,10 +659,15 @@ fn validate_skill(v: &Value) -> Result<()> {
 fn validate_marker(v: &Value) -> Result<()> {
     shape(
         v,
-        "version!:n hash_version:n profile!:o members!:a precedence!:o mode!:s surfaces!:o passthrough:a seeds:l seeded_projects:l seed_links:l codex_seed_record:o",
+        "version!:n hash_version:n profile!:o members!:a precedence!:o mode!:s surfaces!:o passthrough:a seeds:l seeded_projects:l seed_links:l codex_seed_record:o codex_settings:o credential_source:o",
     )?;
-    let version =
-        member(v, "version")?.as_u64().filter(|n| (1..=4).contains(n)).ok_or(WireError::UnsupportedMarkerSchema)?;
+    let version = member(v, "version")?
+        .as_u64()
+        .filter(|n| matches!(n, 1..=4 | 7))
+        .ok_or(WireError::UnsupportedMarkerSchema)?;
+    if version != 7 && (v.get("codex_settings").is_some() || v.get("credential_source").is_some()) {
+        return Err(WireError::UnsupportedMarkerSchema);
+    }
     if version >= 3 && v.get("hash_version").and_then(Value::as_u64) != Some(2)
         || version <= 2 && v.get("hash_version").is_some()
     {
@@ -573,7 +686,8 @@ fn validate_marker(v: &Value) -> Result<()> {
     }
     match member(profile, "kind")?.as_str() {
         Some("git") => {
-            if profile.get("source_path").is_some() || profile.get("imported_from_native").is_some() {
+            if profile.get("source_path").is_some() || profile.get("imported_from_native").is_some()
+            {
                 return Err(WireError::InvalidKnobValue);
             }
             SourceId::parse(string(member(profile, "source")?)?)?;
@@ -592,8 +706,12 @@ fn validate_marker(v: &Value) -> Result<()> {
         }
         Some("path") => {
             if string(member(profile, "source_path")?)?.is_empty()
-                || ["source", "requirement", "directory"].iter().any(|k| profile.get(*k).is_some())
-                || profile.get("imported_from_native").is_some_and(|v| v.as_bool() != Some(true))
+                || ["source", "requirement", "directory"]
+                    .iter()
+                    .any(|k| profile.get(*k).is_some())
+                || profile
+                    .get("imported_from_native")
+                    .is_some_and(|v| v.as_bool() != Some(true))
             {
                 return Err(WireError::InvalidKnobValue);
             }
@@ -602,7 +720,10 @@ fn validate_marker(v: &Value) -> Result<()> {
     }
     let mut names = BTreeSet::new();
     for m in array(member(v, "members")?)? {
-        shape(m, "name!:s version!:s commit:s state_sha256:s weight!:n overlay!:b source_path:s")?;
+        shape(
+            m,
+            "name!:s version!:s commit:s state_sha256:s weight!:n overlay!:b source_path:s",
+        )?;
         let name = string(member(m, "name")?)?;
         ProfileId::parse(name)?;
         if !names.insert(name) {
@@ -627,10 +748,19 @@ fn validate_marker(v: &Value) -> Result<()> {
         array(member(v, "passthrough")?)?;
         array(member(v, "seeds")?)?;
         for p in array(member(v, "passthrough")?)? {
-            shape(p, "path:s isolation:s strategy!:s source_role:s backend:s backend_version:s provenance:s")?;
-            enumeration(member(p, "strategy")?, "per-home-keychain|ambient|keyring-preferred|file-link|in-place")?;
+            shape(
+                p,
+                "path:s isolation:s strategy!:s source_role:s backend:s backend_version:s provenance:s",
+            )?;
+            enumeration(
+                member(p, "strategy")?,
+                "per-home-keychain|ambient|keyring-preferred|file-link|in-place",
+            )?;
             if version == 1 {
-                if object(p)?.keys().any(|k| !["path", "strategy"].contains(&k.as_str())) {
+                if object(p)?
+                    .keys()
+                    .any(|k| !["path", "strategy"].contains(&k.as_str()))
+                {
                     return Err(WireError::InvalidKnobValue);
                 }
                 RepoRelPath::parse(string(member(p, "path")?)?)?;
@@ -644,7 +774,8 @@ fn validate_marker(v: &Value) -> Result<()> {
                 }
                 let linkless = member(p, "strategy")? == "ambient"
                     || member(p, "backend")? == "ambient"
-                    || member(p, "strategy")? == "per-home-keychain" && member(p, "isolation")? == "isolated";
+                    || member(p, "strategy")? == "per-home-keychain"
+                        && member(p, "isolation")? == "isolated";
                 if linkless {
                     if p.get("path").is_some() {
                         return Err(WireError::InvalidKnobValue);
@@ -656,11 +787,17 @@ fn validate_marker(v: &Value) -> Result<()> {
         }
         if let Some(seed) = v.get("codex_seed_record") {
             shape(seed, "revision!:s native_mcp_servers!:l")?;
-            enumeration(member(seed, "revision")?, "A|B")?;
+            enumeration(member(seed, "revision")?, "A|B|C")?;
         }
-    } else if ["passthrough", "seeds", "seeded_projects", "seed_links", "codex_seed_record"]
-        .iter()
-        .any(|k| v.get(*k).is_some())
+    } else if [
+        "passthrough",
+        "seeds",
+        "seeded_projects",
+        "seed_links",
+        "codex_seed_record",
+    ]
+    .iter()
+    .any(|k| v.get(*k).is_some())
     {
         return Err(WireError::InvalidKnobValue);
     }
@@ -695,7 +832,10 @@ fn validate_marker(v: &Value) -> Result<()> {
                 if !paths.contains(string(member(copy, "path")?)?) {
                     return Err(WireError::InvalidKnobValue);
                 }
-                enumeration(member(copy, "reason")?, "symlink-fallback|claude-code-root-context")?;
+                enumeration(
+                    member(copy, "reason")?,
+                    "symlink-fallback|claude-code-root-context",
+                )?;
             }
         }
     }
@@ -707,7 +847,11 @@ impl EnvMarker {
         let mut v = self.0.clone();
         let obj = v.as_object_mut().ok_or(WireError::InvalidKnobValue)?;
         // Hash-v1 identities require recomputation by the caller before upgrade.
-        if obj.get("version").and_then(Value::as_u64).is_some_and(|n| n < 3) {
+        if obj
+            .get("version")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n < 3)
+        {
             return Err(WireError::EvidenceUnavailable);
         }
         obj.insert("version".into(), json!(4));
@@ -760,9 +904,14 @@ impl FileSelection {
         }
         for p in &self.exclude {
             if self.include.contains(p)
-                || ["SKILL.md", "agent-skill.json", "csk-skill.json", "agents/runtime.json"]
-                    .iter()
-                    .any(|path| glob_matches(p, path))
+                || [
+                    "SKILL.md",
+                    "agent-skill.json",
+                    "csk-skill.json",
+                    "agents/runtime.json",
+                ]
+                .iter()
+                .any(|path| glob_matches(p, path))
             {
                 return Err(WireError::RequiredSkillFileMissing);
             }
@@ -797,7 +946,9 @@ impl SkillFilter {
         self.producer.validate()?;
         self.consumer.validate()?;
         let mut selected = Vec::new();
-        if files.len() > 16384 || files.values().map(|f| f.bytes.len()).sum::<usize>() > 64 * 1024 * 1024 {
+        if files.len() > 16384
+            || files.values().map(|f| f.bytes.len()).sum::<usize>() > 64 * 1024 * 1024
+        {
             return Err(WireError::SkillBoundsExceeded);
         }
         for (path, file) in files {
@@ -806,7 +957,10 @@ impl SkillFilter {
                 return Err(WireError::PathEscapeRefused);
             }
             let excluded = path.split('/').any(|part| ".git .github .gitlab-ci.yml .venv __pycache__ *.pyc node_modules tests test __tests__ README* CHANGELOG* LICENSE* Makefile setup.py pyproject.toml requirements*.txt .DS_Store .gitignore".split_whitespace().any(|p| glob_matches(p,part)));
-            if !excluded && (path == "SKILL.md" || self.producer.permits(path) && self.consumer.permits(path)) {
+            if !excluded
+                && (path == "SKILL.md"
+                    || self.producer.permits(path) && self.consumer.permits(path))
+            {
                 selected.push(path.clone());
             }
         }
@@ -819,11 +973,18 @@ impl SkillFilter {
         let selected = self.select(files)?;
         let mut issues = Vec::new();
         let secrets = regex::Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}").map_err(|_| WireError::InvalidKnobValue)?;
-        let links = regex::Regex::new(r"\[[^\]]*\]\(([^)\s]+)\)").map_err(|_| WireError::InvalidKnobValue)?;
+        let links = regex::Regex::new(r"\[[^\]]*\]\(([^)\s]+)\)")
+            .map_err(|_| WireError::InvalidKnobValue)?;
         for path in &selected {
             let file = files.get(path).ok_or(WireError::RequiredSkillFileMissing)?;
             let text = String::from_utf8_lossy(&file.bytes);
-            let mut issue = |code, severity| issues.push(SkillIssue { code, severity, path: path.clone() });
+            let mut issue = |code, severity| {
+                issues.push(SkillIssue {
+                    code,
+                    severity,
+                    path: path.clone(),
+                })
+            };
             if path == "SKILL.md" {
                 if file.bytes.len() > 24576 {
                     issue("skill.skill_md_size_exceeded", "error");
@@ -836,7 +997,9 @@ impl SkillFilter {
                         if !target.is_empty()
                             && !target.contains("://")
                             && !target.starts_with("mailto:")
-                            && !selected.iter().any(|s| s == target.trim_start_matches("./"))
+                            && !selected
+                                .iter()
+                                .any(|s| s == target.trim_start_matches("./"))
                         {
                             issue("skill.broken_relative_reference", "warn");
                         }
@@ -848,8 +1011,10 @@ impl SkillFilter {
                 issue("skill.secret_detected", "error");
             }
             if path.starts_with("scripts/") {
-                if !text.lines().next().is_some_and(|l| l.strip_prefix("#!").is_some_and(|p| p.trim().starts_with('/')))
-                {
+                if !text.lines().next().is_some_and(|l| {
+                    l.strip_prefix("#!")
+                        .is_some_and(|p| p.trim().starts_with('/'))
+                }) {
                     issue("skill.script_missing_shebang", "error");
                 }
                 if !file.executable {
@@ -965,7 +1130,15 @@ pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
         }
         let map = parse_frontmatter_map(yaml)?;
         for k in map.keys() {
-            if !["name", "description", "license", "allowed-tools", "metadata", "compatibility"].contains(&k.as_str())
+            if ![
+                "name",
+                "description",
+                "license",
+                "allowed-tools",
+                "metadata",
+                "compatibility",
+            ]
+            .contains(&k.as_str())
             {
                 return None;
             }
@@ -977,7 +1150,9 @@ pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
             || name.starts_with('-')
             || name.ends_with('-')
             || name.contains("--")
-            || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             || desc.is_empty()
             || desc.chars().count() > 1024
             || desc.contains(['<', '>'])
@@ -986,5 +1161,9 @@ pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
         }
         Some(())
     }
-    if valid(skill_md).is_some() { QuickValidateExit::Valid } else { QuickValidateExit::Invalid }
+    if valid(skill_md).is_some() {
+        QuickValidateExit::Valid
+    } else {
+        QuickValidateExit::Invalid
+    }
 }

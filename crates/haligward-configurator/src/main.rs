@@ -39,8 +39,9 @@ fn parse_cli() -> Result<Cli, ShellError> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut input = argv.into_iter();
     let mut seen = std::collections::BTreeSet::new();
+    let mut subcmd_flags = false;
     while let Some(arg) = input.next() {
-        if [
+        let is_global = [
             "--home",
             "--config",
             "--format",
@@ -48,14 +49,26 @@ fn parse_cli() -> Result<Cli, ShellError> {
             "--dry-run",
             "--confirm",
         ]
-        .contains(&arg.as_str())
-            && !seen.insert(arg.clone())
-        {
+        .contains(&arg.as_str());
+        if is_global && (!args.is_empty() && !subcmd_flags) {
+            args.push(arg);
+            args.extend(input);
+            break;
+        }
+        if is_global && !seen.insert(arg.clone()) {
             return Err(WireError::DuplicateArgument.into());
         }
         match arg.as_str() {
-            "--home" => home = Some(PathBuf::from(input.next().ok_or(WireError::InvalidKnobValue)?)),
-            "--config" => config = Some(PathBuf::from(input.next().ok_or(WireError::InvalidKnobValue)?)),
+            "--home" => {
+                home = Some(PathBuf::from(
+                    input.next().ok_or(WireError::InvalidKnobValue)?,
+                ))
+            }
+            "--config" => {
+                config = Some(PathBuf::from(
+                    input.next().ok_or(WireError::InvalidKnobValue)?,
+                ))
+            }
             "--format" => {
                 options.format = match input.next().as_deref() {
                     Some("compact") => OutputFormat::Compact,
@@ -71,9 +84,21 @@ fn parse_cli() -> Result<Cli, ShellError> {
                 break;
             }
             _ => {
-                args.push(arg);
-                args.extend(input);
-                break;
+                if args.is_empty()
+                    && [
+                        "q", "m", "guide", "schema", "status", "config", "show", "validate",
+                    ]
+                    .contains(&arg.as_str())
+                {
+                    subcmd_flags = true;
+                    args.push(arg);
+                } else if subcmd_flags {
+                    args.push(arg);
+                } else {
+                    args.push(arg);
+                    args.extend(input);
+                    break;
+                }
             }
         }
     }
@@ -103,7 +128,10 @@ fn text_args(
             if !allowed.contains(&key.as_str()) {
                 return Err(WireError::UnknownField.into());
             }
-            (key, values.next().ok_or(WireError::InvalidKnobValue)?.clone())
+            (
+                key,
+                values.next().ok_or(WireError::InvalidKnobValue)?.clone(),
+            )
         } else {
             let key = positional.get(index).ok_or(WireError::InvalidKnobValue)?;
             index += 1;
@@ -360,7 +388,11 @@ fn run() -> anyhow::Result<()> {
             api.execute_query(&query, mutation, cli.options)?
         }
     };
-    writeln!(io::stdout().lock(), "{}", api.render(&value, cli.options.format)?)?;
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        api.render(&value, cli.options.format)?
+    )?;
     Ok(())
 }
 fn main() -> ExitCode {

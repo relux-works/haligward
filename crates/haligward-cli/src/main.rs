@@ -118,11 +118,16 @@ impl Cli {
                 }
             }
         }
+        let home = home.ok_or(WireError::ConfigUnavailable)?;
+        let home = match fs::symlink_metadata(&home) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            Ok(_) => fs::canonicalize(&home)?,
+            Err(_) => home,
+        };
         Ok(Self {
-            api: AgentApi::new(ConfigStore::new(ConfigPaths::new(
-                home.ok_or(WireError::ConfigUnavailable)?,
-                config,
-            ))),
+            api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config))),
             options,
             args,
         })

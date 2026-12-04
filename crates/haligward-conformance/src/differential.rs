@@ -137,7 +137,7 @@ const CASES: [DiffCase; 8] = [
         id: "parity-status",
         refs: "CONF-006",
         baseline: Baseline::Cloned,
-        steps: &[&["--format", "json", "q", "status()"]],
+        steps: &[&["q", "--format", "json", "status()"]],
         expectation: Expectation::Parity,
     },
     DiffCase {
@@ -145,9 +145,9 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "set_env(knob=\"overlays_allowed\", value=true)",
         ]],
         expectation: Expectation::Parity,
@@ -157,9 +157,9 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "unset_env(knob=\"overlays_allowed\")",
         ]],
         expectation: Expectation::Parity,
@@ -169,9 +169,9 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "set_env(knob=\"security_posture\", value=\"banana\")",
         ]],
         expectation: Expectation::Parity,
@@ -181,9 +181,9 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006,B22",
         baseline: Baseline::Cloned,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "set_credential_store(harness=\"codex\", store=\"file\")",
         ]],
         expectation: Expectation::ParityModuloMirror,
@@ -193,9 +193,9 @@ const CASES: [DiffCase; 8] = [
         refs: "B1,B1a,B1b",
         baseline: Baseline::V12,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "set_env(knob=\"source_signers.github.com/example-org/repo\", value=[{type:\"gpg\", fingerprint:\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
         ]],
         expectation: Expectation::RustFixes(check_b1),
@@ -205,9 +205,9 @@ const CASES: [DiffCase; 8] = [
         refs: "B2",
         baseline: Baseline::V12,
         steps: &[&[
+            "m",
             "--format",
             "json",
-            "m",
             "set_credential_store(harness=\"codex\", store=\"file\")",
         ]],
         expectation: Expectation::RustFixes(check_b2),
@@ -218,16 +218,16 @@ const CASES: [DiffCase; 8] = [
         baseline: Baseline::V12,
         steps: &[
             &[
+                "m",
                 "--dry-run",
                 "--format",
                 "json",
-                "m",
                 "set_env(knob=\"require_source_signers\", value=\"banana\")",
             ],
             &[
+                "m",
                 "--format",
                 "json",
-                "m",
                 "set_env(knob=\"require_source_signers\", value=\"banana\")",
             ],
         ],
