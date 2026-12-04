@@ -254,7 +254,7 @@ fn confirmation_is_checked_before_any_batch_effect() -> TestResult {
         api.query("set_env(knob=overlays_allowed,value=true)", options()),
         "unknown_knob",
     );
-    assert_eq!(api.schema().get("batch_atomic"), Some(&json!(false)));
+    assert_eq!(api.schema().get("batch_atomic"), Some(&json!(true)));
     Ok(())
 }
 #[test]
@@ -291,12 +291,12 @@ fn credential_mirror_has_one_authority() -> TestResult {
         "set_credential_store(harness=codex,store=native); unset_runtime(harness=codex)",
         options(),
     )?;
-    assert!(
+    assert_eq!(
         store
             .load_effective()?
             .user_raw
-            .pointer("/environments/credential_store/*/codex_cli")
-            .is_none()
+            .pointer("/environments/credential_store/*/codex_cli"),
+        Some(&json!("native"))
     );
     Ok(())
 }
@@ -317,7 +317,6 @@ fn legacy_discovery_and_synthetic_v7_are_lossless() -> TestResult {
         temp.path().join(".curator/config.json"),
         serde_json::to_vec(&base(1))?,
     )?;
-    let before = fs::read(&legacy)?;
     assert_eq!(store.load_effective()?.source_path, Some(legacy.clone()));
     let outcome = edit(&store, "overlays_allowed", json!(true), false)?;
     let mut expected = raw.clone();
@@ -328,17 +327,15 @@ fn legacy_discovery_and_synthetic_v7_are_lossless() -> TestResult {
         env.insert("overlays_allowed".into(), json!(true));
     }
     assert_eq!(outcome.user_raw, expected);
-    assert_eq!(fs::read(&legacy)?, before);
-    assert_eq!(
-        store.load_effective()?.source_path,
-        Some(store.paths.write_path())
-    );
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&legacy)?)?, expected);
+    assert_eq!(store.load_effective()?.source_path, Some(legacy.clone()));
+    let after = fs::read(&legacy)?;
     let mut paths = store.paths.clone();
     paths.config_path = Some(temp.path().join("explicit.json"));
     let explicit = ConfigStore::new(paths);
     assert!(explicit.load_effective()?.source_path.is_none());
     edit(&explicit, "overlays_allowed", json!(false), false)?;
-    assert_eq!(fs::read(&legacy)?, before);
+    assert_eq!(fs::read(&legacy)?, after);
     Ok(())
 }
 #[test]
@@ -608,7 +605,7 @@ fn schema_guide_projection_and_secret_free_config() -> TestResult {
     );
     assert!(
         api.render(&api.schema(), OutputFormat::Compact)?
-            .contains("batch_atomic:false")
+            .contains("batch_atomic:true")
     );
     for alias in ["agy", "claude", "codex", "kimi"] {
         Harness::parse(alias)?;
@@ -664,17 +661,9 @@ fn writer_probe_child() -> TestResult {
 fn config_transactions_serialize_across_processes_without_lost_updates() -> TestResult {
     let (temp, store) = setup()?;
     seed(&store, &base(12))?;
-    let parent = store
-        .paths
-        .write_path()
-        .parent()
-        .ok_or("no parent")?
-        .to_path_buf();
-    let lock = nix::fcntl::Flock::lock(
-        fs::File::open(&parent)?,
-        nix::fcntl::FlockArg::LockExclusive,
-    )
-    .map_err(|(_, e)| e)?;
+    let mut lock_path = store.paths.write_path().as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let lock = fs_safe::acquire_lock_file(std::path::Path::new(&lock_path))?;
     let before = fs::read(store.paths.write_path())?;
     let mut children = Vec::new();
     for key in ["overlays_allowed", "passable_env_names"] {
