@@ -30,7 +30,7 @@ func TestMacOSPFBackendPlanAndScopedTeardown(t *testing.T) {
 	if !strings.Contains(plan.Rules, "block return out quick proto { tcp udp } all user 503") {
 		t.Fatalf("missing tcp/udp block rule:\n%s", plan.Rules)
 	}
-	if plan.TeardownCommand != `pfctl -a "com.apple/works.relux.haligward-seat/fleettest" -F all` {
+	if plan.TeardownCommand != `pfctl -a "com.apple/works.relux.haligward-seat/fleettest" -F all && pfctl -X "${pf_enable_token:?missing PF enable token}"` {
 		t.Fatalf("unexpected teardown command: %q", plan.TeardownCommand)
 	}
 	// Teardown MUST NEVER be global flush.

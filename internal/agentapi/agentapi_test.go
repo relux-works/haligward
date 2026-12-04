@@ -3,6 +3,7 @@ package agentapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +218,55 @@ func TestConfiguratorZeroConfigGuideAndStatus(t *testing.T) {
 	}
 	if _, statErr := os.Stat(missing); !os.IsNotExist(statErr) {
 		t.Fatalf("zero-config queries created config file: %v", statErr)
+	}
+}
+
+func TestConfiguratorSetEnvDottedSourceSigners(t *testing.T) {
+	for _, source := range []string{"github.com/example-org/repo", "gitlab.example.net/a/b/c"} {
+		t.Run(source, func(t *testing.T) {
+			p, cfg := setupTestConfig(t)
+			s := NewConfiguratorSchema(ConfiguratorOptions{Config: cfg, ConfigPath: p})
+			knob := "source_signers." + source
+			signers := `[{"type":"gpg","fingerprint":"0123456789ABCDEF0123456789ABCDEF01234567"}]`
+			mutation := func(value string, wantOK bool) {
+				t.Helper()
+				query := fmt.Sprintf("set_env(knob=%q, value=%q)", knob, value)
+				out, ok, usageErr, err := ExecuteMutation(s, query, agentquery.HumanReadable, false, false)
+				if err != nil || usageErr != nil || ok != wantOK {
+					t.Fatalf("set_env ok=%t usage=%v err=%v out=%s", ok, usageErr, err, out)
+				}
+			}
+			mutation(signers, true)
+			loaded, err := config.Load(p, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := machineconfig.ShowEnv(loaded, knob)
+			if err != nil || got == nil {
+				t.Fatalf("ShowEnv: %v %v", got, err)
+			}
+			before, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mutation(`[{"type":"gpg","fingerprint":"invalid"}]`, false)
+			after, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("invalid set_env wrote configuration")
+			}
+			if _, err := machineconfig.UnsetEnv(loaded, knob); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err = config.Load(p, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := machineconfig.ShowEnv(loaded, knob); err != nil || got != nil {
+				t.Fatalf("ShowEnv after unset: %v %v", got, err)
+			}
+		})
 	}
 }

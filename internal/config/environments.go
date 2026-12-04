@@ -974,7 +974,7 @@ func parseSecretWaivers(raw any, schema int) ([]SecretMaterialWaiver, error) {
 			return nil, verr.New(label, "must be an object")
 		}
 		for key := range entry {
-			if key != "pin" && key != "file" && key != "span" && key != "reason" && ((schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7) || key != "hash_version") {
+			if key != "pin" && key != "file" && key != "span" && key != "reason" && ((schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12) || key != "hash_version") {
 				return nil, verr.New(label, "has unsupported field %q", key)
 			}
 		}
@@ -984,7 +984,7 @@ func parseSecretWaivers(raw any, schema int) ([]SecretMaterialWaiver, error) {
 		}
 		hashVersion := 0
 		if rawVersion, present := entry["hash_version"]; present {
-			if schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 {
+			if schema != SchemaVersion3 && schema != SchemaVersion5 && schema != SchemaVersion7 && schema != StartupVerificationSchemaVersion && schema != SchemaVersion12 {
 				return nil, verr.New(label+".hash_version", "requires manager-config schema_version 3")
 			}
 			value, ok := integerValue(rawVersion)
@@ -1386,7 +1386,7 @@ func SplitEnvKnob(knob string) ([]string, error) {
 		return nil, verr.New("knob", "requires a section 12.1 knob name")
 	}
 	if envKnob(segments[0]) {
-		if segments[0] == "claude_settings_mode" && len(segments) >= 2 {
+		if (segments[0] == "claude_settings_mode" || segments[0] == "source_signers") && len(segments) >= 2 {
 			segments = []string{segments[0], strings.Join(segments[1:], ".")}
 		}
 		if segments[0] == "credential_store" && len(segments) >= 3 {

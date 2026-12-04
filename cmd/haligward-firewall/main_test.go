@@ -52,3 +52,32 @@ func TestPlanAndValidateCLI(t *testing.T) {
 		t.Fatalf("unexpected validate output: %s", stdout.String())
 	}
 }
+
+func TestUIDBounds(t *testing.T) {
+	t.Setenv("SUDO_UID", "501")
+	rulesFile := filepath.Join(t.TempDir(), "seat.pf")
+	if err := os.WriteFile(rulesFile, []byte("block out quick all user 4294967295\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"plan", "validate"} {
+		for _, uid := range []string{"4294967295", "4294967296", "4294967895", "18446744073709551615"} {
+			t.Run(command+"/"+uid, func(t *testing.T) {
+				args := []string{command, "--uid", uid}
+				if command == "plan" {
+					args = append(args, "--seat", "boundtest", "--unix-only", "--json")
+				} else {
+					args = append(args, "--rules", rulesFile)
+				}
+				var stdout, stderr bytes.Buffer
+				code := run(args, &stdout, &stderr)
+				if uid == "4294967295" {
+					if code != 0 {
+						t.Fatalf("max UID refused: %d %s", code, &stderr)
+					}
+				} else if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--uid must be <= 4294967295") {
+					t.Fatalf("overflow: code=%d out=%s err=%s", code, &stdout, &stderr)
+				}
+			})
+		}
+	}
+}

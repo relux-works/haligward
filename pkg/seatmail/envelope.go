@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,17 +27,24 @@ const (
 
 	DefaultMaxClockSkew = 30 * time.Second
 	DefaultReplayMax    = 4096
+	// MaxEnvelopeTTL bounds the lifetime of every signed envelope.
+	MaxEnvelopeTTL = 24 * time.Hour
 )
 
 var (
-	ErrInvalidEnvelope    = errors.New("seatmail: invalid_envelope")
-	ErrEnvelopeExpired    = errors.New("seatmail: envelope_expired")
-	ErrEnvelopeNotYet     = errors.New("seatmail: envelope_not_yet_valid")
-	ErrBodySHA256Mismatch = errors.New("seatmail: body_sha256_mismatch")
-	ErrNonceReplayed      = errors.New("seatmail: nonce_replayed")
-	ErrInvalidSignature   = errors.New("seatmail: invalid_signature")
-	ErrRecipientMismatch  = errors.New("seatmail: recipient_mismatch")
-	ErrPeerNotFound       = errors.New("seatmail: peer_not_found")
+	ErrInvalidEnvelope     = errors.New("seatmail: invalid_envelope")
+	ErrEnvelopeExpired     = errors.New("seatmail: envelope_expired")
+	ErrEnvelopeNotYet      = errors.New("seatmail: envelope_not_yet_valid")
+	ErrBodySHA256Mismatch  = errors.New("seatmail: body_sha256_mismatch")
+	ErrNonceReplayed       = errors.New("seatmail: nonce_replayed")
+	ErrInvalidSignature    = errors.New("seatmail: invalid_signature")
+	ErrRecipientMismatch   = errors.New("seatmail: recipient_mismatch")
+	ErrReplayCacheRequired = errors.New("seatmail: replay_cache_required")
+	ErrReplayCacheFull     = errors.New("seatmail: replay_cache_full")
+	ErrEnvelopeTTLExceeded = errors.New("seatmail: envelope_ttl_exceeded")
+	ErrSenderMismatch      = errors.New("seatmail: sender_mismatch")
+	ErrCipherMismatch      = errors.New("seatmail: cipher_mismatch")
+	ErrPeerNotFound        = errors.New("seatmail: peer_not_found")
 )
 
 // Envelope is the canonical transport-agnostic signed message header shared
@@ -51,6 +59,9 @@ type Envelope struct {
 	BodySHA256 string `json:"body_sha256"`
 	AuthScheme string `json:"auth_scheme"`
 	Proof      string `json:"proof"`
+	// Cipher is signed and must equal Message.Cipher and the selected plugin.
+	// Legacy envelopes without this binding are deliberately refused.
+	Cipher string `json:"cipher"`
 }
 
 // Message bundles a canonical signed Envelope with its body bytes and active
@@ -97,6 +108,8 @@ func CanonicalSignBytes(env Envelope) []byte {
 	b.WriteString(env.BodySHA256)
 	b.WriteByte('\n')
 	b.WriteString(env.AuthScheme)
+	b.WriteByte('\n')
+	b.WriteString(env.Cipher)
 	return []byte(b.String())
 }
 
@@ -105,20 +118,26 @@ func CanonicalSignBytes(env Envelope) []byte {
 func ValidateEnvelope(env Envelope, body []byte, now time.Time, maxSkew time.Duration) error {
 	if strings.TrimSpace(env.From) == "" || strings.TrimSpace(env.To) == "" ||
 		strings.TrimSpace(env.Op) == "" || strings.TrimSpace(env.Nonce) == "" ||
-		strings.TrimSpace(env.AuthScheme) == "" || strings.TrimSpace(env.Proof) == "" {
+		strings.TrimSpace(env.AuthScheme) == "" || strings.TrimSpace(env.Cipher) == "" || strings.TrimSpace(env.Proof) == "" {
 		return ErrInvalidEnvelope
 	}
-	if strings.ContainsAny(env.From+env.To+env.Op+env.Nonce+env.AuthScheme, "\r\n\x00") {
+	if strings.ContainsAny(env.From+env.To+env.Op+env.Nonce+env.AuthScheme+env.Cipher, "\r\n\x00") {
 		return ErrInvalidEnvelope
 	}
 	if env.Iat <= 0 || env.Exp <= env.Iat {
 		return ErrInvalidEnvelope
 	}
+	if env.Exp-env.Iat > int64(MaxEnvelopeTTL/time.Second) {
+		return ErrEnvelopeTTLExceeded
+	}
 	if maxSkew <= 0 {
 		maxSkew = DefaultMaxClockSkew
 	}
 	nowUnix := now.UTC().Unix()
-	skewSec := int64(maxSkew.Seconds())
+	skewSec := int64(maxSkew / time.Second)
+	if env.Exp > math.MaxInt64-skewSec {
+		return ErrInvalidEnvelope
+	}
 	if env.Iat > nowUnix+skewSec {
 		return ErrEnvelopeNotYet
 	}
@@ -132,12 +151,12 @@ func ValidateEnvelope(env Envelope, body []byte, now time.Time, maxSkew time.Dur
 	return nil
 }
 
-// ReplayCache tracks recently accepted (from, nonce) pairs until their exp
-// timestamp to prevent message replay attacks.
+// ReplayCache tracks accepted (from, nonce) pairs through their full acceptance
+// horizon (expiration plus clock skew), including the final second.
 type ReplayCache struct {
 	mu      sync.Mutex
 	maxSize int
-	seen    map[string]int64 // key -> exp unix seconds
+	seen    map[string]int64 // key -> inclusive acceptance horizon, Unix seconds
 }
 
 // NewReplayCache creates a bounded ReplayCache.
@@ -152,10 +171,11 @@ func NewReplayCache(maxSize int) *ReplayCache {
 }
 
 // CheckAndRecord returns ErrNonceReplayed if (from, nonce) was already accepted;
-// otherwise records it until expUnix and prunes expired entries.
-func (c *ReplayCache) CheckAndRecord(from, nonce string, expUnix int64, now time.Time) error {
+// otherwise records it through retainUntilUnix and prunes expired entries.
+// Callers must include the verifier's clock skew in retainUntilUnix.
+func (c *ReplayCache) CheckAndRecord(from, nonce string, retainUntilUnix int64, now time.Time) error {
 	if c == nil {
-		return nil
+		return ErrReplayCacheRequired
 	}
 	nowUnix := now.UTC().Unix()
 	key := from + "\x00" + nonce
@@ -171,19 +191,8 @@ func (c *ReplayCache) CheckAndRecord(from, nonce string, expUnix int64, now time
 		return fmt.Errorf("%w: from=%s nonce=%s", ErrNonceReplayed, from, nonce)
 	}
 	if len(c.seen) >= c.maxSize {
-		// Evict earliest-expiring entry to stay strictly bounded.
-		var oldestKey string
-		var oldestExp int64 = 1<<62 - 1
-		for k, exp := range c.seen {
-			if exp < oldestExp {
-				oldestExp = exp
-				oldestKey = k
-			}
-		}
-		if oldestKey != "" {
-			delete(c.seen, oldestKey)
-		}
+		return ErrReplayCacheFull
 	}
-	c.seen[key] = expUnix
+	c.seen[key] = retainUntilUnix
 	return nil
 }
