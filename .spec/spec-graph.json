@@ -3,19 +3,19 @@
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
   "project_slug": "haligward",
   "project_name": "Haligward",
-  "board_seq": 794,
+  "board_seq": 804,
   "stats": {
-    "total_nodes": 28,
+    "total_nodes": 29,
     "by_type": {
       "axiom": 1,
       "conformance": 11,
       "registry": 1,
-      "spec": 15
+      "spec": 16
     },
     "by_state": {
-      "accepted": 28
+      "accepted": 29
     },
-    "support_edges": 57
+    "support_edges": 58
   },
   "nodes": [
     {
@@ -209,6 +209,18 @@
       "rev_id": "rev_isokyhezzyzd64hffruqzqaeom",
       "depth": 3,
       "file": "specs/SPEC-020.md"
+    },
+    {
+      "key": "SPEC-021",
+      "entity_id": "ent_kmqrft3qwhp2kkonnvxekfispu",
+      "type": "spec",
+      "title": "SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter \u0026 Bounded Verification Contract (HW-CORE-001..010)",
+      "state": "accepted",
+      "support_state": "supported",
+      "rev_no": 2,
+      "rev_id": "rev_unocmod22m76u3cvjst47xmzqy",
+      "depth": 1,
+      "file": "specs/SPEC-021.md"
     },
     {
       "key": "REG-001",
@@ -429,6 +441,11 @@
     {
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-020",
+      "kind": "supports"
+    },
+    {
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-021",
       "kind": "supports"
     },
     {

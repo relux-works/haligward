@@ -1,0 +1,69 @@
+<!-- axiloom-spec-sync: key=SPEC-021 type=spec state=accepted rev_no=2 rev_id=rev_unocmod22m76u3cvjst47xmzqy -->
+
+> **Key:** `SPEC-021` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_unocmod22m76u3cvjst47xmzqy`)
+> **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md)
+
+# SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010)
+
+## 1. Abstract, Scope & Non-Goals
+This specification defines the target clean-room **Lean 4 + `#![no_std]` Rust Core (`haligward-core`) + Thin Rust Shell (`haligward-shell`)** architecture, the binding **171-Directory Keep/Strip Charter**, and the formal verification contract for Haligward (`relux-works/haligward`). Its purpose is to eliminate ~91% of accumulated legacy multi-ecosystem compiler/migration bloat (`242,311` Go source LOC -> `<= 20,930` owned production Rust+Lean 4 LOC) while preserving 100% of Haligward's hardened profile curation, Ed25519 source-signature verification, machine configurator, four-harness managed-home isolation, declarative provider registry, and `relux-meta-keeper` (`d617`) compatibility contracts.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+**Non-Goals & Strictly Out-of-Scope Boundaries:**
+- **External Runtime Adapters (`runtime_provider`):** Subprocess/PTY runtime adapters, CLI version probing, and harness launch drivers (e.g., an out-of-scope Go `runtime-provider/v1` binary such as `haligward-pantheon` or a drop-in mock such as `figantheon`) are strictly **out of scope** for the Rust+Lean 4 rewrite and MUST be invoked solely over the abstract `providers.runtime_provider` CLI contract (`SPEC-007`).
+- **External Session Host (`session_host`):** Supervised session lifecycle, PTY multiplexing, WakeHooks, reminders, and GoalChains (e.g., an out-of-scope `session-host/v1` binary such as `haligward-sanctuary` or `figantuary`) are strictly **out of scope** and MUST be invoked solely over `providers.session_host`.
+- **OS Seat, Proxy, Firewall & Seatmail Providers:** OS user/Keychain seat lifecycle (`seat_provider`), TLS MITM + `sign.sock` (`capability_proxy`), per-seat PF/nftables egress enforcement (`egress_firewall`), and `seatmail` stay in Go behind their abstract `providers.*` boundaries and MUST NOT be pulled into `haligward-core`.
+- **Compiled Executable Skills & Multi-Ecosystem Build Engines:** Compiling Go, Rust/Cargo, SwiftPM, npm, pnpm, Yarn, Node, or Landlock/netns script workers is strictly **out of scope**; skills in Haligward core are **inert guidance artifacts**.
+
+## 2. Terminology & Numbered Rule Inventory
+- `HW-CORE-001` (`decided`): **Pure `#![no_std]` Core & Zero Unsafe:** `haligward-core` MUST compile with `#![no_std]` (bounded `alloc` with explicit input/work ceilings) and `#![forbid(unsafe_code)]`, MUST NOT link filesystem, process, network, clock, randomness, environment-variable, or Git I/O, and MUST be 100% byte-deterministic across platforms.
+- `HW-CORE-002` (`decided`): **Owned LOC Ceiling & Strip Charter Enforcement:** Owned production source MUST NOT exceed `20,930` LOC (`<= 7,490` Rust `#![no_std]` core, `<= 3,800` Lean 4 proofs, `<= 9,640` Rust `std` shell); owned Rust test harness MUST NOT exceed `4,000` LOC (`<= 24,930` grand total). All `98` `DELETE_FOREVER` Go directories (`133,747` Go src LOC: duplicated `cmd/curator`, multi-language builders `godriver`/`rustsource`/`swiftpm*`/`npm*`/`pnpm*`/`yarn*`/`nodesource`/`artifactpolicy`/`closuregraph`/`closureexec`/`buildrepo`/`buildcache`/`scriptworker`/`install`/`runtimestore`, unqualified adapters `cursor`/`gemini`/`muse`/`opencode`/`pi`/`windsurf`, unwired `envsnapshot`, CIP-0002 `projectcontext`/`projectadapter`, `shell`/`hookapproval`/`scopes`/`gitignore`/`gitcred`, `.research/*`, and hidden pre-CLI worker modes) MUST NOT be ported.
+- `HW-CORE-003` (`decided`): **Inert-Skills Admission Invariant:** Installing a profile or skill MUST NOT acquire implicit authority to compile, execute, or inject `PATH` shims from repository code. Any manifest declaring compiled build commands or script-worker directives MUST return `Refuse(unsupported_executable_skill)`.
+- `HW-CORE-004` (`decided`): **Three-Valued Verdict & Observation Semantics:** Every admission, resolution, policy, and verification decision in `haligward-core` MUST return `Verdict<T> ::= Admit(T) | Refuse(RefusalCode) | Close(ClosureCode)`. Shell inputs MUST be typed as `Observation<T> ::= Present(T) | Absent | Unavailable(ObservationError)`. Missing/unreadable required evidence MUST yield `Close`, NEVER `Admit` or silent fallback.
+- `HW-CORE-005` (`decided`): **Closed 4-Harness Catalog & Disabled-Harness Zero-Effect:** Haligward MUST maintain exactly ONE closed harness catalog containing strictly `{antigravity, claude_code, codex_cli, kimi_code}`. Any disabled or removed harness MUST produce zero filesystem writes, zero binary probes, zero credential reads, and zero launch effects.
+- `HW-CORE-006` (`decided`): **Same-Repo Single-Commit Closure & Weight-Primary `EmittedOrder`:** Relative `requires` edges MUST inherit the enclosing root's immutable `(SourceId, ObjectId)` commit binding. `EmittedOrder` MUST compute Kahn topological order (lexicographic tie-break) followed by a stable sort by `weight` in the direction implied by `(winner, placement)`. Differing weights intentionally reorder dependents ahead of dependencies; equal-weight members preserve dependency-first topological order. Non-root `weights` declarations MUST return `Refuse(non_root_weights)`.
+- `HW-CORE-007` (`decided`): **Native SSHSIG/Ed25519 Source Trust & Crypto-Agile Envelope:** `haligward-core::source_trust` MUST perform pure OpenSSH `SSHSIG` (`"SSHSIG" || ns || reserved || hashalg || H(msg)`) + `Ed25519` verification using a single audited `no_std` code path (eliminating divergent `git verify-commit` vs `ssh-keygen -Y verify` behavior). Tag signatures MUST verify an immutable tag object and prove its target chain equals the selected commit. Under `security_posture: hardened`, ONLY `ssh-ed25519` / `sk-ssh-ed25519` are admissible; future PQ/hybrid algorithm IDs (`ReservedPq(u16)`) MUST be carried in the versioned envelope and MUST return `Close(signer_alg_unsupported)` until explicitly activated — with zero classical fallback.
+- `HW-CORE-008` (`decided`): **Lean 4 Formal Proof Surface (27 Theorems, Zero `sorry`):** `lean/HaligwardSpec` MUST formalize and machine-check all `27` theorem obligations covering CCJ-1 codec, closure/lockfile soundness & permutation invariance, `EmittedOrder` weight/equal-weight-topo invariants, three-valued `Verdict` lattice & hardened policy dominance, SSHSIG framing injectivity & source/tag-commit authorization, canonical path confinement, skill guard preservation, typed knob roundtrip/locality, monotone schema promotion, disabled-harness zero-effect, and idempotent publication recovery — compiling under `lake build` with `0` `sorry` axioms (cryptographic collision/unforgeability of SHA-256 and Ed25519 are explicitly bounded TCB assumptions).
+- `HW-CORE-009` (`decided`): **Unforgeable `AdmittedPlan` & Physical Recheck Boundary:** `haligward-shell` MUST execute mutations ONLY from a core-produced `AdmittedPlan`, using `openat`/no-follow physical path checks (`0700` private dirs, owner match), hashed domain-separated profile cache keys (`SHA-256(SourceId)` with origin check), and durable rename-journal transactions without delete-before-rename fallback.
+- `HW-CORE-010` (`decided`): **`relux-meta-keeper` (`d617`) & Legacy Reader Compatibility Gate:** Before retiring Go readers, `haligward-core` MUST pass pinned byte/schema parity fixtures for `relux-meta-keeper` (`d617`), reading `context-lock` v1/v2/v4/v5/v6 and `.agent-environment` markers v1..v4 (writing strictly current schema) and preserving 3-tier read-only path fallback (`~/.haligward` -> `~/.archon` -> `~/.curator`; writes strictly to `~/.haligward`).
+
+## 3. State Machine, Three-Valued Verdict Semantics & Data Model
+- **Core Pipeline State Machine:**
+  `CollectObservations(Shell) -> DecodeStrict(Core) -> EvaluatePolicyAndTrust(Core) -> ResolveAndOrderClosure(Core) -> PlanPublication(Core) -> Verdict<AdmittedPlan>`
+  - `Admit(plan)`: Shell rechecks physical preimages (`openat` / no-follow / owner / digest) -> executes durable rename-journal commit -> returns `Applied`.
+  - `Refuse(code)`: Deterministic policy/validation violation -> zero side effects -> returns structured refusal envelope.
+  - `Close(code)`: Missing/unreadable required evidence, budget exceeded, unknown crypto algorithm, or untrusted system policy path -> zero side effects -> fails closed.
+- **Verdict Combination Algebra:** `Refuse` absorbs `Close` and `Admit`; `Close` dominates `Admit`; `Admit` is the identity element. No caller MAY convert `Close` into `Admit`.
+- **Core Data Model (`haligward-core`):**
+  - `SourceId { host: Host, path: RepoPath }` (canonical, opaque, segment-validated).
+  - `RepoRelPath` (non-empty portable components; forbids absolute paths, `.`/`..`, drive prefixes, `\`, NUL).
+  - `MemberKey { kind, source: SourceId, commit: ObjectId, dir: RepoRelPath }`.
+  - `Harness ::= Antigravity | ClaudeCode | CodexCli | KimiCode`.
+  - `ProviderRole ::= RuntimeProvider | SessionHost | SeatProvider | CapabilityProxy | EgressFirewall`.
+  - `SigAlg ::= SshEd25519 | SkSshEd25519 | ReservedPq(u16)`.
+  - `Lock { schema: LockSchema, root: Name, members: BTreeMap<Name, Member>, integrity: Digest32 }`.
+
+## 4. Wire / CLI / Config / Registry Contract & Deterministic Refusal Codes
+- **Crate & Binary Topology:**
+  - `crates/haligward-core` (`#![no_std]`, `#![forbid(unsafe_code)]`, `alloc`, deps limited to audited `ed25519-dalek`, `sha2`, `base64ct`, and strict JSON reader).
+  - `crates/haligward-shell` (`std`, exports `haligward` and `haligward-configurator` binaries; optional `curator` symlink/`argv[0]` alias only — zero duplicate codebase).
+  - `lean/HaligwardSpec` (`lakefile.toml`, Lean 4 formal model & 27 machine-checked theorems).
+- **Strip Charter Budget (171 Go Directories Audited at `6c22da6dc3`):**
+  - `DELETE_FOREVER`: `98` dirs (`133,747` Go src / `204,838` test LOC) -> `0` LOC.
+  - `KEEP_GO_OR_EXTERNAL`: `10` dirs (`13,765` Go src / `5,334` test LOC: `haligward-seat`, `haligward-proxy`, `haligward-firewall`, `pkg/seatmail`, `ciartifact`) -> stays Go behind `providers.*`.
+  - `LEAN_RUST_CORE` (`26` dirs) + `THIN_RUST_SHELL` (`12` dirs) + `SIMPLIFY` (`25` dirs) -> **`<= 20,930` owned production Rust+Lean 4 LOC** (`7,490` Rust `#![no_std]` + `3,800` Lean 4 + `9,640` Rust `std` shell) + `<= 4,000` Rust test LOC (`<= 24,930` grand total).
+- **New Closed Refusal & Closure Codes (extending `REG-001`):**
+  - `unsupported_executable_skill` (`Refuse`), `unsupported_harness` (`Refuse`), `non_root_weights` (`Refuse`), `closure_budget_exceeded` (`Close`), `signer_alg_unsupported` (`Close`), `tag_commit_binding_mismatch` (`Refuse`), `policy_path_untrusted` (`Close`), `provider_env_override_refused` (`Refuse`), `provider_response_overflow` (`Close`), `config_unavailable` (`Close`).
+
+## 5. Honest Threat Model, Security & Access Control Invariants
+- **What Lean 4 Proves:** Deterministic JSON/CCJ-1 bijectivity, closure soundness/completeness/cycle-refusal/permutation-invariance, same-repo single-commit inheritance, weight-primary + equal-weight-topo-tiebreak emission, non-downgradeable hardened verdict & system-lock dominance, SSHSIG signed-blob injectivity, source/tag-commit authorization binding, lexical path confinement, skill guard retention, typed knob roundtrip/locality, monotone schema promotion, disabled-harness zero-effect, and idempotent publication recovery.
+- **Explicit TCB Boundaries (NOT proved by Lean 4):** Ed25519 unforgeability & SHA-256 collision resistance (delegated to audited `ed25519-dalek`/`sha2` crates), OS kernel/FS TOCTOU atomicity (`openat`/no-follow/owner checks enforced in `haligward-shell` + physical recheck immediately prior to rename), external Git object transport integrity, and out-of-scope Go providers (`runtime_provider`, `session_host`, `seat_provider`, `capability_proxy`, `egress_firewall`).
+- **No Hidden Execution Modes:** `haligward` and `haligward-configurator` binaries MUST NOT dispatch hidden pre-CLI internal worker modes (`scriptworker`, `rustsource`, `godriver`, SSH/HTTPS brokers).
+
+## 6. Conformance Matrix, Vector Suites & Mutation/Race Gates
+- **Executable Conformance Suite:** `CONF-013` (`TOOL-006`) executes:
+  1. `lake build` in `lean/HaligwardSpec` with zero `sorry` axioms across all `27` theorems (`HW-CORE-008`).
+  2. Differential Go-vs-Rust+Lean4 replay of `CONF-001..009` + pinned `relux-meta-keeper` (`d617`) fixtures (`HW-CORE-010`).
+  3. Negative refusal/closure suite covering `HW-CORE-001..010` (inert-skill refusal, disabled-harness zero-effect, unknown PQ alg -> `Close`, tag-to-commit mismatch -> `Refuse`, non-root weights -> `Refuse`, budget overflow -> `Close`).
+  4. CI owned-LOC ceiling gate verifying `haligward-core <= 7,490`, `lean/HaligwardSpec <= 3,800`, `haligward-shell <= 9,640`, total tests `<= 4,000`, and `cargo check --no-default-features` on `haligward-core` (`#![no_std]`) + `cargo clippy -- -D warnings`.
