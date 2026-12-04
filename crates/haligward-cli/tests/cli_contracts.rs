@@ -1669,3 +1669,68 @@ fn doctor_keeps_partial_diagnostics_and_up_skips_non_seats() -> Result {
     assert_eq!(input.get("launch_specs"), Some(&json!([])));
     Ok(())
 }
+
+// Claim (BUG-006): doctor resolves migrated ~/.archon/sanctuary -> ~/.curator/session-host and passes --json,
+// while any symlink escaping the closed tier set fails closed with path_escape_refused (stable_code=1281).
+#[test]
+fn doctor_handles_migrated_session_host_symlink_and_refuses_escape() -> Result {
+    let f = Fixture::new()?;
+    f.providers()?;
+    // Replace mock figantuary to assert `--json` is passed and return real Sanctuary doctor schema.
+    script(
+        &f.root.join("figantuary"),
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$LOG/session-doctor-args\"\ncase \"$*\" in *--json*) ;; *) printf 'plain text without --json\\n'; exit 0 ;; esac\nprintf '%s\\n' '{\"healthy\":true,\"error_count\":0,\"warn_count\":2,\"active_sessions\":3,\"sessions_total\":10,\"findings\":[]}'\n",
+    )?;
+    // Positive: ~/.archon/sanctuary -> ~/.curator/session-host (migrated live host layout).
+    let legacy_target = f.home().join(".curator/session-host");
+    fs::create_dir_all(&legacy_target)?;
+    fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o700))?;
+    fs::create_dir_all(f.home().join(".archon"))?;
+    fs::set_permissions(f.home().join(".archon"), fs::Permissions::from_mode(0o700))?;
+    symlink(&legacy_target, f.home().join(".archon/sanctuary"))?;
+    let report = f.ok(&["doctor"])?;
+    assert_eq!(report.get("ok"), Some(&json!(true)));
+    assert_eq!(report.pointer("/session_host/healthy"), Some(&json!(true)));
+    let human = report
+        .get("human_report")
+        .and_then(Value::as_str)
+        .context("human_report")?;
+    assert!(
+        human.contains("Session host: healthy (0 errors, 2 warnings, 3/10 active sessions)"),
+        "unexpected human report: {human}"
+    );
+    let recorded_args = fs::read_to_string(f.root.join("provider-log/session-doctor-args"))?;
+    let canonical_target = fs::canonicalize(&legacy_target)?;
+    assert!(
+        recorded_args.contains(utf8(&canonical_target)?),
+        "expected canonical session-host home in args: {recorded_args}"
+    );
+    assert!(
+        recorded_args.contains("--json"),
+        "expected --json in args: {recorded_args}"
+    );
+
+    // Negative: symlink escaping to an outside directory MUST fail with path_escape_refused (stable_code=1281).
+    let outside = f.root.join("outside");
+    fs::create_dir(&outside)?;
+    fs::set_permissions(&outside, fs::Permissions::from_mode(0o700))?;
+    fs::remove_file(f.home().join(".archon/sanctuary"))?;
+    symlink(&outside, f.home().join(".archon/sanctuary"))?;
+    let out = f.run(&["doctor"])?;
+    assert!(!out.status.success());
+    let escaped: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(escaped.get("ok"), Some(&json!(false)));
+    assert_eq!(
+        escaped.pointer("/runtime_provider/healthy"),
+        Some(&json!(true))
+    );
+    assert_eq!(
+        escaped.pointer("/session_host/error/code"),
+        Some(&json!("path_escape_refused"))
+    );
+    assert_eq!(
+        escaped.pointer("/session_host/error/stable_code"),
+        Some(&json!(1281))
+    );
+    Ok(())
+}

@@ -1665,3 +1665,115 @@ fn system_temporary_alias_is_accepted_above_the_managed_root() -> Result {
     assert!(manager.home.is_dir());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Result {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temporary = temp()?;
+    let root = temporary.path();
+    let canonical_root = fs::canonicalize(root)?;
+    let spec = LaunchSpec::parse(&serde_json::to_vec(&json!({
+        "version":"launch-spec/v1","seat":"desk","environment":"starter",
+        "harness":"codex_cli","model":"one","effort":"high","permissions":"native","backend":"tmux"
+    }))?)?;
+
+    // Positive 1: migrated ~/.archon/sanctuary -> ~/.curator/session-host (owned by operator).
+    let legacy_target = root.join(".curator/session-host");
+    fs::create_dir_all(legacy_target.join("sessions/desk"))?;
+    fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o700))?;
+    write(
+        root,
+        ".curator/session-host/sessions/desk/launch.json",
+        json_ccj::canonical(&spec)?,
+    )?;
+    fs::create_dir_all(root.join(".archon"))?;
+    fs::set_permissions(root.join(".archon"), fs::Permissions::from_mode(0o700))?;
+    symlink(&legacy_target, root.join(".archon/sanctuary"))?;
+
+    let store = SeatStore::discover_from(root)?;
+    assert_eq!(
+        store.active_home(),
+        canonical_root.join(".curator/session-host")
+    );
+    assert_eq!(
+        store.sanctuary_home,
+        canonical_root.join(".haligward/sanctuary")
+    );
+    assert_eq!(store.read_launch("desk")?, spec);
+    // Writes stay strictly in .haligward/sanctuary.
+    store.write_launch(&spec)?;
+    assert!(
+        root.join(".haligward/sanctuary/sessions/desk/launch.json")
+            .is_file()
+    );
+
+    // Positive 2: direct ~/.curator/session-host without ~/.archon/sanctuary symlink.
+    fs::remove_dir_all(root.join(".haligward"))?;
+    fs::remove_file(root.join(".archon/sanctuary"))?;
+    let direct = SeatStore::discover_from(root)?;
+    assert_eq!(
+        direct.active_home(),
+        canonical_root.join(".curator/session-host")
+    );
+    assert_eq!(direct.read_launch("desk")?, spec);
+
+    // Negative 1: symlink pointing outside the closed 4-tier set -> PathEscapeRefused.
+    let outside = tempfile::tempdir()?;
+    fs::set_permissions(outside.path(), fs::Permissions::from_mode(0o700))?;
+    symlink(outside.path(), root.join(".archon/sanctuary"))?;
+    assert!(matches!(
+        SeatStore::discover_from(root),
+        Err(ProfileError::Core(
+            haligward_core::CoreError::PathEscapeRefused
+        ))
+    ));
+    fs::remove_file(root.join(".archon/sanctuary"))?;
+
+    // Negative 2: relative traversal symlink outside operator_home -> PathEscapeRefused.
+    symlink(
+        "../../outside-nonexistent-or-other",
+        root.join(".archon/sanctuary"),
+    )?;
+    assert!(matches!(
+        SeatStore::discover_from(root),
+        Err(ProfileError::Core(
+            haligward_core::CoreError::PathEscapeRefused
+        ))
+    ));
+    fs::remove_file(root.join(".archon/sanctuary"))?;
+
+    // Negative 3: symlink to a subdirectory inside a legacy tier (not an exact tier root) -> PathEscapeRefused.
+    symlink(
+        legacy_target.join("sessions"),
+        root.join(".archon/sanctuary"),
+    )?;
+    assert!(matches!(
+        SeatStore::discover_from(root),
+        Err(ProfileError::Core(
+            haligward_core::CoreError::PathEscapeRefused
+        ))
+    ));
+    fs::remove_file(root.join(".archon/sanctuary"))?;
+
+    // Negative 4: world-writable target directory (0o777) -> PathEscapeRefused.
+    fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o777))?;
+    assert!(matches!(
+        SeatStore::discover_from(root),
+        Err(ProfileError::Core(
+            haligward_core::CoreError::PathEscapeRefused
+        ))
+    ));
+    fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o700))?;
+
+    // Negative 5: symlinked tier parent (.archon -> real dir) -> PathEscapeRefused.
+    fs::remove_dir(root.join(".archon"))?;
+    symlink(outside.path(), root.join(".archon"))?;
+    assert!(matches!(
+        SeatStore::discover_from(root),
+        Err(ProfileError::Core(
+            haligward_core::CoreError::PathEscapeRefused
+        ))
+    ));
+    Ok(())
+}

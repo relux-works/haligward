@@ -302,10 +302,23 @@ impl Cli {
                 let role = provider_role(args.required(key)?)?;
                 return match role {
                     ProviderRole::RuntimeProvider => self.runner().runtime_capabilities(None),
+                    ProviderRole::SessionHost => {
+                        let store = SeatStore::discover_from(&self.api.store.paths.home_dir)
+                            .map_err(profile_error)?;
+                        self.runner().invoke_role(
+                            role,
+                            &[
+                                "doctor".into(),
+                                "--home".into(),
+                                store.active_home().to_string_lossy().into_owned(),
+                                "--json".into(),
+                            ],
+                            &[],
+                        )
+                    }
                     _ => self.runner().invoke_role(
                         role,
                         &[match role {
-                            ProviderRole::SessionHost => "doctor",
                             ProviderRole::CapabilityProxy => "health",
                             _ => "check",
                         }
@@ -725,7 +738,7 @@ impl Cli {
             SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
         let all = args.has("all") || !args.has("seat");
         let seats = if all {
-            let root = store.sanctuary_home.join("sessions");
+            let root = store.active_home().join("sessions");
             let mut seats = Vec::new();
             if root.try_exists()? {
                 for entry in fs::read_dir(root)? {
@@ -762,7 +775,7 @@ impl Cli {
         }
         provider_args.extend([
             "--home".into(),
-            store.sanctuary_home.to_string_lossy().into_owned(),
+            store.active_home().to_string_lossy().into_owned(),
         ]);
         if self.options.dry_run {
             provider_args.push("--dry-run".into());
@@ -796,7 +809,8 @@ impl Cli {
                     &[
                         "doctor".into(),
                         "--home".into(),
-                        store.sanctuary_home.to_string_lossy().into_owned(),
+                        store.active_home().to_string_lossy().into_owned(),
+                        "--json".into(),
                     ],
                     &[],
                 )
@@ -814,15 +828,35 @@ impl Cli {
             && session.get("healthy").and_then(Value::as_bool) != Some(false)
             && (!args.has("strict")
                 || runtime.get("warn_count").and_then(Value::as_i64) == Some(0));
-        let human = format!(
-            "{human}\nSession host: {}\n{}",
-            if session.get("ok").and_then(Value::as_bool) == Some(false) {
-                "unhealthy"
-            } else {
-                "checked"
-            },
-            self.api.render(&session, OutputFormat::Compact)?
-        );
+        let session_summary = if let (Some(healthy), Some(errors), Some(warnings)) = (
+            session.get("healthy").and_then(Value::as_bool),
+            session.get("error_count").and_then(Value::as_u64),
+            session.get("warn_count").and_then(Value::as_u64),
+        ) {
+            let status_word = if healthy { "healthy" } else { "unhealthy" };
+            match (
+                session.get("active_sessions").and_then(Value::as_u64),
+                session.get("sessions_total").and_then(Value::as_u64),
+            ) {
+                (Some(active), Some(total)) => format!(
+                    "Session host: {status_word} ({errors} errors, {warnings} warnings, {active}/{total} active sessions)"
+                ),
+                _ => format!("Session host: {status_word} ({errors} errors, {warnings} warnings)"),
+            }
+        } else {
+            format!(
+                "Session host: {}\n{}",
+                if session.get("ok").and_then(Value::as_bool) == Some(false)
+                    || session.get("healthy").and_then(Value::as_bool) == Some(false)
+                {
+                    "unhealthy"
+                } else {
+                    "checked"
+                },
+                self.api.render(&session, OutputFormat::Compact)?
+            )
+        };
+        let human = format!("{human}\n{session_summary}");
         Ok(
             json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"human_report":human}),
         )

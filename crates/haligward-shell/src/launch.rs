@@ -2,8 +2,9 @@
 #![forbid(unsafe_code)]
 use crate::{
     homes::CATALOG,
-    profiles::{ProfileError, atomic_write, read_file, reject_symlinks},
+    profiles::{ProfileError, atomic_write, read_file},
 };
+use haligward_core::CoreError;
 use haligward_wire::{
     config::MachineConfig,
     ident::{HarnessExt, ProfileId},
@@ -16,10 +17,96 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const SANCTUARY_TIERS: [(&str, &str); 4] = [
+    (".haligward", "sanctuary"),
+    (".archon", "sanctuary"),
+    (".curator", "session-host"),
+    (".curator", "sanctuary"),
+];
+
+#[cfg(unix)]
+fn check_owned_dir(meta: &fs::Metadata) -> Result<(), ProfileError> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !meta.is_dir() {
+        return Err(ProfileError::Invalid("sanctuary is not a directory"));
+    }
+    let uid = nix::unistd::Uid::effective().as_raw();
+    if meta.uid() != uid || (meta.permissions().mode() & 0o022) != 0 {
+        return Err(CoreError::PathEscapeRefused.into());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_owned_dir(meta: &fs::Metadata) -> Result<(), ProfileError> {
+    if !meta.is_dir() {
+        return Err(ProfileError::Invalid("sanctuary is not a directory"));
+    }
+    Ok(())
+}
+
+fn resolve_tier_candidate(
+    operator_home: &Path,
+    allowed_targets: &[PathBuf],
+    tier: &str,
+    leaf: &str,
+) -> Result<Option<PathBuf>, ProfileError> {
+    let tier_path = operator_home.join(tier);
+    match fs::symlink_metadata(&tier_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            check_owned_dir(&meta)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    let candidate = tier_path.join(leaf);
+    match fs::symlink_metadata(&candidate) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if meta.uid() != nix::unistd::Uid::effective().as_raw() {
+                    return Err(CoreError::PathEscapeRefused.into());
+                }
+            }
+            let target = fs::canonicalize(&candidate)
+                .map_err(|_| ProfileError::Core(CoreError::PathEscapeRefused))?;
+            if !allowed_targets.iter().any(|allowed| allowed == &target) {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            if let Some(target_parent) = target.parent() {
+                let parent_meta = fs::symlink_metadata(target_parent)
+                    .map_err(|_| ProfileError::Core(CoreError::PathEscapeRefused))?;
+                if parent_meta.file_type().is_symlink() {
+                    return Err(CoreError::PathEscapeRefused.into());
+                }
+                check_owned_dir(&parent_meta)?;
+            }
+            let target_meta = fs::symlink_metadata(&target)
+                .map_err(|_| ProfileError::Core(CoreError::PathEscapeRefused))?;
+            if target_meta.file_type().is_symlink() {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            check_owned_dir(&target_meta)?;
+            Ok(Some(target))
+        }
+        Ok(meta) => {
+            check_owned_dir(&meta)?;
+            Ok(Some(fs::canonicalize(&candidate)?))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SeatStore {
     /// All writes use this current-tier root.
     pub sanctuary_home: PathBuf,
+    active_root: PathBuf,
     read_roots: Vec<PathBuf>,
     write_root: PathBuf,
 }
@@ -32,7 +119,9 @@ impl SeatStore {
             .ancestors()
             .filter(|path| {
                 path.file_name().is_some_and(|name| {
-                    [".haligward", ".archon", ".curator"].iter().any(|tier| name == *tier)
+                    [".haligward", ".archon", ".curator"]
+                        .iter()
+                        .any(|tier| name == *tier)
                 })
             })
             .last()
@@ -40,32 +129,61 @@ impl SeatStore {
             .map(Path::to_owned)
             .unwrap_or_else(|| requested.clone());
         let write_root = home.join(".haligward/sanctuary");
+        let read_roots = SANCTUARY_TIERS
+            .iter()
+            .map(|(tier, leaf)| home.join(tier).join(leaf))
+            .collect();
         Self {
             sanctuary_home: write_root.clone(),
+            active_root: write_root.clone(),
             write_root,
-            read_roots: [".haligward", ".archon", ".curator"]
-                .iter()
-                .map(|name| home.join(name).join("sanctuary"))
-                .collect(),
+            read_roots,
         }
     }
-    /// Reads try the current tier, then both read-only legacy tiers.
-    /// Writes always land under .haligward, even when only a legacy tier exists.
+    /// Active Sanctuary root for read-only inspection (`doctor`, session discovery).
+    /// Prefers the first discovered existing tier (including migrated `~/.curator/session-host`),
+    /// falling back to `sanctuary_home` (`~/.haligward/sanctuary`) when none exist yet.
+    pub fn active_home(&self) -> &Path {
+        &self.active_root
+    }
+    /// Reads try the current tier, then read-only legacy tiers (including `~/.curator/session-host`).
+    /// Intra-tier migration symlinks (e.g. `~/.archon/sanctuary -> ~/.curator/session-host`) are
+    /// admitted ONLY when operator-owned and targeting an exact sibling tier root; all other
+    /// symlinks fail closed with `PathEscapeRefused`. Writes always land under `.haligward`.
     pub fn discover_from(operator_home: &Path) -> Result<Self, ProfileError> {
-        let read_roots: Vec<_> = [".haligward", ".archon", ".curator"]
+        let canonical_home = match fs::symlink_metadata(operator_home) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            Ok(_) => fs::canonicalize(operator_home)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => operator_home.to_path_buf(),
+            Err(e) => return Err(e.into()),
+        };
+        let allowed_targets: Vec<PathBuf> = SANCTUARY_TIERS
             .iter()
-            .map(|name| operator_home.join(name).join("sanctuary"))
+            .map(|(tier, leaf)| canonical_home.join(tier).join(leaf))
             .collect();
-        for candidate in &read_roots {
-            reject_symlinks(candidate)?;
-            match fs::metadata(candidate) {
-                Ok(m) if m.is_dir() => break,
-                Ok(_) => return Err(ProfileError::Invalid("sanctuary is not a directory")),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
+        let write_root = canonical_home.join(".haligward/sanctuary");
+        let mut active_root = None;
+        let mut read_roots = vec![write_root.clone()];
+        for (tier, leaf) in SANCTUARY_TIERS {
+            if let Some(resolved) =
+                resolve_tier_candidate(&canonical_home, &allowed_targets, tier, leaf)?
+            {
+                if active_root.is_none() {
+                    active_root = Some(resolved.clone());
+                }
+                if !read_roots.iter().any(|existing| existing == &resolved) {
+                    read_roots.push(resolved);
+                }
             }
         }
-        Ok(Self::new(operator_home.join(".haligward/sanctuary")))
+        Ok(Self {
+            sanctuary_home: write_root.clone(),
+            active_root: active_root.unwrap_or_else(|| write_root.clone()),
+            write_root,
+            read_roots,
+        })
     }
     fn read(&self, seat: &str, file: &str) -> Result<Vec<u8>, ProfileError> {
         let relative = self
@@ -91,7 +209,10 @@ impl SeatStore {
     }
     pub fn write_launch(&self, spec: &LaunchSpec) -> Result<(), ProfileError> {
         spec.validate()?;
-        atomic_write(&self.path(&spec.seat, "launch.json")?, &json_ccj::canonical(spec)?)
+        atomic_write(
+            &self.path(&spec.seat, "launch.json")?,
+            &json_ccj::canonical(spec)?,
+        )
     }
     pub fn read_launch(&self, seat: &str) -> Result<LaunchSpec, ProfileError> {
         let spec = LaunchSpec::parse(&self.read(seat, "launch.json")?)?;
@@ -148,17 +269,25 @@ pub fn render_runtime_guide_for_profile(config: &MachineConfig, profile: Option<
             continue;
         };
         let runtime = Some(runtime);
-        let selected =
-            profile.or_else(|| raw.pointer("/environments/current_profile").and_then(Value::as_str));
+        let selected = profile.or_else(|| {
+            raw.pointer("/environments/current_profile")
+                .and_then(Value::as_str)
+        });
         let stores = crate::profiles::credential_stores(config, selected.unwrap_or(""));
         let credential = cell(
             stores
                 .get(name)
                 .map(String::as_str)
-                .or_else(|| runtime.and_then(|v| v.get("credential_store")).and_then(Value::as_str))
+                .or_else(|| {
+                    runtime
+                        .and_then(|v| v.get("credential_store"))
+                        .and_then(Value::as_str)
+                })
                 .unwrap_or("native"),
         );
-        let models = runtime.and_then(|v| v.get("allowed_models")).and_then(Value::as_array);
+        let models = runtime
+            .and_then(|v| v.get("allowed_models"))
+            .and_then(Value::as_array);
         if let Some(models) = models.filter(|a| !a.is_empty()) {
             for model in models {
                 out.push_str(&format!(
@@ -169,7 +298,9 @@ pub fn render_runtime_guide_for_profile(config: &MachineConfig, profile: Option<
                 ));
             }
         } else {
-            out.push_str(&format!("| {name} | native default | native default | {credential} | — |\n"));
+            out.push_str(&format!(
+                "| {name} | native default | native default | {credential} | — |\n"
+            ));
         }
     }
     out.push_str("\n## Tier routing\n\n| Tier | Harness / model |\n| --- | --- |\n");
@@ -181,8 +312,11 @@ pub fn render_runtime_guide_for_profile(config: &MachineConfig, profile: Option<
                 continue;
             };
             let runtime = Some(runtime);
-            for model in
-                runtime.and_then(|v| v.get("allowed_models")).and_then(Value::as_array).into_iter().flatten()
+            for model in runtime
+                .and_then(|v| v.get("allowed_models"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
             {
                 if model
                     .get("tiers")
@@ -198,7 +332,11 @@ pub fn render_runtime_guide_for_profile(config: &MachineConfig, profile: Option<
         }
         out.push_str(&format!(
             "| {tier} | {} |\n",
-            if routes.is_empty() { "unassigned".into() } else { routes.join(", ") }
+            if routes.is_empty() {
+                "unassigned".into()
+            } else {
+                routes.join(", ")
+            }
         ));
     }
     out
@@ -237,15 +375,27 @@ pub fn build_launch_compile_request(
 pub fn render_drift_report(report: &DriftReport) -> String {
     let mut out = format!(
         "Runtime drift: {} ({} errors, {} warnings)\nChecked: {}\n",
-        if report.healthy { "healthy" } else { "unhealthy" },
+        if report.healthy {
+            "healthy"
+        } else {
+            "unhealthy"
+        },
         report.error_count,
         report.warn_count,
         cell(&report.checked_at)
     );
     for harness in report.harnesses.iter().flatten() {
-        out.push_str(&format!("{}: {:?}\n", cell(&harness.system), harness.status));
+        out.push_str(&format!(
+            "{}: {:?}\n",
+            cell(&harness.system),
+            harness.status
+        ));
         for finding in harness.findings.iter().flatten() {
-            out.push_str(&format!("- {}: {}\n", cell(&finding.code), cell(&finding.detail)));
+            out.push_str(&format!(
+                "- {}: {}\n",
+                cell(&finding.code),
+                cell(&finding.detail)
+            ));
             if let Some(hint) = &finding.hint {
                 out.push_str(&format!("  Hint: {}\n", cell(hint)));
             }
