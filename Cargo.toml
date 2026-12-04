@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/haligward-core",
+    "crates/haligward-core-tests",
+    "crates/haligward-wire",
+    "crates/haligward-shell",
+    "crates/haligward-cli",
+    "crates/haligward-configurator",
+    "crates/haligward-conformance",
+]
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+codegen-units = 1

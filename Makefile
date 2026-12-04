@@ -18,7 +18,8 @@ CAPTURE_WORKFLOW_PATH := $(CAPTURE_SOURCE_DIR)/.github/workflows/original-captur
 	require-pin-root ci-test race race-full check-ci \
 	gate-selftest ledger-check no-broad-suppression \
 	verify-spec-pin candidate-verify-ref candidate-record candidate-test \
-	capture-source capture-source-revision spec-sync
+	capture-source capture-source-revision spec-sync \
+	rust-lint rust-test rust-prop rust-security rust-proof rust-verify
 
 build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o bin/haligward ./cmd/haligward
@@ -133,3 +134,23 @@ candidate-test:
 
 spec-sync:
 	axiloom spec sync --commit
+
+RUST_TEST ?= rust-test
+REMOTE ?= work-mac
+
+rust-lint:
+	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent lint
+
+rust-test:
+	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent test
+
+rust-prop:
+	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent prop
+
+rust-security:
+	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent security
+
+rust-proof:
+	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent proof
+
+rust-verify: rust-lint rust-test rust-prop rust-security rust-proof

@@ -12,6 +12,11 @@ coverage.out
 .temp/
 .axiloom.json
 
+# Rust & Lean 4 build artifacts
+/target/
+lean/.lake/
+*.llbc
+
 # OS noise
 .DS_Store
 
