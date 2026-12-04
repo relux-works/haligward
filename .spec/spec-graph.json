@@ -3,19 +3,19 @@
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
   "project_slug": "haligward",
   "project_name": "Haligward",
-  "board_seq": 806,
+  "board_seq": 808,
   "stats": {
-    "total_nodes": 30,
+    "total_nodes": 31,
     "by_type": {
       "axiom": 1,
-      "conformance": 11,
+      "conformance": 12,
       "registry": 1,
       "spec": 17
     },
     "by_state": {
-      "accepted": 30
+      "accepted": 31
     },
-    "support_edges": 61
+    "support_edges": 64
   },
   "nodes": [
     {
@@ -377,6 +377,18 @@
       "rev_id": "rev_kyvqpxdtdfjb37kvrcaz76eh3q",
       "depth": 5,
       "file": "specs/CONF-012.md"
+    },
+    {
+      "key": "CONF-013",
+      "entity_id": "ent_u5d32gevjovqtvvypvs4tokcci",
+      "type": "conformance",
+      "title": "CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 \u0026 B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)",
+      "state": "accepted",
+      "support_state": "supported",
+      "rev_no": 1,
+      "rev_id": "rev_o7dc3o6uftnrt745epat2yckfm",
+      "depth": 5,
+      "file": "specs/CONF-013.md"
     }
   ],
   "edges": [
@@ -488,6 +500,11 @@
     {
       "source": "REG-001",
       "target": "CONF-012",
+      "kind": "supports"
+    },
+    {
+      "source": "REG-001",
+      "target": "CONF-013",
       "kind": "supports"
     },
     {
@@ -682,7 +699,17 @@
     },
     {
       "source": "SPEC-021",
+      "target": "CONF-013",
+      "kind": "supports"
+    },
+    {
+      "source": "SPEC-021",
       "target": "SPEC-022",
+      "kind": "supports"
+    },
+    {
+      "source": "SPEC-022",
+      "target": "CONF-013",
       "kind": "supports"
     }
   ]

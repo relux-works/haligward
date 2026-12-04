@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `806`
-- **Published Nodes:** `30` (`61` epistemic edges)
+- **Board Sequence (`board_seq`):** `808`
+- **Published Nodes:** `31` (`64` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -41,3 +41,4 @@
 | [CONF-010](./specs/CONF-010.md) | `conformance` | `accepted` | `supported` | r2 (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`) | CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017) |
 | [CONF-011](./specs/CONF-011.md) | `conformance` | `accepted` | `supported` | r2 (`rev_h7xw2jknuq3atdgl7xp2oon3gy`) | CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019) |
 | [CONF-012](./specs/CONF-012.md) | `conformance` | `accepted` | `supported` | r2 (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`) | CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020) |
+| [CONF-013](./specs/CONF-013.md) | `conformance` | `accepted` | `supported` | r1 (`rev_o7dc3o6uftnrt745epat2yckfm`) | CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022) |

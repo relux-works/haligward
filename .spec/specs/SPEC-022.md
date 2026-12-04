@@ -2,6 +2,7 @@
 
 > **Key:** `SPEC-022` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_5e3njxoymgmapayci6gyw5ok7i`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-011](./SPEC-011.md), [SPEC-021](./SPEC-021.md)
+> **Supports:** [CONF-013](./CONF-013.md)
 
 # SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening & Bounded AgentQuery Subset (HW-KNOB-001..010)
 
