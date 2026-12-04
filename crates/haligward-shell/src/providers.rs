@@ -1,8 +1,6 @@
 //! Closed provider registry. Executables are replaceable; policy decisions remain in core.
 use crate::{Result, ShellError, config_store::ConfigStore};
-use haligward_core::{
-    CoreError, Harness, ProviderRole, homes_txn::validate_provider_timeout, policy,
-};
+use haligward_core::{CoreError, Harness, ProviderRole, homes_txn::validate_provider_timeout, policy};
 use haligward_wire::{
     WireError,
     ident::{HarnessExt, provider_name},
@@ -84,6 +82,14 @@ impl ProviderRunner {
             entry.executable = executable;
         }
         entry.validate()?;
+        if loaded.posture() == haligward_core::Posture::Hardened
+            && entry.env.as_ref().is_some_and(|env| {
+                env.keys()
+                    .any(|k| k == "PATH" || k.starts_with("DYLD_") || k.starts_with("LD_"))
+            })
+        {
+            return Err(WireError::InvalidKnobValue.into());
+        }
         let seconds = u32::try_from(entry.effective_timeout_seconds())
             .map_err(|_| CoreError::ProviderTimeoutOutOfBounds)?;
         validate_provider_timeout(seconds)?;
@@ -91,10 +97,7 @@ impl ProviderRunner {
         if raw.is_none()
             && explicit.is_none()
             && env.is_none()
-            && !on_path(
-                &entry.executable,
-                entry.env.as_ref().and_then(|e| e.get("PATH")),
-            )
+            && !on_path(&entry.executable, entry.env.as_ref().and_then(|e| e.get("PATH")))
         {
             let fallback = self.store.paths.home_dir.join(".local/bin").join(default);
             if fallback.is_file() {
@@ -154,10 +157,7 @@ impl ProviderRunner {
         }
         Ok(result)
     }
-    pub fn runtime_launch_compile(
-        &self,
-        request: &LaunchCompileRequest,
-    ) -> Result<LaunchCompileResult> {
+    pub fn runtime_launch_compile(&self, request: &LaunchCompileRequest) -> Result<LaunchCompileResult> {
         if let Some(spec) = &request.spec {
             spec.validate()?;
         }
@@ -193,9 +193,12 @@ fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
         .map_err(|e| io::Error::from_raw_os_error(e as i32))?;
     Ok(())
 }
-struct Running(Child);
+struct Running(Child, bool);
 impl Drop for Running {
     fn drop(&mut self) {
+        if self.1 {
+            return;
+        }
         if let Ok(id) = i32::try_from(self.0.id()) {
             let _ = killpg(Pid::from_raw(id), Signal::SIGKILL);
         }
@@ -214,14 +217,7 @@ fn drain(pipe: &mut impl Read, output: &mut Vec<u8>, total: &mut u64) -> Result<
             output.extend_from_slice(buffer.get(..n).ok_or(CoreError::EvidenceUnavailable)?);
             Ok(false)
         }
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-            ) =>
-        {
-            Ok(false)
-        }
+        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
         Err(e) => Err(e.into()),
     }
 }
@@ -231,9 +227,7 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
         .args(entry.args.as_deref().unwrap_or_default())
         .args(args)
         .env_clear();
-    for key in [
-        "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL",
-    ] {
+    for key in ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }
@@ -257,7 +251,7 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
             ShellError::ProviderExecFailed
         }
     })?;
-    let mut child = Running(child);
+    let mut child = Running(child, false);
     let mut stdin = child.0.stdin.take();
     let mut stdout = child
         .0
@@ -302,15 +296,88 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
         if !err_done {
             err_done = drain(&mut stderr, &mut err, &mut total)?;
         }
-        if let Some(status) = child.0.try_wait()?
-            && out_done
-            && err_done
-        {
+        if let Some(status) = child.0.try_wait()? {
+            child.1 = true;
+            if !out_done || !err_done {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            }
             if !status.success() {
                 return Err(ShellError::ProviderExecFailed);
             }
             return Ok(out);
         }
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config_store::ConfigPaths;
+    use serde_json::json;
+
+    #[test]
+    fn missing_v7_posture_refuses_runtime_override_in_subprocess() -> Result<()> {
+        if let Some(home) = std::env::var_os("HALIGWARD_TEST_PROVIDER_HOME") {
+            let mut paths = ConfigPaths::new(home, None);
+            paths.system_config_path = paths.home_dir.join("system.json");
+            let runner = ProviderRunner::new(ConfigStore::new(paths));
+            assert_eq!(
+                runner
+                    .resolve(ProviderRole::RuntimeProvider, None)
+                    .err()
+                    .map(|e| e.code()),
+                Some("provider_env_override_refused")
+            );
+            return Ok(());
+        }
+        let temp = tempfile::tempdir()?;
+        std::fs::create_dir(temp.path().join(".haligward"))?;
+        std::fs::write(
+            temp.path().join(".haligward/config.json"),
+            br#"{"schema_version":7,"skills_root":"/tmp/skills","projects":{}}"#,
+        )?;
+        let mut command = Command::new(std::env::current_exe()?);
+        for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+            for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG"] {
+                command.env_remove(format!("{prefix}_{suffix}"));
+            }
+        }
+        let output = command
+            .args([
+                "--exact",
+                "providers::tests::missing_v7_posture_refuses_runtime_override_in_subprocess",
+                "--nocapture",
+            ])
+            .env("HALIGWARD_TEST_PROVIDER_HOME", temp.path())
+            .env("HALIGWARD_RUNTIME_PROVIDER", "/example/provider")
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
+    #[test]
+    fn hardened_provider_config_rejects_loader_and_path_overrides() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("config.json");
+        let mut paths = ConfigPaths::new(temp.path(), Some(path.clone()));
+        paths.system_config_path = temp.path().join("system.json");
+        let runner = ProviderRunner::new(ConfigStore::new(paths));
+        for key in ["DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PATH"] {
+            for posture in ["hardened", "permissive"] {
+                let raw = json!({"schema_version":12,"skills_root":"/tmp/skills","projects":{},"security_posture":posture,"providers":{"runtime_provider":{"executable":"example-provider","env":{key:"synthetic"}}}});
+                std::fs::write(&path, serde_json::to_vec(&raw)?)?;
+                assert_eq!(
+                    runner.resolve(ProviderRole::RuntimeProvider, None).is_ok(),
+                    posture == "permissive"
+                );
+            }
+        }
+        Ok(())
     }
 }

@@ -1,7 +1,7 @@
 //! Shared guide/schema/query/mutation engine for both CLI frontends.
 use crate::{
     Result, ShellError,
-    config_store::{ConfigOp, ConfigStore, TOP_KEYS},
+    config_store::{ConfigOp, ConfigStore, TOP_KEYS, path_text, redact},
 };
 use haligward_core::{Harness, VerdictKind, homes_txn::harness_from_index};
 use haligward_wire::{
@@ -209,10 +209,7 @@ fn optional_string(args: &Arguments, name: &str) -> Result<Option<String>> {
 }
 fn optional_bool(args: &Arguments, name: &str) -> Result<Option<bool>> {
     args.get(name)
-        .map(|v| {
-            v.as_bool()
-                .ok_or_else(|| WireError::InvalidKnobValue.into())
-        })
+        .map(|v| v.as_bool().ok_or_else(|| WireError::InvalidKnobValue.into()))
         .transpose()
 }
 fn address(args: &Arguments) -> Result<Option<KnobAddress>> {
@@ -258,9 +255,7 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             ConfigOp::SetEnv(a, v)
         }
         "unset_env" => ConfigOp::UnsetEnv(must_address(args)?),
-        "set_source_signers" => {
-            ConfigOp::SetSourceSigners(source()?, required(args, "signers")?.clone())
-        }
+        "set_source_signers" => ConfigOp::SetSourceSigners(source()?, required(args, "signers")?.clone()),
         "unset_source_signer" => ConfigOp::UnsetSourceSigner(source()?),
         "set_credential_store" => {
             ConfigOp::SetCredentialStore(profile()?, harness()?, string(args, "store")?.into())
@@ -301,10 +296,7 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             ConfigOp::SetProvider(role, entry)
         }
         "unset_provider" => ConfigOp::UnsetProvider(provider_role(string(args, "role")?)?),
-        "set_top" => ConfigOp::SetTop(
-            string(args, "key")?.into(),
-            required(args, "value")?.clone(),
-        ),
+        "set_top" => ConfigOp::SetTop(string(args, "key")?.into(), required(args, "value")?.clone()),
         "unset_top" => ConfigOp::UnsetTop(string(args, "key")?.into()),
         "set_startup_verification" => ConfigOp::SetStartupVerification(
             required(args, "level")?
@@ -322,7 +314,7 @@ impl AgentApi {
     }
     pub fn schema(&self) -> Value {
         let ops: Vec<Value> = OPS.iter().map(|op| json!({"name":op.name,"arguments":op.args,"mutation":op.mutation,"destructive":op.name.starts_with("unset_"),"idempotent":true})).collect();
-        json!({"schema":"haligward-agentapi/v1","batch_atomic":false,"batch_behavior":"Statements commit independently in order; execution stops at the first error.","operations":ops,"top_level":TOP_KEYS,"formats":["compact","json"],"knob_address_forms":["knob string","path array"],"dry_run":"Full validation; no durable writes"})
+        json!({"schema":"haligward-agentapi/v1","batch_atomic":true,"batch_behavior":"All statements validate in order against a chained candidate; the final candidate commits once.","operations":ops,"top_level":TOP_KEYS,"formats":["compact","json"],"knob_address_forms":["knob string","path array"],"dry_run":"Full validation; no durable writes"})
     }
     pub fn guide(&self) -> Result<Value> {
         let harnesses: Vec<&str> = (0..4)
@@ -344,12 +336,7 @@ impl AgentApi {
     pub fn execute(&self, dsl: &str, mutations: bool, options: ApiOptions) -> Result<Value> {
         self.execute_query(&agentquery::parse(dsl)?, mutations, options)
     }
-    pub fn execute_query(
-        &self,
-        query: &Query,
-        mutations: bool,
-        options: ApiOptions,
-    ) -> Result<Value> {
+    pub fn execute_query(&self, query: &Query, mutations: bool, options: ApiOptions) -> Result<Value> {
         // Roundtrip through the bounded wire parser even for programmatically built CLI ASTs.
         let query = agentquery::parse(&agentquery::render(query)?)?;
         let mut prepared = Vec::new();
@@ -377,13 +364,23 @@ impl AgentApi {
             } else {
                 None
             };
-            prepared.push((stmt, args, edit, dry_run));
+            prepared.push((stmt, args, edit, dry_run, confirm));
         }
+        let edits = prepared
+            .iter()
+            .filter_map(|(_, _, edit, dry, confirm)| edit.clone().map(|op| (op, *dry, *confirm)))
+            .collect::<Vec<_>>();
+        let mut outcomes = if mutations {
+            self.store.apply_edits(&edits)?
+        } else {
+            Vec::new()
+        }
+        .into_iter();
         let mut results = Vec::new();
-        for (stmt, args, edit, dry_run) in prepared {
-            let value = if let Some(edit) = edit {
-                let outcome = self.store.apply_edit(edit, dry_run)?;
-                json!({"ok":true,"dry_run":dry_run,"config":redact(outcome.effective.raw().clone()),"path":outcome.source_path})
+        for (stmt, args, edit, dry_run, _) in prepared {
+            let value = if edit.is_some() {
+                let outcome = outcomes.next().ok_or(WireError::InvalidKnobValue)?;
+                json!({"ok":true,"dry_run":dry_run,"config":redact(outcome.effective.raw().clone()),"path":path_text(&outcome.source_path)?})
             } else {
                 self.read(&stmt.operation, &args)?
             };
@@ -437,18 +434,6 @@ fn project(value: Value, fields: &[String]) -> Result<Value> {
         );
     }
     Ok(Value::Object(out))
-}
-fn redact(mut value: Value) -> Value {
-    if let Some(map) = value.as_object_mut() {
-        map.remove("build_ssh");
-        map.remove("build_https");
-        // Audit backend/grant payloads are provider-owned and may contain credentials.
-        if let Some(audit) = map.get_mut("audit").and_then(Value::as_object_mut) {
-            audit.remove("backends");
-            audit.remove("grants");
-        }
-    }
-    value
 }
 pub fn error_value(error: &ShellError) -> Value {
     json!({"ok":false,"error":{"code":error.code(),"stable_code":error.stable_code(),"verdict":match error.verdict_kind() { VerdictKind::Admit => "Admit",VerdictKind::Refuse => "Refuse",VerdictKind::Close => "Close" }}})

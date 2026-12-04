@@ -486,7 +486,7 @@ fn validate_context(v: &Value) -> Result<()> {
                     return Err(WireError::InvalidSourceIdentity);
                 }
                 if let Some(git) = git.filter(|g| *g != "self") {
-                    SourceId::parse(git)?;
+                    SourceId::parse_network_uri(git)?;
                 }
                 let selectors = ["range", "tag", "revision"].iter().filter(|k| r.get(**k).is_some()).count();
                 if selectors > 1 || !relative && selectors != 1 {
@@ -880,17 +880,47 @@ fn is_yaml_non_string_plain_scalar(v: &str) -> bool {
 
 /// Bounded zero-dep YAML frontmatter parser for `codex-quick-validate-v1`
 /// (avoids unmaintained `serde_yaml` / RUSTSEC-2024-0320).
+fn strip_yaml_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut escaped = false;
+    let mut previous_space = true;
+    for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if quote == Some('"') && c == '\\' {
+            escaped = true;
+        } else if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            if c == '#' && previous_space {
+                return line.get(..i).unwrap_or_default();
+            }
+            if c == '\'' || c == '"' {
+                quote = Some(c);
+            }
+        }
+        previous_space = c.is_whitespace();
+    }
+    line
+}
 fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, Option<String>>> {
     let mut map: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut active_key: Option<String> = None;
     for raw in yaml.lines() {
+        let raw = strip_yaml_comment(raw);
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
+        if trimmed == "-" || trimmed.starts_with("- ") {
+            let key = active_key.as_deref()?;
+            map.insert(key.to_owned(), None);
+            continue;
+        }
         if raw.starts_with(' ') || raw.starts_with('\t') {
             let key = active_key.as_deref()?;
-            if let Some(Some(val)) = map.get_mut(key) {
+            if let Some(value) = map.get_mut(key) {
+                let val = value.get_or_insert_with(String::new);
                 if !val.is_empty() {
                     val.push(' ');
                 }

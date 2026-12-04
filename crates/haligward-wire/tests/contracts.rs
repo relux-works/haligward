@@ -853,3 +853,202 @@ fn home_plan_probe_optional_fields_and_null_go_arrays() -> TestResult {
     assert_eq!(serde_json::to_value(LaunchCompileResult::parse(&bytes(&v)?)?)?, v);
     Ok(())
 }
+
+#[test]
+fn review_tag_binding_duplicates_and_commit_signature_algorithm() -> TestResult {
+    let target = "a".repeat(40);
+    let payload = format!("object {target}\ntype commit\ntag v1\ntagger Example\n\nrelease\n");
+    let (armor, _) = signed(payload.as_bytes(), "git", "sha512", false)?;
+    let tag = format!("{payload}{armor}");
+    extract_git_tag_signed_payload_for_tag(tag.as_bytes(), "v1", &target)?;
+    assert!(extract_git_tag_signed_payload_for_tag(tag.as_bytes(), "v2", &target).is_err());
+    for (old, new) in [
+        ("tag v1", "tag v1\ntag v1"),
+        ("tagger Example", "tagger Example\ntagger Example"),
+    ] {
+        let duplicate = tag.replace(old, new);
+        assert!(extract_git_tag_signed_payload_and_target(duplicate.as_bytes(), &target).is_err());
+    }
+    for size in [40, 64] {
+        for header in ["gpgsig", "gpgsig-sha256"] {
+            let tree = format!("tree {}\n", "a".repeat(size));
+            let body = "author Example\ncommitter Example\n\nmessage\n";
+            let (armor, _) = signed(format!("{tree}{body}").as_bytes(), "git", "sha512", false)?;
+            let sig = armor
+                .lines()
+                .enumerate()
+                .map(|(i, l)| {
+                    if i == 0 {
+                        format!("{header} {l}\n")
+                    } else {
+                        format!(" {l}\n")
+                    }
+                })
+                .collect::<String>();
+            assert_eq!(
+                extract_git_commit_signed_payload(format!("{tree}{sig}{body}").as_bytes()).is_ok(),
+                (size == 40) == (header == "gpgsig")
+            );
+        }
+    }
+    Ok(())
+}
+#[test]
+fn review_security_key_requires_presence_and_optional_verification() -> TestResult {
+    let signer = SigningKey::from_bytes(&[42; 32]);
+    let blob = key_blob(&signer.verifying_key().to_bytes(), true)?;
+    let key = parse_public_key(&format!("sk-ssh-ed25519@openssh.com {}", STANDARD.encode(&blob)))?;
+    for flags in [0u8, 1, 5] {
+        let mut data = Sha256::digest(b"ssh:example").to_vec();
+        data.push(flags);
+        data.extend(7u32.to_be_bytes());
+        data.extend(Sha256::digest(signed_data_blob(b"message", "git", "sha256")?));
+        let armor = armor(&blob, "git", "sha256", &signer.sign(&data).to_bytes(), true)?;
+        let mut raw = STANDARD.decode(armor.lines().nth(1).ok_or("missing armor")?)?;
+        let offset = raw.len().checked_sub(5).ok_or("missing flags")?;
+        *raw.get_mut(offset).ok_or("missing flags")? = flags;
+        let sig = SshSig::parse_binary(&raw)?;
+        assert_eq!(
+            sig.verify(b"message", "git", std::slice::from_ref(&key)).is_ok(),
+            flags != 0
+        );
+        assert_eq!(
+            sig.verify_with_user_verification(b"message", "git", std::slice::from_ref(&key), true)
+                .is_ok(),
+            flags == 5
+        );
+    }
+    Ok(())
+}
+#[test]
+fn review_extensions_and_schema_one_reject_invalid_carriers() -> TestResult {
+    for field in ["environments", "security_posture"] {
+        let mut v = json!({"schema_version":1,"skills_root":"/tmp/skills","projects":{}});
+        v.as_object_mut().ok_or("object")?.insert(
+            field.into(),
+            if field == "environments" {
+                json!({})
+            } else {
+                json!("permissive")
+            },
+        );
+        assert_eq!(
+            MachineConfig::parse(&bytes(&v)?),
+            Err(WireError::UnsupportedSchemaVersion)
+        );
+        v.as_object_mut().ok_or("object")?.insert(field.into(), Value::Null);
+        assert_eq!(MachineConfig::parse(&bytes(&v)?), Err(WireError::UnsupportedSchemaVersion));
+    }
+    for extensions in [
+        json!({"proxy":{"profile":""}}),
+        json!({"proxy":{"profile":" x"}}),
+        json!({"proxy":{"profile":"x\n"}}),
+        json!({"proxy":{"profile":"x".repeat(4097)}}),
+        json!({"claude_auth":{"type":"oauth","store":{"type":"file","path":"/tmp/../x"}}}),
+        json!({"claude_auth":{"type":"oauth","store":{"type":"file","path":"/tmp//x"}}}),
+        json!({"claude_auth":{"type":"oauth","store":{"type":"keychain","service":"","account":"x"}}}),
+        json!({"claude_auth":{"type":"oauth","store":{"type":"keychain","service":"x","account":"x\n"}}}),
+    ] {
+        let v = json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{},"extensions":extensions});
+        assert!(MachineConfig::parse(&bytes(&v)?).is_err());
+    }
+    for (endpoint, valid) in [
+        ("https:///../x", false),
+        ("https://example..net/x", false), ("https://example-.net/x", false),
+        ("https://example.net:0/x", false),
+        ("https://example.net:65536", false),
+        ("https://example.net:", false),
+        ("https://example.net/./x", false),
+        ("https://example.net/%2e%2e/x", false),
+        ("https://example.net/%00", false),
+        ("https://example.net:443/x", true),
+        ("https://[::1]:443/x", true),
+    ] {
+        let v = json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{},"extensions":{"grant_service":{"endpoint":endpoint}}});
+        assert_eq!(MachineConfig::parse(&bytes(&v)?).is_ok(), valid, "{endpoint}");
+    }
+    Ok(())
+}
+#[test]
+fn review_network_manifest_and_provider_output_boundaries() -> TestResult {
+    SourceId::parse("example.net/a/b")?;
+    assert!(SourceId::parse_network_uri("example.net/a/b").is_err());
+    for git in [
+        "example.net/a/b",
+        "https://example.net/a/b",
+        "git@example.net:a/b",
+    ] {
+        let manifest = json!({"schema_version":5,"name":"example","version":"1.0.0","requires":{"skills":{"helper":{"git":git,"tag":"v1"}}}});
+        assert_eq!(
+            ContextManifest::parse(&bytes(&manifest)?).is_ok(),
+            git.contains(':')
+        );
+    }
+    for overlay in [
+        json!({"argv":["bad\u{0}"]}),
+        json!({"env":["missing_equals"]}),
+        json!({"env":["1KEY=x"]}),
+        json!({"env":["A-B=x"]}),
+        json!({"env":["OK=x\u{0}"]}),
+        json!({"home":"relative"}),
+        json!({"env_overlay":{"BAD=KEY":"x"}}),
+    ] {
+        let mut v = json!({"protocol":"runtime-provider/v1","system":"codex_cli","binary":"codex"});
+        v.as_object_mut()
+            .ok_or("object")?
+            .extend(overlay.as_object().ok_or("object")?.clone());
+        assert!(LaunchCompileResult::parse(&bytes(&v)?).is_err());
+    }
+    for key in [
+        "DYLD_INSERT_LIBRARIES",
+        "LD_PRELOAD",
+        "HALIGWARD_RUNTIME_PROVIDER",
+        "ARCHON_HOME",
+        "CURATOR_CONFIG",
+    ] {
+        for field in ["env", "env_overlay"] {
+            let mut v = json!({"protocol":"runtime-provider/v1","system":"codex_cli","binary":"codex"});
+            v.as_object_mut().ok_or("object")?.insert(
+                field.into(),
+                if field == "env" {
+                    json!([format!("{key}=x")])
+                } else {
+                    json!({key:"x"})
+                },
+            );
+            assert!(LaunchCompileResult::parse(&bytes(&v)?).is_err(), "{field} {key}");
+        }
+    }
+    Ok(())
+}
+#[test]
+fn review_invalid_json_projection_csv_and_frontmatter() -> TestResult {
+    for input in ["", "nul", "banana"] {
+        assert_eq!(json_ccj::parse(input.as_bytes()), Err(WireError::InvalidJson));
+    }
+    use agentquery::{OutputFormat::Compact, render_output_fields};
+    assert_eq!(
+        render_output_fields(&json!([{"secret":1}]), Compact, &["typo".into()]),
+        Err(WireError::UnknownField)
+    );
+    assert_eq!(
+        render_output_fields(&json!([{"a,b":1}]), Compact, &[])?,
+        "\"a,b\"\n1\n"
+    );
+    assert_eq!(
+        render_output_fields(&json!({"a,b":1}), Compact, &[])?,
+        "\"a,b\":1\n"
+    );
+    for yaml in [
+        "name: example\ndescription:\n  first\n  second",
+        "name: example # comment\ndescription: text # comment\nallowed-tools:\n- tool",
+        "name: example\ndescription: \"text # preserved\" # removed",
+    ] {
+        assert_eq!(
+            quick_validate(format!("---\n{yaml}\n---\n").as_bytes()),
+            QuickValidateExit::Valid,
+            "{yaml}"
+        );
+    }
+    Ok(())
+}

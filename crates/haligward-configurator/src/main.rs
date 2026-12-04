@@ -12,7 +12,12 @@ use haligward_wire::{
     knob::{KnobAddress, parse_knob_path, parse_knob_string, parse_knob_value},
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 struct Cli {
     home: PathBuf,
@@ -28,7 +33,11 @@ fn parse_cli() -> Result<Cli, ShellError> {
     let mut config = None;
     let mut options = ApiOptions::default();
     let mut args = Vec::new();
-    let mut input = std::env::args().skip(1);
+    let argv = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string().map_err(|_| WireError::ConfigUnavailable))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut input = argv.into_iter();
     let mut seen = std::collections::BTreeSet::new();
     while let Some(arg) = input.next() {
         if [
@@ -45,16 +54,8 @@ fn parse_cli() -> Result<Cli, ShellError> {
             return Err(WireError::DuplicateArgument.into());
         }
         match arg.as_str() {
-            "--home" => {
-                home = Some(PathBuf::from(
-                    input.next().ok_or(WireError::InvalidKnobValue)?,
-                ))
-            }
-            "--config" => {
-                config = Some(PathBuf::from(
-                    input.next().ok_or(WireError::InvalidKnobValue)?,
-                ))
-            }
+            "--home" => home = Some(PathBuf::from(input.next().ok_or(WireError::InvalidKnobValue)?)),
+            "--config" => config = Some(PathBuf::from(input.next().ok_or(WireError::InvalidKnobValue)?)),
             "--format" => {
                 options.format = match input.next().as_deref() {
                     Some("compact") => OutputFormat::Compact,
@@ -65,11 +66,24 @@ fn parse_cli() -> Result<Cli, ShellError> {
             "--json" => options.format = OutputFormat::Json,
             "--dry-run" => options.dry_run = true,
             "--confirm" => options.confirm = true,
-            _ => args.push(arg),
+            "--" => {
+                args.extend(input);
+                break;
+            }
+            _ => {
+                args.push(arg);
+                args.extend(input);
+                break;
+            }
         }
     }
+    let home = home.ok_or(WireError::ConfigUnavailable)?;
+    home.to_str().ok_or(WireError::ConfigUnavailable)?;
+    if let Some(path) = &config {
+        path.to_str().ok_or(WireError::ConfigUnavailable)?;
+    }
     Ok(Cli {
-        home: home.ok_or(WireError::ConfigUnavailable)?,
+        home,
         config,
         options,
         args,
@@ -89,10 +103,7 @@ fn text_args(
             if !allowed.contains(&key.as_str()) {
                 return Err(WireError::UnknownField.into());
             }
-            (
-                key,
-                values.next().ok_or(WireError::InvalidKnobValue)?.clone(),
-            )
+            (key, values.next().ok_or(WireError::InvalidKnobValue)?.clone())
         } else {
             let key = positional.get(index).ok_or(WireError::InvalidKnobValue)?;
             index += 1;
@@ -331,7 +342,11 @@ fn adapt(args: &[String]) -> Result<(Query, bool), ShellError> {
 fn run() -> anyhow::Result<()> {
     let cli = parse_cli()?;
     if matches!(cli.args.as_slice(), [arg] if arg == "--version" || arg == "version") {
-        println!("haligward-configurator {}", env!("CARGO_PKG_VERSION"));
+        writeln!(
+            io::stdout().lock(),
+            "haligward-configurator {}",
+            env!("CARGO_PKG_VERSION")
+        )?;
         return Ok(());
     }
     let api = AgentApi::new(ConfigStore::new(ConfigPaths::new(cli.home, cli.config)));
@@ -345,17 +360,24 @@ fn run() -> anyhow::Result<()> {
             api.execute_query(&query, mutation, cli.options)?
         }
     };
-    println!("{}", api.render(&value, cli.options.format)?);
+    writeln!(io::stdout().lock(), "{}", api.render(&value, cli.options.format)?)?;
     Ok(())
 }
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if error
+                .downcast_ref::<io::Error>()
+                .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+            {
+                return ExitCode::SUCCESS;
+            }
             if let Some(error) = error.downcast_ref::<ShellError>() {
-                eprintln!("{}", error_value(error));
+                let _ = writeln!(io::stderr().lock(), "{}", error_value(error));
             } else {
-                eprintln!(
+                let _ = writeln!(
+                    io::stderr().lock(),
                     "{}",
                     json!({"ok":false,"error":{"code":"config_unavailable","verdict":"Close"}})
                 );

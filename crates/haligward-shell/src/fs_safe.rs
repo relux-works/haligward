@@ -29,10 +29,7 @@ impl<T> Observation<T> {
     }
 }
 fn untrusted() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        "untrusted filesystem object",
-    )
+    io::Error::new(io::ErrorKind::PermissionDenied, "untrusted filesystem object")
 }
 
 pub fn ensure_private_dir(path: &Path) -> Result<()> {
@@ -58,6 +55,37 @@ pub fn ensure_private_dir(path: &Path) -> Result<()> {
         return Err(untrusted().into());
     }
     dir.set_permissions(Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// Read-only checks shared by preview and apply. Only a missing managed leaf may be created.
+pub(crate) fn check_config_parent(path: &Path, managed: bool) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && managed => {
+            let parent = path.parent().ok_or_else(untrusted)?;
+            return check_config_parent(parent, false);
+        }
+        result => result?,
+    };
+    if !meta.is_dir()
+        || meta.file_type().is_symlink()
+        || meta.uid() != Uid::effective().as_raw()
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(untrusted().into());
+    }
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_DIRECTORY).bits())
+        .open(path)?;
+    let opened = dir.metadata()?;
+    if opened.dev() != meta.dev()
+        || opened.ino() != meta.ino()
+        || opened.uid() != Uid::effective().as_raw()
+        || opened.mode() & 0o022 != 0
+    {
+        return Err(untrusted().into());
+    }
     Ok(())
 }
 
@@ -106,17 +134,7 @@ pub fn acquire_lock_file(path: &Path) -> Result<Flock<File>> {
         return Err(untrusted().into());
     }
     file.set_permissions(Permissions::from_mode(0o600))?;
-    Flock::lock(file, FlockArg::LockExclusive)
-        .map_err(|(_, e)| io::Error::from_raw_os_error(e as i32).into())
-}
-/// Directory locking also works for a read-only dry run, without creating a lockfile.
-pub(crate) fn lock_directory(path: &Path) -> Result<Flock<File>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_DIRECTORY).bits())
-        .open(path)?;
-    Flock::lock(file, FlockArg::LockExclusive)
-        .map_err(|(_, e)| io::Error::from_raw_os_error(e as i32).into())
+    Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, e)| io::Error::from_raw_os_error(e as i32).into())
 }
 pub fn atomic_write_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     if mode != 0o600 {

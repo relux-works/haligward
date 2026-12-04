@@ -55,7 +55,9 @@ impl<'a> Reader<'a> {
         Ok(front)
     }
     fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_be_bytes(self.take(4)?.try_into().map_err(|_| WireError::InvalidSshSig)?))
+        Ok(u32::from_be_bytes(
+            self.take(4)?.try_into().map_err(|_| WireError::InvalidSshSig)?,
+        ))
     }
     fn string(&mut self) -> Result<&'a [u8]> {
         let len = self.u32()? as usize;
@@ -81,7 +83,12 @@ fn parse_key_blob(blob: &[u8]) -> Result<PublicKey> {
     let key = r.string()?.try_into().map_err(|_| WireError::InvalidSshSig)?;
     let application = if matches!(algorithm, SignerAlg::SkSshEd25519) { Some(r.string()?.to_vec()) } else { None };
     r.done()?;
-    Ok(PublicKey { algorithm, key, application, blob: blob.to_vec() })
+    Ok(PublicKey {
+        algorithm,
+        key,
+        application,
+        blob: blob.to_vec(),
+    })
 }
 pub fn parse_public_key(line: &str) -> Result<PublicKey> {
     if line.len() > MAX_SIGNATURE_BYTES || line.contains(['\n', '\r', '\0']) {
@@ -152,9 +159,24 @@ impl SshSig {
         }
         let signature = r.string()?.to_vec();
         r.done()?;
-        Ok(Self { public_key, namespace, hash_algorithm, signature })
+        Ok(Self {
+            public_key,
+            namespace,
+            hash_algorithm,
+            signature,
+        })
     }
     pub fn verify(&self, message: &[u8], namespace: &str, trusted: &[PublicKey]) -> Result<()> {
+        self.verify_with_user_verification(message, namespace, trusted, false)
+    }
+    /// Require FIDO user verification as well as mandatory user presence when requested.
+    pub fn verify_with_user_verification(
+        &self,
+        message: &[u8],
+        namespace: &str,
+        trusted: &[PublicKey],
+        require_uv: bool,
+    ) -> Result<()> {
         if namespace != self.namespace {
             return Err(WireError::SshSigInvalidNamespace);
         }
@@ -172,6 +194,12 @@ impl SshSig {
             let flags = r.take(1)?;
             if flags.first().is_some_and(|f| f & 0x80 != 0) {
                 return Err(WireError::SignerAlgUnsupported);
+            }
+            if !flags
+                .first()
+                .is_some_and(|f| f & 0x01 != 0 && (!require_uv || f & 0x04 != 0))
+            {
+                return Err(WireError::SignatureInvalid);
             }
             let counter = r.take(4)?;
             let mut fido = Sha256::digest(app).to_vec();
@@ -211,6 +239,19 @@ pub fn extract_git_commit_signed_payload(object: &[u8]) -> Result<GitSignedPaylo
     if object.len() > crate::json_ccj::MAX_JSON_BYTES {
         return Err(WireError::ProviderResponseOverflow);
     }
+    // Git object format is established by the tree object ID in the commit header.
+    let tree = object
+        .split(|b| *b == b'\n')
+        .next()
+        .and_then(|l| l.strip_prefix(b"tree "))
+        .and_then(|v| std::str::from_utf8(v).ok())
+        .filter(|v| object_id(v))
+        .ok_or(WireError::InvalidSshSig)?;
+    let signature_header: &[u8] = if tree.len() == 40 {
+        b"gpgsig "
+    } else {
+        b"gpgsig-sha256 "
+    };
     let mut payload = Vec::new();
     let mut signature = Vec::new();
     let mut in_sig = false;
@@ -221,7 +262,7 @@ pub fn extract_git_commit_signed_payload(object: &[u8]) -> Result<GitSignedPaylo
             if line == b"\n" {
                 in_headers = false;
                 in_sig = false;
-            } else if let Some(rest) = line.strip_prefix(b"gpgsig ").or_else(|| line.strip_prefix(b"gpgsig-sha256 ")) {
+            } else if let Some(rest) = line.strip_prefix(signature_header) {
                 if found {
                     return Err(WireError::InvalidSshSig);
                 }
@@ -265,10 +306,22 @@ pub fn extract_git_tag_signed_payload_and_target(
     let mut target = None;
     let mut kind = None;
     let mut separator = false;
+    let mut tag = None;
+    let mut tagger = None;
     for line in payload.split(|b| *b == b'\n') {
         if line.is_empty() {
             separator = true;
             break;
+        }
+        for (prefix, slot) in [
+            (b"tag ".as_slice(), &mut tag),
+            (b"tagger ".as_slice(), &mut tagger),
+        ] {
+            if let Some(value) = line.strip_prefix(prefix)
+                && slot.replace(value).is_some()
+            {
+                return Err(WireError::TagCommitBindingMismatch);
+            }
         }
         if let Some(value) = line.strip_prefix(b"object ") {
             if target.is_some() {
@@ -284,12 +337,40 @@ pub fn extract_git_tag_signed_payload_and_target(
         }
     }
     let target = target.ok_or(WireError::TagCommitBindingMismatch)?;
-    if !separator || kind != Some(b"commit".as_slice()) || !object_id(target) || target != selected_commit {
+    if tag.is_none_or(|v| v.is_empty())
+        || !separator
+        || kind != Some(b"commit".as_slice())
+        || !object_id(target)
+        || target != selected_commit
+    {
         return Err(WireError::TagCommitBindingMismatch);
     }
     let signature = std::str::from_utf8(armor).map_err(|_| WireError::InvalidSshSig)?.to_owned();
     SshSig::parse_armor(&signature)?;
-    Ok((GitSignedPayload { payload: payload.to_vec(), signature }, target.to_owned()))
+    Ok((
+        GitSignedPayload {
+            payload: payload.to_vec(),
+            signature,
+        },
+        target.to_owned(),
+    ))
+}
+/// Bind both the requested tag name and independently selected commit to signed bytes.
+pub fn extract_git_tag_signed_payload_for_tag(
+    object: &[u8],
+    expected_tag: &str,
+    selected_commit: &str,
+) -> Result<GitSignedPayload> {
+    let (signed, _) = extract_git_tag_signed_payload_and_target(object, selected_commit)?;
+    let tag = signed
+        .payload
+        .split(|b| *b == b'\n')
+        .take_while(|l| !l.is_empty())
+        .find_map(|l| l.strip_prefix(b"tag "));
+    if expected_tag.is_empty() || tag != Some(expected_tag.as_bytes()) {
+        return Err(WireError::TagCommitBindingMismatch);
+    }
+    Ok(signed)
 }
 pub fn verify_git_tag(object: &[u8], selected_commit: &str, trusted: &[PublicKey]) -> Result<()> {
     let (signed, _) = extract_git_tag_signed_payload_and_target(object, selected_commit)?;

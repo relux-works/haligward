@@ -198,6 +198,19 @@ pub struct HomePlanResult {
     pub op: String,
     pub result: Value,
 }
+pub fn valid_env_key(key: &str) -> bool {
+    key.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+fn safe_launch_env(key: &str, value: &str) -> bool {
+    valid_env_key(key)
+        && !value.contains('\0')
+        && !["DYLD_", "LD_", "HALIGWARD_", "ARCHON_", "CURATOR_"]
+            .iter()
+            .any(|p| key.starts_with(p))
+}
 impl ProviderEntry {
     pub fn is_enabled(&self) -> bool {
         self.enabled.unwrap_or(true)
@@ -224,8 +237,7 @@ impl ProviderEntry {
             return Err(WireError::InvalidKnobValue);
         }
         if let Some(env) = &self.env
-            && (env.len() > 64
-                || env.iter().any(|(k, v)| k.is_empty() || k.contains(['=', '\0', '\r', '\n']) || v.contains('\0')))
+            && (env.len() > 64 || env.iter().any(|(k, v)| !valid_env_key(k) || v.contains('\0')))
         {
             return Err(WireError::InvalidKnobValue);
         }
@@ -291,6 +303,26 @@ impl LaunchCompileResult {
             return Err(WireError::ProviderInvalidResponse);
         }
         Harness::parse(&value.system)?;
+        if value.binary.contains('\0')
+            || value
+                .argv
+                .as_ref()
+                .is_some_and(|args| args.iter().any(|a| a.contains('\0')))
+            || value.env.as_ref().is_some_and(|env| {
+                env.iter()
+                    .any(|e| !e.split_once('=').is_some_and(|(k, v)| safe_launch_env(k, v)))
+            })
+            || value
+                .env_overlay
+                .as_ref()
+                .is_some_and(|env| env.iter().any(|(k, v)| !safe_launch_env(k, v)))
+            || value
+                .home
+                .as_ref()
+                .is_some_and(|home| !std::path::Path::new(home).is_absolute() || home.contains('\0'))
+        {
+            return Err(WireError::ProviderInvalidResponse);
+        }
         Ok(value)
     }
 }
