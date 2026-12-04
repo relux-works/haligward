@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 
@@ -48,12 +49,16 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	seat := fs.String("seat", "", "seat name")
-	uid := fs.Uint("uid", 0, "seat OS UID (>= 500, never root or operator)")
+	uid := fs.Uint64("uid", 0, "seat OS UID (>= 500, never root or operator)")
 	proxyPort := fs.Uint("proxy-port", 0, "loopback TCP port of haligward-proxy")
-	unixOnly := fs.Bool("unix-only", false, "deny all TCP/UDP/ICMP including loopback TCP (AF_UNIX proxy only)")
+	unixOnly := fs.Bool("unix-only", false, "deny all TCP/UDP including loopback TCP (ICMP requires OS privilege controls)")
 	allowIPv6 := fs.Bool("ipv6", false, "also allow [::1]:proxy-port loopback TCP")
 	asJSON := fs.Bool("json", false, "output JSON plan")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *uid > math.MaxUint32 {
+		fmt.Fprintln(stderr, "haligward-firewall: --uid must be <= 4294967295")
 		return 2
 	}
 	if *proxyPort > 65535 {
@@ -99,9 +104,13 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 func cmdValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	uid := fs.Uint("uid", 0, "expected seat OS UID")
+	uid := fs.Uint64("uid", 0, "expected seat OS UID")
 	rulesPath := fs.String("rules", "", "path to PF rules file to validate")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *uid > math.MaxUint32 {
+		fmt.Fprintln(stderr, "haligward-firewall: --uid must be <= 4294967295")
 		return 2
 	}
 	if *rulesPath == "" {

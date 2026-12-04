@@ -1,0 +1,4362 @@
+{
+ "schema": "haligward-conformance-vectors/v1",
+ "suite": "d617-meta-keeper",
+ "description": "Multi-member meta-keeper-shaped profile: context-lock v1/v2/v4/v5/v6 read compatibility, .agent-environment markers v1..v4, curator-root-context-v2 header and weight-order rendering, and a v7 config.json preserved through Haligward edits.",
+ "requirements": [
+  "CONF-013",
+  "d617"
+ ],
+ "vectors": [
+  {
+   "id": "lock-v1-meta-keeper-contexts-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 1,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ]
+   },
+   "schema": 1,
+   "canonical": "{\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"root\":\"relux-meta-keeper\",\"schema_version\":1}",
+   "sha256": "4f3d6b4f0645c9f8479a97830ce5e980619688d8787467a4ff5cd1b4e2648309",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:4f3d6b4f0645c9f8479a97830ce5e980619688d8787467a4ff5cd1b4e2648309\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v2-meta-keeper-contexts-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 2,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2
+   },
+   "schema": 2,
+   "canonical": "{\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"root\":\"relux-meta-keeper\",\"schema_version\":2}",
+   "sha256": "62ff81cf301976aa566df091c86a0fcf1317df3f8da11ff1f33d975733478221",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:62ff81cf301976aa566df091c86a0fcf1317df3f8da11ff1f33d975733478221\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v4-meta-keeper-contexts-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v6-meta-keeper-contexts-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 6,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": [],
+    "skill_integrity": []
+   },
+   "schema": 6,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":6,\"skill_integrity\":[]}",
+   "sha256": "d22dbc525192fbd77511c4979bc3524933f0609769aae2f73f595aa04a4b35aa",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:d22dbc525192fbd77511c4979bc3524933f0609769aae2f73f595aa04a4b35aa\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v1-meta-keeper-with-skills-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 1,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-handoff",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/handoff",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-triage",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/triage",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     }
+    ]
+   },
+   "schema": 1,
+   "canonical": "{\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/handoff\",\"kind\":\"skill\",\"name\":\"keeper-handoff\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/triage\",\"kind\":\"skill\",\"name\":\"keeper-triage\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0}],\"root\":\"relux-meta-keeper\",\"schema_version\":1}",
+   "sha256": "c86ed71edf512f84d3a5cf1cde2a4c373a29f70be507814380c0266267a7acbd",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:c86ed71edf512f84d3a5cf1cde2a4c373a29f70be507814380c0266267a7acbd\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v2-meta-keeper-with-skills-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 2,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-handoff",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/handoff",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-triage",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/triage",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2
+   },
+   "schema": 2,
+   "canonical": "{\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/handoff\",\"kind\":\"skill\",\"name\":\"keeper-handoff\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/triage\",\"kind\":\"skill\",\"name\":\"keeper-triage\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0}],\"root\":\"relux-meta-keeper\",\"schema_version\":2}",
+   "sha256": "c5c377031ace4dd5cf14618127a2ffbcb405ad70a1ee307472b30a456de230dd",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:c5c377031ace4dd5cf14618127a2ffbcb405ad70a1ee307472b30a456de230dd\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v4-meta-keeper-with-skills-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-handoff",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/handoff",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-triage",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/triage",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/handoff\",\"kind\":\"skill\",\"name\":\"keeper-handoff\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0},{\"commit\":\"2222222222222222222222222222222222222222\",\"directory\":\"skills/triage\",\"kind\":\"skill\",\"name\":\"keeper-triage\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/skills\",\"weight\":0}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "d3bcdfbc44500f0e08514e7572ce629446f386d05f02b53c964ba36dafdaab3e",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:d3bcdfbc44500f0e08514e7572ce629446f386d05f02b53c964ba36dafdaab3e\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v4-header-lower-weight-winner-last",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nprecedence: winner=lower-weight placement=winner-last\nlock: sha256:de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n",
+   "precedence": {
+    "winner": "lower-weight",
+    "placement": "winner-last"
+   }
+  },
+  {
+   "id": "lock-v4-header-higher-weight-winner-first",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nprecedence: winner=higher-weight placement=winner-first\nlock: sha256:de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n",
+   "precedence": {
+    "winner": "higher-weight",
+    "placement": "winner-first"
+   }
+  },
+  {
+   "id": "lock-v4-header-lower-weight-winner-first",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+   "emitted_order": [
+    "relux-meta-keeper",
+    "keeper-security",
+    "keeper-ops",
+    "keeper-base"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=lower-weight placement=winner-first\nlock: sha256:de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n",
+   "precedence": {
+    "winner": "lower-weight",
+    "placement": "winner-first"
+   }
+  },
+  {
+   "id": "lock-v4-recorded-lower-weight-reverses-emitted-order",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "lower-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "schema": 4,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-base\",\"kind\":\"context\",\"name\":\"keeper-base\",\"overlay\":false,\"required_by\":[\"keeper-ops\",\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.2.0\",\"weight\":100},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-ops\",\"kind\":\"context\",\"name\":\"keeper-ops\",\"overlay\":false,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"0.4.1\",\"weight\":75},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/keeper-security\",\"kind\":\"context\",\"name\":\"keeper-security\",\"overlay\":true,\"required_by\":[\"relux-meta-keeper\"],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"2.0.0-rc.1\",\"weight\":50},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\"contexts/relux-meta-keeper\",\"kind\":\"context\",\"name\":\"relux-meta-keeper\",\"overlay\":false,\"required_by\":[],\"source\":\"gitlab.example.net/group/sub/repo\",\"version\":\"1.0.0\",\"weight\":10}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"lower-weight\"},\"root\":\"relux-meta-keeper\",\"schema_version\":4}",
+   "sha256": "64a1d02ea0aa357473c2bf88f9121279f3816263b28dfa3abfdc4ba21f11bccd",
+   "emitted_order": [
+    "keeper-base",
+    "keeper-ops",
+    "keeper-security",
+    "relux-meta-keeper"
+   ],
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: relux-meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nprecedence: winner=lower-weight placement=winner-last\nlock: sha256:64a1d02ea0aa357473c2bf88f9121279f3816263b28dfa3abfdc4ba21f11bccd\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v5-skill-plan-fixture-readable-upgrade-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_read",
+   "lock": {
+    "schema_version": 5,
+    "hash_version": 2,
+    "root": "sample-profile",
+    "members": [
+     {
+      "kind": "context",
+      "name": "sample-profile",
+      "source": "github.com/example/profile",
+      "commit": "1111111111111111111111111111111111111111",
+      "version": "1.0.0",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "helper",
+      "source": "github.com/example/helper",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "memory"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "memory",
+      "source": "github.com/example/memory",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "sample-profile"
+      ],
+      "overlay": false
+     }
+    ],
+    "codex_settings": {},
+    "codex_settings_contributions": [],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "skill_plan": {
+     "schema_version": 1,
+     "nodes": [
+      {
+       "kind": "skill",
+       "name": "helper",
+       "source": "github.com/example/helper",
+       "commit": "1111111111111111111111111111111111111111",
+       "directory": ".",
+       "hash_version": 2,
+       "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+       "kind": "skill",
+       "name": "memory",
+       "source": "github.com/example/memory",
+       "commit": "1111111111111111111111111111111111111111",
+       "directory": ".",
+       "hash_version": 2,
+       "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     ],
+     "edges": [
+      {
+       "consumer": {
+        "kind": "context",
+        "name": "sample-profile"
+       },
+       "provider": "memory",
+       "ref": {
+        "kind": "revision",
+        "value": "1111111111111111111111111111111111111111"
+       },
+       "mode": "runtime",
+       "commands": [
+        "memory"
+       ]
+      },
+      {
+       "consumer": {
+        "kind": "skill",
+        "name": "memory"
+       },
+       "provider": "helper",
+       "ref": {
+        "kind": "revision",
+        "value": "1111111111111111111111111111111111111111"
+       },
+       "mode": "context"
+      }
+     ],
+     "direct_constraints": []
+    },
+    "skill_plan_sha256": "sha256:6dc77f7c3464e7c41bce08b6c6a3eb5e4373081ec099eafe47b00067908ff076"
+   },
+   "schema": 5,
+   "canonical": "{\"codex_settings\":{},\"codex_settings_contributions\":[],\"hash_version\":2,\"members\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"kind\":\"context\",\"name\":\"sample-profile\",\"overlay\":false,\"required_by\":[],\"source\":\"github.com/example/profile\",\"version\":\"1.0.0\",\"weight\":0},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\".\",\"kind\":\"skill\",\"name\":\"helper\",\"overlay\":false,\"required_by\":[\"memory\"],\"source\":\"github.com/example/helper\",\"weight\":0},{\"commit\":\"1111111111111111111111111111111111111111\",\"directory\":\".\",\"kind\":\"skill\",\"name\":\"memory\",\"overlay\":false,\"required_by\":[\"sample-profile\"],\"source\":\"github.com/example/memory\",\"weight\":0}],\"precedence\":{\"placement\":\"winner-last\",\"winner\":\"higher-weight\"},\"root\":\"sample-profile\",\"schema_version\":5,\"skill_plan\":{\"direct_constraints\":[],\"edges\":[{\"commands\":[\"memory\"],\"consumer\":{\"kind\":\"context\",\"name\":\"sample-profile\"},\"mode\":\"runtime\",\"provider\":\"memory\",\"ref\":{\"kind\":\"revision\",\"value\":\"1111111111111111111111111111111111111111\"}},{\"consumer\":{\"kind\":\"skill\",\"name\":\"memory\"},\"mode\":\"context\",\"provider\":\"helper\",\"ref\":{\"kind\":\"revision\",\"value\":\"1111111111111111111111111111111111111111\"}}],\"nodes\":[{\"commit\":\"1111111111111111111111111111111111111111\",\"content_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"directory\":\".\",\"hash_version\":2,\"kind\":\"skill\",\"name\":\"helper\",\"source\":\"github.com/example/helper\"},{\"commit\":\"1111111111111111111111111111111111111111\",\"content_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"directory\":\".\",\"hash_version\":2,\"kind\":\"skill\",\"name\":\"memory\",\"source\":\"github.com/example/memory\"}],\"schema_version\":1},\"skill_plan_sha256\":\"sha256:6dc77f7c3464e7c41bce08b6c6a3eb5e4373081ec099eafe47b00067908ff076\"}",
+   "sha256": "3d11420dfdba59a7f12dbb179ca7494c95ec10f23f43b7436d8f70c16f528c0c",
+   "emitted_order": [
+    "sample-profile"
+   ],
+   "upgrade": {
+    "verdict": "Refuse",
+    "code": "path_invalid_component"
+   },
+   "header": "<!--\ncurator-root-context-v2\nroot: sample-profile 1.0.0 commit 1111111111111111111111111111111111111111\nmember: sample-profile 1.0.0 commit 1111111111111111111111111111111111111111 weight 0\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:3d11420dfdba59a7f12dbb179ca7494c95ec10f23f43b7436d8f70c16f528c0c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n"
+  },
+  {
+   "id": "lock-v5-wrong-skill-plan-digest-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 5,
+    "hash_version": 2,
+    "root": "sample-profile",
+    "members": [
+     {
+      "kind": "context",
+      "name": "sample-profile",
+      "source": "github.com/example/profile",
+      "commit": "1111111111111111111111111111111111111111",
+      "version": "1.0.0",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "helper",
+      "source": "github.com/example/helper",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "memory"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "memory",
+      "source": "github.com/example/memory",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "sample-profile"
+      ],
+      "overlay": false
+     }
+    ],
+    "codex_settings": {},
+    "codex_settings_contributions": [],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "skill_plan": {
+     "schema_version": 1,
+     "nodes": [
+      {
+       "kind": "skill",
+       "name": "helper",
+       "source": "github.com/example/helper",
+       "commit": "1111111111111111111111111111111111111111",
+       "directory": ".",
+       "hash_version": 2,
+       "content_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+       "kind": "skill",
+       "name": "memory",
+       "source": "github.com/example/memory",
+       "commit": "1111111111111111111111111111111111111111",
+       "directory": ".",
+       "hash_version": 2,
+       "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+     ],
+     "edges": [
+      {
+       "consumer": {
+        "kind": "context",
+        "name": "sample-profile"
+       },
+       "provider": "memory",
+       "ref": {
+        "kind": "revision",
+        "value": "1111111111111111111111111111111111111111"
+       },
+       "mode": "runtime",
+       "commands": [
+        "memory"
+       ]
+      },
+      {
+       "consumer": {
+        "kind": "skill",
+        "name": "memory"
+       },
+       "provider": "helper",
+       "ref": {
+        "kind": "revision",
+        "value": "1111111111111111111111111111111111111111"
+       },
+       "mode": "context"
+      }
+     ],
+     "direct_constraints": []
+    },
+    "skill_plan_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "lock_digest_mismatch"
+   }
+  },
+  {
+   "id": "lock-v5-missing-skill-plan-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 5,
+    "hash_version": 2,
+    "root": "sample-profile",
+    "members": [
+     {
+      "kind": "context",
+      "name": "sample-profile",
+      "source": "github.com/example/profile",
+      "commit": "1111111111111111111111111111111111111111",
+      "version": "1.0.0",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "helper",
+      "source": "github.com/example/helper",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "memory"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "memory",
+      "source": "github.com/example/memory",
+      "commit": "1111111111111111111111111111111111111111",
+      "directory": ".",
+      "weight": 0,
+      "required_by": [
+       "sample-profile"
+      ],
+      "overlay": false
+     }
+    ],
+    "codex_settings": {},
+    "codex_settings_contributions": [],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "skill_plan_sha256": "sha256:6dc77f7c3464e7c41bce08b6c6a3eb5e4373081ec099eafe47b00067908ff076"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "lock-positive-control-v4-validates",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "lock-v3-never-existed-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 3,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_lock_schema"
+   }
+  },
+  {
+   "id": "lock-v7-newer-than-reader-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 7,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_lock_schema"
+   }
+  },
+  {
+   "id": "lock-v1-with-hash-version-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 1,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_lock_schema"
+   }
+  },
+  {
+   "id": "lock-v2-without-hash-version-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 2,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ]
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_lock_schema"
+   }
+  },
+  {
+   "id": "lock-v2-with-v4-precedence-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 2,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_lock_schema"
+   }
+  },
+  {
+   "id": "lock-v4-without-precedence-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "lock-v6-skills-without-integrity-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 6,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-handoff",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/handoff",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "skill",
+      "name": "keeper-triage",
+      "source": "gitlab.example.net/group/sub/skills",
+      "directory": "skills/triage",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": [],
+    "skill_integrity": []
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "lock-weight-above-int32-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 2147483648,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "lock-members-out-of-order-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "lock-same-repo-two-commits-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "root": "relux-meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "3333333333333333333333333333333333333333",
+      "weight": 75,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "relux-meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "relux-meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "hash_version": 2,
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "same_repo_commit_mismatch"
+   }
+  },
+  {
+   "id": "marker-v1-linked-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 1,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    }
+   },
+   "version": 1,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v1-copied-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 1,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "copied",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2"
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07"
+     }
+    }
+   },
+   "version": 1,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v1-managed-home-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 1,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "managed-home",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "passthrough": [
+     {
+      "path": "auth.json",
+      "strategy": "file-link"
+     }
+    ],
+    "seeds": []
+   },
+   "version": 1,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v2-linked-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 2,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    }
+   },
+   "version": 2,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v2-copied-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 2,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "copied",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2"
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07"
+     }
+    }
+   },
+   "version": 2,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v2-managed-home-readable-upgrade-closes",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 2,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "managed-home",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "passthrough": [
+     {
+      "path": "auth.json",
+      "isolation": "shared",
+      "strategy": "file-link",
+      "source_role": "native",
+      "backend": "file",
+      "backend_version": "1",
+      "provenance": "provisioned"
+     }
+    ],
+    "seeds": []
+   },
+   "version": 2,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "marker-v3-linked-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 3,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 3,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v3-copied-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 3,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "copied",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2"
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07"
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 3,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v3-managed-home-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 3,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "managed-home",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2,
+    "passthrough": [
+     {
+      "path": "auth.json",
+      "isolation": "shared",
+      "strategy": "file-link",
+      "source_role": "native",
+      "backend": "file",
+      "backend_version": "1",
+      "provenance": "provisioned"
+     }
+    ],
+    "seeds": []
+   },
+   "version": 3,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v4-linked-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 4,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 4,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v4-copied-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 4,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "copied",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2"
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07"
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 4,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v4-managed-home-readable-and-upgradable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 4,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "managed-home",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2,
+    "passthrough": [
+     {
+      "path": "auth.json",
+      "isolation": "shared",
+      "strategy": "file-link",
+      "source_role": "native",
+      "backend": "file",
+      "backend_version": "1",
+      "provenance": "provisioned"
+     }
+    ],
+    "seeds": []
+   },
+   "version": 4,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   }
+  },
+  {
+   "id": "marker-v0-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 0,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    }
+   },
+   "version": 0,
+   "readable": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   }
+  },
+  {
+   "id": "marker-v5-newer-than-reader-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 5,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 5,
+   "readable": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   }
+  },
+  {
+   "id": "marker-v3-without-hash-version-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 3,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    }
+   },
+   "version": 3,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   }
+  },
+  {
+   "id": "marker-v2-with-hash-version-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 2,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 2,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "unsupported_marker_schema"
+   }
+  },
+  {
+   "id": "marker-v4-unknown-surface-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 4,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "relux-meta-keeper",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     },
+     "bogus": {
+      "paths": [],
+      "content_sha256": "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 4,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "marker-v4-root-not-a-member-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "marker_read",
+   "marker": {
+    "version": 4,
+    "profile": {
+     "name": "relux-meta-keeper",
+     "root": "not-a-member",
+     "kind": "git",
+     "lock_sha256": "de2cd328e4da8d2f99b0da3a09ddbc5ce9ee3a6f13684ea54b239871424a97cb",
+     "source": "gitlab.example.net/group/sub/repo",
+     "requirement": {
+      "tag": "v1.0.0"
+     },
+     "directory": "profiles/relux-meta-keeper"
+    },
+    "members": [
+     {
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "overlay": false
+     },
+     {
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "overlay": false
+     },
+     {
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "overlay": true
+     },
+     {
+      "name": "relux-meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "mode": "linked",
+    "surfaces": {
+     "root-context": {
+      "paths": [
+       "CLAUDE.md"
+      ],
+      "form": "monolithic",
+      "content_sha256": "sha256:4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2",
+      "copies": []
+     },
+     "skills": {
+      "paths": [
+       "skills/handoff/SKILL.md"
+      ],
+      "content_sha256": "sha256:32c1cf49a2feee269ed74dd860f72644ac71029839b21b1ce0c212efafa9ef07",
+      "copies": []
+     }
+    },
+    "hash_version": 2
+   },
+   "version": 4,
+   "readable": {
+    "verdict": "Admit"
+   },
+   "upgrade": {
+    "verdict": "Admit"
+   },
+   "parse": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "manifest-v1-root-profile-readable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 1,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-v2-root-profile-readable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-v3-root-profile-readable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-v4-root-profile-readable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 4,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-v5-root-profile-readable",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 5,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-v6-unsupported",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 6,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "manifest-v0-unsupported",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 0,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "manifest-root-declares-meta-keeper-weights",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weights": {
+     "keeper-base": 100,
+     "keeper-ops": 75,
+     "keeper-security": 50
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-member-with-weights-refused",
+   "refs": [
+    "d617"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "relux-meta-keeper",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weights": {
+     "keeper-base": 100
+    }
+   },
+   "is_root": false,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "non_root_weights"
+   }
+  },
+  {
+   "id": "config-v7-four-segment-source-signers-lossless",
+   "refs": [
+    "d617",
+    "B1",
+    "B1b"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "preferred_locale": null,
+     "default_agents": [
+      "claude_code",
+      "codex_cli"
+     ],
+     "security_posture": "permissive",
+     "audit": {
+      "enabled": false,
+      "backends": {},
+      "grants": []
+     },
+     "build_ssh": {
+      "git.example.net": {
+       "agent": true
+      }
+     },
+     "environments": {
+      "current_profile": "team.prod",
+      "passable_env_names": null,
+      "overlays": {
+       "team.prod": []
+      },
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ],
+      "credential_store": {
+       "*": {
+        "claude_code": "keychain"
+       }
+      }
+     },
+     "extensions": {
+      "claude_auth": {
+       "type": "oauth",
+       "store": {
+        "type": "keychain",
+        "service": "example.auth",
+        "account": "example"
+       }
+      }
+     },
+     "runtimes": {
+      "claude_code": {
+       "enabled": true,
+       "adapter": "native",
+       "credential_store": "keychain",
+       "notes": "synthetic fixture"
+      }
+     }
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"source_signers.gitlab.example.net/group/sub/repo\",value=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
+     "user": {
+      "/extensions/claude_auth/type": "oauth",
+      "/extensions/claude_auth/store/service": "example.auth",
+      "/environments/overlays/team.prod": [],
+      "/runtimes/claude_code/notes": "synthetic fixture",
+      "/runtimes/claude_code/adapter": "native",
+      "/schema_version": 7,
+      "/build_ssh/git.example.net/agent": true,
+      "/environments/credential_store/*/claude_code": "keychain",
+      "/environments/current_profile": "team.prod",
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567",
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/type": "gpg"
+     },
+     "source": ".curator/config.json",
+     "written": true
+    },
+    {
+     "query": "env_configured(knob=\"source_signers.gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "query": "get_source_signers(source=\"gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "mutate": "unset_source_signer(source=\"gitlab.example.net/group/sub/repo\")",
+     "user": {
+      "/extensions/claude_auth/type": "oauth",
+      "/extensions/claude_auth/store/service": "example.auth",
+      "/environments/overlays/team.prod": [],
+      "/runtimes/claude_code/notes": "synthetic fixture",
+      "/runtimes/claude_code/adapter": "native",
+      "/schema_version": 7,
+      "/build_ssh/git.example.net/agent": true,
+      "/environments/credential_store/*/claude_code": "keychain",
+      "/environments/current_profile": "team.prod"
+     },
+     "user_absent": [
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo"
+     ]
+    },
+    {
+     "query": "get_source_signers(source=\"gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/observation": "absent"
+     }
+    }
+   ]
+  },
+  {
+   "id": "config-v7-overlays-and-runtimes-edits-preserve-extensions",
+   "refs": [
+    "d617",
+    "B2"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "preferred_locale": null,
+     "default_agents": [
+      "claude_code",
+      "codex_cli"
+     ],
+     "security_posture": "permissive",
+     "audit": {
+      "enabled": false,
+      "backends": {},
+      "grants": []
+     },
+     "build_ssh": {
+      "git.example.net": {
+       "agent": true
+      }
+     },
+     "environments": {
+      "current_profile": "team.prod",
+      "passable_env_names": null,
+      "overlays": {
+       "team.prod": []
+      },
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ],
+      "credential_store": {
+       "*": {
+        "claude_code": "keychain"
+       }
+      }
+     },
+     "extensions": {
+      "claude_auth": {
+       "type": "oauth",
+       "store": {
+        "type": "keychain",
+        "service": "example.auth",
+        "account": "example"
+       }
+      }
+     },
+     "runtimes": {
+      "claude_code": {
+       "enabled": true,
+       "adapter": "native",
+       "credential_store": "keychain",
+       "notes": "synthetic fixture"
+      }
+     }
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(path=[\"overlays\",\"team.prod\"],value=[])",
+     "user": {
+      "/extensions/claude_auth/type": "oauth",
+      "/extensions/claude_auth/store/service": "example.auth",
+      "/environments/overlays/team.prod": [],
+      "/runtimes/claude_code/notes": "synthetic fixture",
+      "/runtimes/claude_code/adapter": "native",
+      "/schema_version": 7,
+      "/build_ssh/git.example.net/agent": true,
+      "/environments/credential_store/*/claude_code": "keychain",
+      "/environments/current_profile": "team.prod"
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,enabled=false)",
+     "user": {
+      "/extensions/claude_auth/type": "oauth",
+      "/extensions/claude_auth/store/service": "example.auth",
+      "/environments/overlays/team.prod": [],
+      "/runtimes/claude_code/notes": "synthetic fixture",
+      "/runtimes/claude_code/adapter": "native",
+      "/schema_version": 7,
+      "/build_ssh/git.example.net/agent": true,
+      "/environments/credential_store/*/claude_code": "keychain",
+      "/environments/current_profile": "team.prod",
+      "/runtimes/codex_cli/enabled": false
+     },
+     "written": true
+    },
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/extensions/claude_auth/type": "oauth",
+      "/extensions/claude_auth/store/service": "example.auth",
+      "/environments/overlays/team.prod": [],
+      "/runtimes/claude_code/notes": "synthetic fixture",
+      "/runtimes/claude_code/adapter": "native",
+      "/schema_version": 7,
+      "/build_ssh/git.example.net/agent": true,
+      "/environments/credential_store/*/claude_code": "keychain",
+      "/environments/current_profile": "team.prod",
+      "/environments/overlays_allowed": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "config-v7-refuses-unknown-top-level-write-without-loss",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "preferred_locale": null,
+     "default_agents": [
+      "claude_code",
+      "codex_cli"
+     ],
+     "security_posture": "permissive",
+     "audit": {
+      "enabled": false,
+      "backends": {},
+      "grants": []
+     },
+     "build_ssh": {
+      "git.example.net": {
+       "agent": true
+      }
+     },
+     "environments": {
+      "current_profile": "team.prod",
+      "passable_env_names": null,
+      "overlays": {
+       "team.prod": []
+      },
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ],
+      "credential_store": {
+       "*": {
+        "claude_code": "keychain"
+       }
+      }
+     },
+     "extensions": {
+      "claude_auth": {
+       "type": "oauth",
+       "store": {
+        "type": "keychain",
+        "service": "example.auth",
+        "account": "example"
+       }
+      }
+     },
+     "runtimes": {
+      "claude_code": {
+       "enabled": true,
+       "adapter": "native",
+       "credential_store": "keychain",
+       "notes": "synthetic fixture"
+      }
+     }
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"not.a.knob\",value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unknown_knob"
+     },
+     "written": false,
+     "unchanged": [
+      ".curator/config.json"
+     ]
+    },
+    {
+     "query": "status() { exists schema_version }",
+     "json": {
+      "/exists": true,
+      "/schema_version": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "config-tier-curator-only-is-read",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "query": "status() { exists schema_version }",
+     "json": {
+      "/schema_version": 7
+     },
+     "source": ".curator/config.json"
+    }
+   ]
+  },
+  {
+   "id": "config-tier-archon-beats-curator",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 1,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    ".archon/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "query": "status() { exists schema_version }",
+     "json": {
+      "/schema_version": 7
+     },
+     "source": ".archon/config.json"
+    }
+   ]
+  },
+  {
+   "id": "config-tier-haligward-beats-archon-and-curator",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 1,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    ".archon/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "query": "status() { exists schema_version }",
+     "json": {
+      "/schema_version": 12
+     },
+     "source": ".haligward/config.json"
+    }
+   ]
+  },
+  {
+   "id": "config-tier-no-file-selects-nothing",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "query": "status() { exists }",
+     "json": {
+      "/exists": false
+     },
+     "source": null,
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "config-write-targets-selected-legacy-source-never-split-brain",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".curator/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    ".archon/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/environments/overlays_allowed": true
+     },
+     "source": ".archon/config.json",
+     "written": true,
+     "unchanged": [
+      ".curator/config.json"
+     ],
+     "absent": [
+      ".haligward/config.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "config-explicit-config-path-never-mutates-legacy-sources",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".archon/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    "custom/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "config_path": "custom/config.json",
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/environments/overlays_allowed": true
+     },
+     "source": "custom/config.json",
+     "written": true,
+     "unchanged": [
+      ".archon/config.json"
+     ],
+     "absent": [
+      ".haligward/config.json"
+     ]
+    }
+   ]
+  }
+ ]
+}

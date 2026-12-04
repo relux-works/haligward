@@ -1,0 +1,1299 @@
+//! Thin Edition 2024 adapter over the shared policy, storage and provider engines.
+#![forbid(unsafe_code)]
+use haligward_core::{CoreError, Harness, ProviderRole, harness_bit, harness_effect_allowed};
+use haligward_shell::{
+    Result, ShellError,
+    agentapi::{AgentApi, ApiOptions, error_value},
+    config_store::{ConfigPaths, ConfigStore},
+    fs_safe::{Observation, atomic_write_file, read_state_observation},
+    homes::{CATALOG, HomeMaterializeReport, inspect_managed_homes},
+    launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
+    profiles::{InstallRequest, ProfileError, ProfileManager},
+    providers::ProviderRunner,
+};
+use haligward_wire::{
+    WireError,
+    agentquery::OutputFormat,
+    context::{
+        FileSelection, QuickValidateExit, SkillFile, SkillFilter, SkillManifest, quick_validate,
+    },
+    ident::{HarnessExt, ProfileId, SourceId, provider_role},
+    json_ccj,
+    knob::{KnobAddress, parse_knob_string},
+    providers_wire::LaunchSpec,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Read, Write},
+    os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+};
+
+const HELP: &str = "haligward (curator compatible)\n\
+Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run] [--confirm] COMMAND\n\
+  guide | schema | q <dsl> | m <dsl>\n\
+  profile install <source> [--name ID] [--ref REV] [--subdir PATH] [--replace] [--confirm]\n\
+  profile sync [NAME] [--ref REV] | list | use NAME | remove NAME [--confirm]\n\
+  profile status|compose|graph [NAME]\n\
+  env status [--profile NAME] | resolve [--profile NAME] [--harness ID]\n\
+  env config get|show|set|unset [KNOB] [VALUE]\n\
+  runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
+  provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
+  run HARNESS [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n\
+  up [SEAT|--all] | doctor [--harness ID] [--strict] | skill check PATH\n\
+  --version, -V | --help, -h\n\
+Global options precede COMMAND; profile install/remove also accept --confirm. Replacement and removal require confirmation.\n\
+Exit codes: 0 success, 1 validation, 2 usage, 3 unavailable, 4 refused; run preserves child status.";
+fn invalid<T>() -> Result<T> {
+    Err(WireError::InvalidKnobValue.into())
+}
+fn profile_error(e: ProfileError) -> ShellError {
+    match e {
+        ProfileError::Wire(e) => e.into(),
+        ProfileError::Core(e) => e.into(),
+        ProfileError::Io(e) => e.into(),
+        ProfileError::Invalid(_) => WireError::InvalidKnobValue.into(),
+    }
+}
+fn read(path: &Path) -> Result<Vec<u8>> {
+    match read_state_observation(path) {
+        Observation::Present(bytes) => Ok(bytes),
+        Observation::Absent => Err(CoreError::EvidenceUnavailable.into()),
+        Observation::Unavailable(e) => Err(e.into()),
+    }
+}
+struct Cli {
+    api: AgentApi,
+    options: ApiOptions,
+    args: Vec<String>,
+}
+impl Cli {
+    fn parse(input: Vec<String>) -> Result<Self> {
+        let mut home = std::env::var_os("HOME").map(PathBuf::from);
+        let mut config = None;
+        let mut options = ApiOptions::default();
+        let mut args = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut input = input.into_iter();
+        while let Some(arg) = input.next() {
+            if arg == "--" {
+                args.push(arg);
+                args.extend(input);
+                break;
+            }
+            if words("--home --config --format --json --dry-run --confirm", &arg) {
+                let key = if arg == "--json" { "--format" } else { &arg };
+                if !seen.insert(key.to_owned()) {
+                    return Err(WireError::DuplicateArgument.into());
+                }
+            }
+            match arg.as_str() {
+                "--home" => {
+                    home = Some(PathBuf::from(
+                        input.next().ok_or(WireError::InvalidKnobValue)?,
+                    ))
+                }
+                "--config" => {
+                    config = Some(PathBuf::from(
+                        input.next().ok_or(WireError::InvalidKnobValue)?,
+                    ))
+                }
+                "--format" => {
+                    options.format = match input.next().as_deref() {
+                        Some("compact") => OutputFormat::Compact,
+                        Some("json") => OutputFormat::Json,
+                        _ => return invalid(),
+                    }
+                }
+                "--json" => options.format = OutputFormat::Json,
+                "--dry-run" => options.dry_run = true,
+                "--confirm" => options.confirm = true,
+                _ => {
+                    args.push(arg);
+                    args.extend(input);
+                    break;
+                }
+            }
+        }
+        let home = home.ok_or(WireError::ConfigUnavailable)?;
+        let home = match fs::symlink_metadata(&home) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            Ok(_) => fs::canonicalize(&home)?,
+            Err(_) => home,
+        };
+        Ok(Self {
+            api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config))),
+            options,
+            args,
+        })
+    }
+    fn manager(&self) -> ProfileManager {
+        ProfileManager::new(self.api.store.paths.home_dir.join(".haligward"))
+    }
+    fn read_manager(&self, name: &str) -> Result<ProfileManager> {
+        ProfileId::parse(name)?;
+        for tier in [".haligward", ".archon", ".curator"] {
+            let home = self.api.store.paths.home_dir.join(tier);
+            for kind in ["environments", "profiles"] {
+                if exists_no_links(&home.join(kind).join(name))? {
+                    return Ok(ProfileManager::new(home));
+                }
+            }
+        }
+        Ok(self.manager())
+    }
+    fn profile_names(&self) -> Result<Vec<String>> {
+        let mut names = BTreeSet::new();
+        for tier in [".haligward", ".archon", ".curator"] {
+            for kind in ["profiles", "environments"] {
+                let root = self.api.store.paths.home_dir.join(tier).join(kind);
+                if !exists_no_links(&root)? {
+                    continue;
+                }
+                for entry in fs::read_dir(root)? {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    let name = entry
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| WireError::InvalidKnobValue)?;
+                    ProfileId::parse(&name)?;
+                    names.insert(name);
+                }
+            }
+        }
+        Ok(names.into_iter().collect())
+    }
+    fn current_profile(&self) -> Result<Option<String>> {
+        for tier in [".haligward", ".archon", ".curator"] {
+            let path = self.api.store.paths.home_dir.join(tier).join("current");
+            if exists_no_links(&path)? {
+                let name =
+                    String::from_utf8(read(&path)?).map_err(|_| WireError::InvalidKnobValue)?;
+                let name = name.trim();
+                ProfileId::parse(name)?;
+                return Ok(Some(name.into()));
+            }
+        }
+        Ok(None)
+    }
+    fn profile_report(&self, name: &str) -> Result<Value> {
+        let manager = self.read_manager(name)?;
+        if exists_no_links(&manager.home.join("profiles").join(name))? {
+            let report = shared(manager.profile_status(name))?;
+            Ok(
+                json!({"name":report.name,"lock_sha256":report.lock_sha256,"homes":home_values(report.homes)}),
+            )
+        } else {
+            let root = manager.home.join("environments").join(name);
+            if !exists_no_links(&root)? {
+                return Err(CoreError::EvidenceUnavailable.into());
+            }
+            let homes = inspect_managed_homes(&root, self.mask()?).map_err(profile_error)?;
+            Ok(json!({"name":name,"lock_sha256":null,"homes":home_values(homes)}))
+        }
+    }
+    fn runner(&self) -> ProviderRunner {
+        ProviderRunner::new(self.api.store.clone())
+    }
+    fn selected(&self, explicit: Option<&str>) -> Result<Option<String>> {
+        let loaded = self.api.store.load_effective()?;
+        let selected =
+            explicit.or_else(|| text(loaded.effective.raw(), "/environments/current_profile"));
+        match selected {
+            Some(name) => {
+                ProfileId::parse(name)?;
+                Ok(Some(name.into()))
+            }
+            None => self.current_profile(),
+        }
+    }
+    fn current(&self, explicit: Option<&str>) -> Result<String> {
+        self.selected(explicit)?
+            .ok_or_else(|| WireError::InvalidKnobValue.into())
+    }
+    fn mask(&self) -> Result<u32> {
+        let loaded = self.api.store.load_effective()?;
+        Ok(CATALOG
+            .into_iter()
+            .filter(|h| {
+                loaded
+                    .effective
+                    .raw()
+                    .pointer(&format!("/runtimes/{}/enabled", h.canonical()))
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            })
+            .fold(0, |mask, h| mask | harness_bit(h)))
+    }
+    fn api_call(&self, op: &str, args: BTreeMap<String, String>) -> Result<Value> {
+        let env_json = if op == "set_env" {
+            let address = parse_knob_string(args.get("knob").ok_or(WireError::InvalidKnobValue)?)?;
+            !matches!(
+                address,
+                KnobAddress::SecurityPosture
+                    | KnobAddress::CurrentProfile
+                    | KnobAddress::Permissions { .. }
+                    | KnobAddress::Isolation { .. }
+                    | KnobAddress::CredentialStoreDefault { .. }
+                    | KnobAddress::CredentialStoreProfile { .. }
+                    | KnobAddress::NativeHome { .. }
+            )
+        } else {
+            false
+        };
+        let arguments = args
+            .into_iter()
+            .map(|(key, value)| {
+                let typed = words("enabled entry args timeout_seconds env", &key)
+                    || key == "value" && env_json;
+                let value = if typed {
+                    json_ccj::parse(value.as_bytes())?
+                } else {
+                    json!(value)
+                };
+                Ok(format!("{key}={value}"))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join(",");
+        let mutation = op.starts_with("set_")
+            || op.starts_with("unset_")
+            || op.ends_with("_runtime")
+            || op == "use_profile";
+        self.api
+            .execute(&format!("{op}({arguments})"), mutation, self.options)
+    }
+    fn registry(&self, command: &str, action: &str, tail: &[String]) -> Result<Value> {
+        if command == "runtime" && action == "guide" {
+            Args::parse(tail, "", "", "")?;
+            return Ok(json!(render_runtime_guide(
+                &self.api.store.load_effective()?.effective
+            )));
+        }
+        let runtime = command == "runtime";
+        let key = if runtime { "harness" } else { "role" };
+        let allowed = if runtime {
+            "enabled binary credential_store notes"
+        } else {
+            "executable entry args timeout_seconds env enabled"
+        };
+        let (op, positional, flags): (String, &str, &str) = match action {
+            "list" => (
+                if runtime { "runtimes" } else { "providers" }.into(),
+                "",
+                "",
+            ),
+            "set" => (
+                format!("set_{command}"),
+                if runtime { key } else { "role executable" },
+                allowed,
+            ),
+            "unset" => (format!("unset_{command}"), key, ""),
+            "enable" | "disable" if runtime => (format!("{action}_runtime"), key, ""),
+            "check" if !runtime => {
+                let args = Args::parse(tail, key, "", "")?;
+                let role = provider_role(args.required(key)?)?;
+                return match role {
+                    ProviderRole::RuntimeProvider => self.runner().runtime_capabilities(None),
+                    _ => self.runner().invoke_role(
+                        role,
+                        &[match role {
+                            ProviderRole::SessionHost => "doctor",
+                            ProviderRole::CapabilityProxy => "health",
+                            _ => "check",
+                        }
+                        .into()],
+                        &[],
+                    ),
+                };
+            }
+            _ => return invalid(),
+        };
+        let args = Args::parse(tail, positional, flags, "")?;
+        if action != "list" {
+            args.required(key)?;
+        }
+        self.api_call(&op, args.values)
+    }
+
+    fn environment(&self, action: &str, tail: &[String]) -> Result<Value> {
+        if action == "config" {
+            let (action, tail) = split(tail, "show");
+            let (op, positional): (&str, &str) = match action {
+                "get" | "show" => ("env_effective", "knob"),
+                "set" => ("set_env", "knob value"),
+                "unset" => ("unset_env", "knob"),
+                _ => return invalid(),
+            };
+            let args = Args::parse(tail, positional, positional, "")?;
+            if ["set", "unset"].contains(&action) {
+                args.required("knob")?;
+            }
+            return self.api_call(op, args.values);
+        }
+
+        let args = Args::parse(
+            tail,
+            "",
+            if action == "resolve" {
+                "profile harness"
+            } else {
+                "profile"
+            },
+            "",
+        )?;
+        if action == "resolve" {
+            let mask = self.mask()?;
+            let harness = match args.get("harness") {
+                Some(h) => Harness::parse(h)?,
+                None => {
+                    let loaded = self.api.store.load_effective()?;
+                    loaded
+                        .effective
+                        .raw()
+                        .get("default_agents")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .filter_map(|name| Harness::parse(name).ok())
+                        .chain(CATALOG)
+                        .find(|h| harness_effect_allowed(mask, *h).is_ok())
+                        .ok_or(CoreError::HarnessDisabled)?
+                }
+            };
+            return self.resolve(&self.current(args.get("profile"))?, harness);
+        }
+        if action != "status" {
+            return invalid();
+        }
+        let loaded = self.api.store.load_effective()?;
+        let raw = loaded.effective.raw();
+        let profile = self.selected(args.get("profile"))?;
+        let homes = match &profile {
+            Some(name) => inspect_managed_homes(
+                &self
+                    .read_manager(name)?
+                    .home
+                    .join("environments")
+                    .join(name),
+                self.mask()?,
+            )
+            .map_err(profile_error)?,
+            None => HomeMaterializeReport::default(),
+        };
+        let posture = match loaded.posture() {
+            haligward_core::Posture::Hardened => "hardened",
+            haligward_core::Posture::Permissive => "permissive",
+        };
+        let require_source_signers = matches!(loaded.posture(), haligward_core::Posture::Hardened)
+            || raw
+                .pointer("/environments/require_source_signers")
+                .and_then(Value::as_bool)
+                == Some(true);
+        Ok(json!({
+            "security_posture": posture,
+            "require_source_signers": require_source_signers,
+            "current_profile": profile,
+            "source_signers": raw.pointer("/environments/source_signers").cloned().unwrap_or(json!({})),
+            "homes": home_values(homes),
+        }))
+    }
+    fn resolve(&self, profile: &str, harness: Harness) -> Result<Value> {
+        harness_effect_allowed(self.mask()?, harness)?;
+        ProfileId::parse(profile)?;
+        let report = self.profile_report(profile)?;
+        if !report
+            .get("homes")
+            .and_then(Value::as_array)
+            .is_some_and(|homes| {
+                homes.iter().any(|h| {
+                    text(h, "/harness") == Some(harness.canonical())
+                        && h.get("drift") == Some(&json!([]))
+                })
+            })
+        {
+            return Err(CoreError::EvidenceUnavailable.into());
+        }
+        let home = self
+            .read_manager(profile)?
+            .home
+            .join("environments")
+            .join(profile)
+            .join(harness.canonical());
+        let plan =
+            self.runner()
+                .runtime_home_plan(&haligward_wire::providers_wire::HomePlanRequest {
+                    harness: harness.canonical().into(),
+                    op: "home".into(),
+                    scope: None,
+                    form: None,
+                    probe_output: None,
+                })?;
+        let key = text(&plan.result, "/environment").ok_or(WireError::ProviderInvalidResponse)?;
+        if !safe_env_key(key)
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+        {
+            return Err(WireError::ProviderInvalidResponse.into());
+        }
+        Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":{key:home}}))
+    }
+    fn profile(&self, action: &str, tail: &[String]) -> Result<Value> {
+        let (positional, flags, switches) = match action {
+            "install" => ("source", "name ref subdir", "replace confirm"),
+            "sync" => ("name", "ref", ""),
+            "list" => ("", "", ""),
+            "remove" => ("name", "", "confirm"),
+            "use" | "status" | "compose" | "graph" => ("name", "", ""),
+            _ => return invalid(),
+        };
+        let args = Args::parse(tail, positional, flags, switches)?;
+        if words("use remove", action) {
+            args.required("name")?;
+        }
+        let manager = self.manager();
+        if action == "list" {
+            return Ok(json!(self.profile_names()?));
+        }
+        if action == "install" || action == "sync" {
+            let mut config = self.api.store.load_effective()?.effective;
+            let request = if action == "install" {
+                let (source, source_id) = source_identity(args.required("source")?)?;
+                let default_name = source_id
+                    .as_str()
+                    .rsplit('/')
+                    .next()
+                    .ok_or(WireError::InvalidKnobValue)?;
+                let name = args.get("name").unwrap_or(default_name).to_owned();
+                ProfileId::parse(&name)?;
+                if exists_no_links(&manager.home.join("profiles").join(&name))? {
+                    if !args.has("replace") {
+                        return invalid();
+                    }
+                    if !self.options.confirm && !args.has("confirm") {
+                        return Err(ShellError::ConfirmationRequired);
+                    }
+                }
+                require_local_signers(&source, &mut config)?;
+                InstallRequest {
+                    name,
+                    source,
+                    source_id: source_id.to_string(),
+                    ref_spec: args.get("ref").unwrap_or("refs/heads/main").into(),
+                    directory: args.get("subdir").unwrap_or("").into(),
+                    config,
+                    enabled_mask: self.mask()?,
+                }
+            } else {
+                let name = self.current(args.get("name"))?;
+                // The shared manager owns publication; only its saved install inputs are adapted here.
+                let saved = json_ccj::parse(&read(
+                    &self
+                        .read_manager(&name)?
+                        .home
+                        .join("profiles")
+                        .join(&name)
+                        .join("metadata.json"),
+                )?)?;
+                let field = |key| {
+                    saved
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or(WireError::InvalidKnobValue)
+                };
+                let (source, source_id) = source_identity(&field("source")?)?;
+                require_local_signers(&source, &mut config)?;
+                InstallRequest {
+                    name,
+                    source,
+                    source_id: source_id.to_string(),
+                    ref_spec: args
+                        .get("ref")
+                        .map(str::to_owned)
+                        .unwrap_or(field("ref_spec")?),
+                    directory: field("directory")?,
+                    config,
+                    enabled_mask: self.mask()?,
+                }
+            };
+            // Preview runs the identical manager pipeline in an ephemeral, private publication root.
+            let scratch = self.options.dry_run.then(Scratch::new).transpose()?;
+            let _guard = if let Some(scratch) = &scratch {
+                let guard = publication_guard(&manager.home, false)?;
+                preview_publication(
+                    &manager.home,
+                    &scratch.0,
+                    &request.name,
+                    request.enabled_mask,
+                )?;
+                Some(guard)
+            } else {
+                None
+            };
+            let target = scratch
+                .as_ref()
+                .map(|s| ProfileManager::new(&s.0))
+                .unwrap_or(manager);
+            let report = shared(target.install_profile(request))?;
+            return Ok(
+                json!({"ok":true,"dry_run":self.options.dry_run,"name":report.name,"lock_sha256":report.lock_sha256,"emitted_order":report.emitted_order}),
+            );
+        }
+        let name = self.current(args.get("name"))?;
+        match action {
+            "use" => {
+                if !self.options.dry_run {
+                    shared(manager.recover_publication())?;
+                }
+                let _guard = publication_guard(&manager.home, !self.options.dry_run)?;
+                if exists_no_links(&manager.home.join(".publication.json"))? {
+                    return invalid();
+                }
+                shared(manager.profile_status(&name))?;
+                let current = manager.home.join("current");
+                let previous = if exists_no_links(&current)? {
+                    Some(read(&current)?)
+                } else {
+                    None
+                };
+                if !self.options.dry_run {
+                    atomic_write_file(&current, format!("{name}\n").as_bytes(), 0o600)?;
+                }
+                let result = self.api_call(
+                    "use_profile",
+                    BTreeMap::from([("profile".into(), name.clone())]),
+                );
+                if result.is_err() && !self.options.dry_run {
+                    match previous {
+                        Some(bytes) => atomic_write_file(&current, &bytes, 0o600)?,
+                        None => fs::remove_file(&current)?,
+                    }
+                }
+                result
+            }
+            "remove" => {
+                if !self.options.confirm && !args.has("confirm") {
+                    return Err(ShellError::ConfirmationRequired);
+                }
+                shared(manager.profile_status(&name))?;
+                if self.selected(None)?.as_deref() == Some(&name)
+                    || shared(manager.current_profile())?.as_deref() == Some(&name)
+                {
+                    return invalid();
+                }
+                if !self.options.dry_run {
+                    shared(manager.remove_profile(&name))?;
+                }
+                Ok(json!({"ok":true,"dry_run":self.options.dry_run,"name":name}))
+            }
+            "compose" => Ok(json!(
+                String::from_utf8(shared(self.read_manager(&name)?.compose_profile(&name))?)
+                    .map_err(|_| WireError::InvalidKnobValue)?
+            )),
+            "graph" => Ok(json_ccj::parse(&shared(
+                self.read_manager(&name)?.profile_graph(&name),
+            )?)?),
+            "status" => self.profile_report(&name),
+            _ => invalid(),
+        }
+    }
+    fn launch(&self, tail: &[String]) -> Result<Value> {
+        let args = Args::parse(
+            tail,
+            "harness",
+            "profile model reasoning effort workspace seat permissions resume",
+            "continue once no_save",
+        )?;
+        let harness = Harness::parse(args.required("harness")?)?;
+        harness_effect_allowed(self.mask()?, harness)?;
+        if args.has("continue") && args.has("resume")
+            || args
+                .get("effort")
+                .zip(args.get("reasoning"))
+                .is_some_and(|(a, b)| a != b)
+        {
+            return invalid();
+        }
+        let profile = self.current(args.get("profile"))?;
+        let resolved = self.resolve(&profile, harness)?;
+        let spec = LaunchSpec::parse(&serde_json::to_vec(
+            &json!({"version":"launch-spec/v1","seat":args.get("seat").unwrap_or(harness.canonical()),"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":args.get("workspace"),"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
+        )?)?;
+        let mut request = build_launch_compile_request(
+            spec.clone(),
+            None,
+            Some(harness.canonical().into()),
+            resolved
+                .get("home")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            args.get("workspace").map(str::to_owned),
+        );
+        request.env = resolved.get("env").and_then(Value::as_object).map(|env| {
+            env.iter()
+                .filter_map(|(key, value)| value.as_str().map(|value| format!("{key}={value}")))
+                .collect()
+        });
+        request.native_args = Some(args.native.clone());
+        request.r#continue = Some(args.has("continue"));
+        let result = self.runner().runtime_launch_compile(&request)?;
+        if Harness::parse(&result.system)? != harness {
+            return Err(WireError::ProviderInvalidResponse.into());
+        }
+        let binary = Path::new(&result.binary);
+        if !binary.is_absolute() {
+            return Err(WireError::ProviderInvalidResponse.into());
+        }
+        let binary = fs::canonicalize(binary)?;
+        let mut command = Command::new(binary);
+        command
+            .args(result.argv.as_deref().unwrap_or_default())
+            .env_clear();
+        let loaded = self.api.store.load_effective()?;
+        let extra = loaded
+            .effective
+            .raw()
+            .pointer("/environments/passable_env_names")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str);
+        for key in [
+            "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
+        ]
+        .into_iter()
+        .chain(extra)
+        {
+            if safe_env_key(key)
+                && let Some(value) = std::env::var_os(key)
+            {
+                command.env(key, value);
+            }
+        }
+        for (key, value) in result.env_overlay.iter().flatten() {
+            provider_env(&mut command, key, value)?;
+        }
+        for binding in result.env.iter().flatten() {
+            let (key, value) = binding
+                .split_once('=')
+                .ok_or(WireError::ProviderInvalidResponse)?;
+            provider_env(&mut command, key, value)?;
+        }
+        for (key, value) in resolved
+            .get("env")
+            .and_then(Value::as_object)
+            .ok_or(WireError::ProviderInvalidResponse)?
+        {
+            command.env(
+                key,
+                value.as_str().ok_or(WireError::ProviderInvalidResponse)?,
+            );
+        }
+        if self.options.dry_run {
+            return Ok(serde_json::to_value(result)?);
+        }
+        if args.has("seat") && !args.has("once") && !args.has("no_save") {
+            SeatStore::new(self.manager().home.join("sanctuary"))
+                .write_launch(&spec)
+                .map_err(profile_error)?;
+        }
+        if let Some(cwd) = &spec.cwd {
+            command.current_dir(cwd);
+        }
+        let status = command.status()?;
+        let code = status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+        Ok(json!({"ok":status.success(),"exit_code":code}))
+    }
+    fn up(&self, tail: &[String]) -> Result<Value> {
+        let args = Args::parse(tail, "seat", "", "all")?;
+        if args.has("seat") && args.has("all") {
+            return invalid();
+        }
+        let store =
+            SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
+        let all = args.has("all") || !args.has("seat");
+        let seats = if all {
+            let root = store.sanctuary_home.join("sessions");
+            let mut seats = Vec::new();
+            if root.try_exists()? {
+                for entry in fs::read_dir(root)? {
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    if let Ok(name) = entry.file_name().into_string()
+                        && name.len() <= 64
+                        && !name.contains("..")
+                        && ProfileId::parse(&name).is_ok()
+                    {
+                        seats.push(name);
+                    }
+                }
+            }
+            seats.sort();
+            seats
+        } else {
+            vec![args.required("seat")?.into()]
+        };
+        let specs = seats
+            .iter()
+            .map(|seat| shared(store.read_launch(seat)))
+            .collect::<Result<Vec<_>>>()?;
+        for spec in &specs {
+            harness_effect_allowed(self.mask()?, Harness::parse(&spec.harness)?)?;
+        }
+        let mut provider_args = vec!["up".into()];
+        if all {
+            provider_args.push("--all".into());
+        } else {
+            provider_args.push(args.required("seat")?.into());
+        }
+        provider_args.extend([
+            "--home".into(),
+            store.sanctuary_home.to_string_lossy().into_owned(),
+        ]);
+        if self.options.dry_run {
+            provider_args.push("--dry-run".into());
+        }
+        self.runner().invoke_role(
+            ProviderRole::SessionHost,
+            &provider_args,
+            &serde_json::to_vec(&json!({"launch_specs":specs}))?,
+        )
+    }
+    fn doctor(&self, tail: &[String]) -> Result<Value> {
+        let args = Args::parse(tail, "", "harness", "strict")?;
+        let harness = args.get("harness").map(Harness::parse).transpose()?;
+        let config = self
+            .api
+            .store
+            .show_status()
+            .unwrap_or_else(|e| error_value(&e));
+        // Keep both diagnostics even when one provider is unavailable.
+        let runtime = (|| {
+            if let Some(h) = harness {
+                harness_effect_allowed(self.mask()?, h)?;
+            }
+            self.runner().runtime_drift(harness, args.has("strict"))
+        })();
+        let session = SeatStore::discover_from(&self.api.store.paths.home_dir)
+            .map_err(profile_error)
+            .and_then(|store| {
+                self.runner().invoke_role(
+                    ProviderRole::SessionHost,
+                    &[
+                        "doctor".into(),
+                        "--home".into(),
+                        store.sanctuary_home.to_string_lossy().into_owned(),
+                    ],
+                    &[],
+                )
+            });
+        let (runtime, human) = match runtime {
+            Ok(report) => (serde_json::to_value(&report)?, render_drift_report(&report)),
+            Err(e) => (error_value(&e), format!("Runtime provider: {}", e.code())),
+        };
+        let session = session.unwrap_or_else(|e| error_value(&e));
+        let ok = config.get("error").is_none()
+            && runtime.get("healthy").and_then(Value::as_bool) == Some(true)
+            && (session.get("ok").and_then(Value::as_bool) == Some(true)
+                || session.get("healthy").and_then(Value::as_bool) == Some(true))
+            && session.get("ok").and_then(Value::as_bool) != Some(false)
+            && session.get("healthy").and_then(Value::as_bool) != Some(false)
+            && (!args.has("strict")
+                || runtime.get("warn_count").and_then(Value::as_i64) == Some(0));
+        let human = format!(
+            "{human}\nSession host: {}\n{}",
+            if session.get("ok").and_then(Value::as_bool) == Some(false) {
+                "unhealthy"
+            } else {
+                "checked"
+            },
+            self.api.render(&session, OutputFormat::Compact)?
+        );
+        Ok(
+            json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"human_report":human}),
+        )
+    }
+    fn dispatch(&self) -> Result<Value> {
+        let (command, tail) = split(&self.args, "guide");
+        let (action, rest) = split(tail, "list");
+        match command {
+            "guide" => {
+                Args::parse(tail, "", "", "")?;
+                self.api.guide()
+            }
+            "schema" => {
+                Args::parse(tail, "", "", "")?;
+                Ok(self.api.schema())
+            }
+            "q" | "m" => match tail {
+                [dsl] => self.api.execute(dsl, command == "m", self.options),
+                _ => invalid(),
+            },
+            "runtime" | "provider" => self.registry(command, action, rest),
+            "profile" => self.profile(action, rest),
+            "env" => self.environment(action, rest),
+            "run" => self.launch(tail),
+            "up" => self.up(tail),
+            "doctor" => self.doctor(tail),
+            "skill" if action == "check" => {
+                let args = Args::parse(rest, "path", "", "")?;
+                skill_check(Path::new(args.required("path")?))
+            }
+            "skill" => invalid(),
+            _ => invalid(),
+        }
+    }
+}
+fn shared<T>(result: std::result::Result<T, ProfileError>) -> Result<T> {
+    result.map_err(profile_error)
+}
+fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+    value.pointer(pointer).and_then(Value::as_str)
+}
+fn words(set: &str, key: &str) -> bool {
+    set.split_whitespace().any(|word| word == key)
+}
+fn split<'a>(args: &'a [String], default: &'a str) -> (&'a str, &'a [String]) {
+    args.split_first()
+        .map(|(head, tail)| (head.as_str(), tail))
+        .unwrap_or((default, &[]))
+}
+fn home_values(report: HomeMaterializeReport) -> Vec<Value> {
+    report
+        .homes
+        .into_iter()
+        .map(|h| json!({"harness":h.harness,"marker_version":h.marker_version,"drift":h.drift}))
+        .collect()
+}
+#[derive(Default)]
+struct Args {
+    values: BTreeMap<String, String>,
+    native: Vec<String>,
+}
+impl Args {
+    fn parse(input: &[String], positional: &str, flags: &str, switches: &str) -> Result<Self> {
+        let mut out = Self::default();
+        let mut input = input.iter();
+        let mut position = positional.split_whitespace();
+        while let Some(value) = input.next() {
+            if value == "--" {
+                if positional != "harness" || !words(flags, "workspace") {
+                    return invalid();
+                }
+                out.native.extend(input.cloned());
+                break;
+            }
+            let (key, value) = if let Some(key) = value.strip_prefix("--") {
+                let key = key.replace('-', "_");
+                let value = if words(switches, &key) {
+                    "true".into()
+                } else if words(flags, &key) {
+                    input.next().ok_or(WireError::InvalidKnobValue)?.clone()
+                } else {
+                    return Err(WireError::UnknownField.into());
+                };
+                (key, value)
+            } else {
+                (
+                    position
+                        .next()
+                        .ok_or(WireError::InvalidKnobValue)?
+                        .to_string(),
+                    value.clone(),
+                )
+            };
+            if out.values.insert(key, value).is_some() {
+                return Err(WireError::DuplicateArgument.into());
+            }
+        }
+        Ok(out)
+    }
+    fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+    fn required(&self, key: &str) -> Result<&str> {
+        self.get(key)
+            .ok_or_else(|| WireError::InvalidKnobValue.into())
+    }
+    fn has(&self, key: &str) -> bool {
+        self.values.contains_key(key)
+    }
+}
+fn local_source(source: &str) -> bool {
+    Path::new(source).is_absolute() || source.starts_with("./") || source.starts_with("../")
+}
+fn source_identity(source: &str) -> Result<(String, SourceId)> {
+    if local_source(source) {
+        let path = fs::canonicalize(source)?;
+        let source = path.to_str().ok_or(WireError::InvalidKnobValue)?.to_owned();
+        // Reserved, non-network identity: no repository configuration participates in trust or cache keys.
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|name| ProfileId::parse(name).is_ok())
+            .unwrap_or("local");
+        let id = SourceId::parse(&format!(
+            "local.invalid/{}/{name}",
+            json_ccj::sha256_hex(source.as_bytes())
+        ))?;
+        return Ok((source, id));
+    }
+    let id = SourceId::parse(source)?;
+    if id.as_str().starts_with("local.invalid/") {
+        return Err(WireError::InvalidSourceIdentity.into());
+    }
+    Ok((source.into(), id))
+}
+fn require_local_signers(
+    source: &str,
+    config: &mut haligward_wire::config::MachineConfig,
+) -> Result<()> {
+    if local_source(source) {
+        let mut raw = config.raw().clone();
+        let env = raw
+            .get_mut("environments")
+            .and_then(Value::as_object_mut)
+            .ok_or(WireError::InvalidKnobValue)?;
+        env.insert("require_source_signers".into(), json!(true));
+        *config = haligward_wire::config::MachineConfig::parse(&json_ccj::canonical(&raw)?)?;
+    }
+    Ok(())
+}
+fn safe_env_key(key: &str) -> bool {
+    !key.is_empty()
+        && !key.contains(['\0', '='])
+        && !["DYLD_", "LD_", "HALIGWARD_"]
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
+}
+fn provider_env(command: &mut Command, key: &str, value: &str) -> Result<()> {
+    if !safe_env_key(key) || value.contains('\0') {
+        return Err(WireError::ProviderInvalidResponse.into());
+    }
+    command.env(key, value);
+    Ok(())
+}
+fn exists_no_links(path: &Path) -> Result<bool> {
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(path.try_exists()?)
+}
+// The standard-library lock uses the same Unix flock boundary as ProfileManager.
+fn publication_guard(home: &Path, create: bool) -> Result<Option<fs::File>> {
+    let path = home.join(".publication-lock");
+    if !exists_no_links(&path)? && !create {
+        return Ok(None);
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(create)
+        .create(create)
+        .truncate(false)
+        .open(path)?;
+    file.try_lock().map_err(|_| WireError::InvalidKnobValue)?;
+    Ok(Some(file))
+}
+fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Result<()> {
+    fn copy_tree(
+        source: &Path,
+        destination: &Path,
+        depth: u32,
+        budget: &mut (usize, u64),
+    ) -> Result<()> {
+        if depth > 64 {
+            return Err(CoreError::PathDepthExceeded.into());
+        }
+        if !exists_no_links(source)? {
+            return Ok(());
+        }
+        let meta = fs::symlink_metadata(source)?;
+        if meta.is_dir() {
+            fs::create_dir_all(destination)?;
+            for entry in fs::read_dir(source)? {
+                let entry = entry?;
+                copy_tree(
+                    &entry.path(),
+                    &destination.join(entry.file_name()),
+                    depth + 1,
+                    budget,
+                )?;
+            }
+        } else if meta.is_file() {
+            budget.0 += 1;
+            budget.1 += meta.len();
+            if budget.0 > 16384 || budget.1 > 64 * 1024 * 1024 {
+                return Err(CoreError::ClosureBudgetExceeded.into());
+            }
+            fs::create_dir_all(destination.parent().ok_or(WireError::InvalidKnobValue)?)?;
+            fs::write(destination, read(source)?)?;
+        } else {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        Ok(())
+    }
+    let mut paths = BTreeSet::from([
+        PathBuf::from(".publication"),
+        PathBuf::from(".publication.json"),
+    ]);
+    let mut targets = vec![(name.to_owned(), mask)];
+    let journal = home.join(".publication.json");
+    if exists_no_links(&journal)? {
+        let raw = json_ccj::parse(&read(&journal)?)?;
+        let name = text(&raw, "/name").ok_or(WireError::InvalidKnobValue)?;
+        ProfileId::parse(name)?;
+        let mask = raw
+            .get("enabled_mask")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or(WireError::InvalidKnobValue)?;
+        targets.push((name.into(), mask));
+    }
+    for (name, mask) in targets {
+        paths.insert(PathBuf::from("profiles").join(&name));
+        for h in CATALOG {
+            if harness_effect_allowed(mask, h).is_ok() {
+                paths.insert(
+                    PathBuf::from("environments")
+                        .join(&name)
+                        .join(h.canonical()),
+                );
+            }
+        }
+    }
+    let mut budget = (0, 0);
+    for path in paths {
+        copy_tree(&home.join(&path), &scratch.join(path), 0, &mut budget)?;
+    }
+    Ok(())
+}
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Result<Self> {
+        let root = fs::canonicalize(std::env::temp_dir())?.join(format!(
+            "haligward-preview-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| CoreError::EvidenceUnavailable)?
+                .as_nanos()
+        ));
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        Ok(Self(root))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn skill_check(root: &Path) -> Result<Value> {
+    fn walk(
+        root: &Path,
+        path: &Path,
+        depth: u32,
+        files: &mut BTreeMap<String, SkillFile>,
+        total: &mut u64,
+    ) -> Result<()> {
+        if depth > 64 {
+            return Err(CoreError::PathDepthExceeded.into());
+        }
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        if meta.is_dir() {
+            for entry in fs::read_dir(path)? {
+                walk(root, &entry?.path(), depth + 1, files, total)?;
+            }
+        } else if meta.is_file() {
+            let mut bytes = Vec::new();
+            fs::File::open(path)?
+                .take(64 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)?;
+            *total += bytes.len() as u64;
+            if files.len() >= 16384 || *total > 64 * 1024 * 1024 {
+                return Err(CoreError::SkillBoundsExceeded.into());
+            }
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| WireError::PathEscapeRefused)?
+                .to_str()
+                .ok_or(WireError::InvalidKnobValue)?
+                .to_owned();
+            files.insert(
+                rel,
+                SkillFile {
+                    bytes,
+                    executable: meta.permissions().mode() & 0o111 != 0,
+                    symlink: false,
+                },
+            );
+        } else {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        Ok(())
+    }
+    let mut files = BTreeMap::new();
+    // Resolve platform aliases (/tmp, /var) outside the package, then refuse links at and below its root.
+    let absolute = std::path::absolute(root)?;
+    let parent = fs::canonicalize(absolute.parent().ok_or(WireError::InvalidKnobValue)?)?;
+    let root = parent.join(absolute.file_name().ok_or(WireError::InvalidKnobValue)?);
+    walk(&root, &root, 0, &mut files, &mut 0)?;
+    let mut manifests = Vec::new();
+    for name in ["agent-skill.json", "csk-skill.json"] {
+        if let Some(file) = files.get(name) {
+            let raw = json_ccj::parse(&file.bytes)?;
+            haligward_core::check_skill_inert(
+                raw.get("commands")
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| !m.is_empty()),
+                ["build", "driver", "execution_policy"]
+                    .iter()
+                    .any(|key| raw.get(key).is_some()),
+            )?;
+            manifests.push(raw);
+        }
+    }
+    if manifests.len() > 1 {
+        return invalid();
+    }
+    let raw = manifests
+        .pop()
+        .unwrap_or(json!({"schema_version":1,"name":"skill"}));
+    let manifest = SkillManifest::parse(&json_ccj::canonical(&raw)?)?;
+    let producer = manifest
+        .raw()
+        .get("files")
+        .cloned()
+        .unwrap_or(json!({"include":[],"exclude":[]}));
+    let filter = SkillFilter {
+        producer: json_ccj::decode::<FileSelection>(&json_ccj::canonical(&producer)?)?,
+        consumer: FileSelection::default(),
+    };
+    let issues = filter.check(&files)?;
+    let quick = quick_validate(
+        &files
+            .get("SKILL.md")
+            .ok_or(CoreError::RequiredSkillFileMissing)?
+            .bytes,
+    );
+    Ok(
+        json!({"ok":quick == QuickValidateExit::Valid && !issues.iter().any(|i| i.severity == "error"),"quick_validate":quick as u8,"issues":issues}),
+    )
+}
+fn output(writer: &mut impl Write, value: impl std::fmt::Display) -> Result<()> {
+    writeln!(writer, "{value}")?;
+    Ok(())
+}
+fn run() -> Result<u8> {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|_| ShellError::from(WireError::InvalidKnobValue))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // Discovery flags are meaningful only in the global prefix; command values remain opaque.
+    let mut prefix = args.iter();
+    while let Some(arg) = prefix.next() {
+        match arg.as_str() {
+            "--version" | "-V" | "version" => {
+                output(
+                    &mut io::stdout().lock(),
+                    format_args!("haligward {}", env!("CARGO_PKG_VERSION")),
+                )?;
+                return Ok(0);
+            }
+            "--help" | "-h" | "help" => {
+                output(&mut io::stdout().lock(), HELP)?;
+                return Ok(0);
+            }
+            "--home" | "--config" | "--format" => {
+                prefix.next();
+            }
+            "--json" | "--confirm" | "--dry-run" => {}
+            _ => break,
+        }
+    }
+    let cli = Cli::parse(args)?;
+    let value = cli.dispatch()?;
+    if let Some(text) = value
+        .as_str()
+        .or_else(|| text(&value, "/human_report"))
+        .filter(|_| matches!(cli.options.format, OutputFormat::Compact))
+    {
+        output(&mut io::stdout().lock(), text)?;
+    } else {
+        output(
+            &mut io::stdout().lock(),
+            cli.api.render(&value, cli.options.format)?,
+        )?;
+    }
+    if cli.args.first().is_some_and(|command| command == "run")
+        && let Some(code) = value
+            .get("exit_code")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+    {
+        return Ok(code);
+    }
+    if value.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Ok(value
+            .get("quick_validate")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n != 0)
+            .unwrap_or(1));
+    }
+    Ok(0)
+}
+fn broken_pipe(error: &ShellError) -> bool {
+    matches!(error, ShellError::Io(e) if e.kind() == io::ErrorKind::BrokenPipe)
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(error) if broken_pipe(&error) => ExitCode::SUCCESS,
+        Err(error) => {
+            if output(&mut io::stderr().lock(), error_value(&error)).is_err_and(|e| broken_pipe(&e))
+            {
+                return ExitCode::SUCCESS;
+            }
+            let code = match &error {
+                ShellError::Wire(
+                    WireError::InvalidKnobValue
+                    | WireError::UnknownField
+                    | WireError::DuplicateArgument,
+                ) => 2,
+                _ => match error.verdict_kind() {
+                    haligward_core::VerdictKind::Close => 3,
+                    _ => 4,
+                },
+            };
+            ExitCode::from(code)
+        }
+    }
+}

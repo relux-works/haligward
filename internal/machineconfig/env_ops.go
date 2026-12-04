@@ -214,7 +214,7 @@ func SetEnv(cfg *config.Config, knob, raw string) (any, error) {
 	}
 	if segments[0] == "credential_store" {
 		schema, _ := object["schema_version"].(float64)
-		if schema != 5 && schema != 7 && schema != config.StartupVerificationSchemaVersion {
+		if schema != 5 && schema != 7 && schema != config.StartupVerificationSchemaVersion && schema != config.SchemaVersion12 {
 			config.PromoteSchemaPreservingPosture(object, config.SchemaVersion5, cfg.EffectiveSecurityPosture())
 		}
 	} else {

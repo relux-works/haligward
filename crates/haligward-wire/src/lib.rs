@@ -1,0 +1,12 @@
+//! Strict, deterministic wire boundaries for SPEC-021 and SPEC-022.
+#![forbid(unsafe_code)]
+pub mod agentquery;
+pub mod config;
+pub mod context;
+pub mod error;
+pub mod ident;
+pub mod json_ccj;
+pub mod knob;
+pub mod providers_wire;
+pub mod sshsig;
+pub use error::{Result, WireError};

@@ -57,6 +57,9 @@ func SignWithEd25519(ctx context.Context, from string, peer PeerEndpoint, op str
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
 	}
+	if ttl > MaxEnvelopeTTL {
+		return Message{}, ErrEnvelopeTTLExceeded
+	}
 	if authScheme == "" {
 		authScheme = AuthSchemeShadowPair
 	}
@@ -82,12 +85,13 @@ func SignWithEd25519(ctx context.Context, from string, peer PeerEndpoint, op str
 		Exp:        exp,
 		BodySHA256: BodyDigestHex(wireBody),
 		AuthScheme: authScheme,
+		Cipher:     cipher.Name(),
 	}
 	sig := ed25519.Sign(priv, CanonicalSignBytes(env))
 	env.Proof = base64.RawURLEncoding.EncodeToString(sig)
 	return Message{
 		Envelope: env,
-		Cipher:   cipher.Name(),
+		Cipher:   env.Cipher,
 		Body:     wireBody,
 	}, nil
 }
@@ -96,6 +100,12 @@ func SignWithEd25519(ctx context.Context, from string, peer PeerEndpoint, op str
 // Ed25519 signature authenticity against expectedSenderPub, replay protection,
 // and optional CipherPlugin decryption.
 func VerifyWithEd25519(ctx context.Context, msg Message, expectedRecipient string, sender PeerEndpoint, now time.Time, replay *ReplayCache, cipher CipherPlugin) ([]byte, error) {
+	if replay == nil {
+		return nil, ErrReplayCacheRequired
+	}
+	if msg.Envelope.From != sender.SeatID {
+		return nil, ErrSenderMismatch
+	}
 	if strings.TrimSpace(expectedRecipient) != "" && msg.Envelope.To != expectedRecipient {
 		return nil, fmt.Errorf("%w: got %q want %q", ErrRecipientMismatch, msg.Envelope.To, expectedRecipient)
 	}
@@ -112,11 +122,15 @@ func VerifyWithEd25519(ctx context.Context, msg Message, expectedRecipient strin
 	if !ed25519.Verify(sender.PublicKey, CanonicalSignBytes(msg.Envelope), sig) {
 		return nil, ErrInvalidSignature
 	}
-	if err := replay.CheckAndRecord(msg.Envelope.From, msg.Envelope.Nonce, msg.Envelope.Exp, now); err != nil {
-		return nil, err
-	}
 	if cipher == nil {
 		cipher = NoneCipher{}
+	}
+	if msg.Cipher != msg.Envelope.Cipher || msg.Cipher != cipher.Name() {
+		return nil, ErrCipherMismatch
+	}
+	retainUntil := msg.Envelope.Exp + int64(DefaultMaxClockSkew/time.Second)
+	if err := replay.CheckAndRecord(msg.Envelope.From, msg.Envelope.Nonce, retainUntil, now); err != nil {
+		return nil, err
 	}
 	return cipher.Decrypt(ctx, sender, msg.Body)
 }

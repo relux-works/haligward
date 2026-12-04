@@ -437,11 +437,11 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 		return nil, nil, verr.New("providers", "is user-owned and cannot be set by system config")
 	}
 	systemSchema, ok := integerValue(systemData["schema_version"])
-	if !ok || (systemSchema != SchemaVersion && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion)) {
-		return nil, nil, verr.New("schema_version", "system config %s requires schema_version 1 or 2", systemPath)
+	if !ok || (systemSchema != SchemaVersion && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12)) {
+		return nil, nil, verr.New("schema_version", "system config %s requires schema_version 1, 2, 11, or 12", systemPath)
 	}
 	if raw, present := systemData["startup_verification"]; present {
-		if systemSchema != StartupVerificationSchemaVersion {
+		if systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12 {
 			return nil, nil, fmt.Errorf("startup_verification_schema_unsupported: system startup policy requires the new carrier")
 		}
 		if _, err := ParseStartupVerification(raw); err != nil {
@@ -454,7 +454,7 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 		}
 	}
 	if rawPosture, present := systemData["security_posture"]; present {
-		if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion {
+		if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12 {
 			return nil, nil, verr.New("security_posture", "system config %s requires schema_version 2 for security_posture", systemPath)
 		}
 		if posture, ok := rawPosture.(string); !ok || posture != SecurityPostureHardened {
@@ -472,13 +472,13 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 			return nil, nil, verr.New("locked", "system config %s field 'locked' must be a list of strings", systemPath)
 		}
 		if strings.HasPrefix(key, "environments.") {
-			if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion {
+			if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12 {
 				return nil, nil, verr.New("locked", "system config %s cannot lock %q under schema_version 1", systemPath, key)
 			}
 		} else if strings.HasPrefix(key, "environments") {
 			return nil, nil, verr.New("locked", "system config %s cannot lock %q: lock the environments.<key> knob", systemPath, key)
 		}
-		if key == "security_posture" && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion) {
+		if key == "security_posture" && (systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12) {
 			return nil, nil, verr.New("locked", "system config %s cannot lock security_posture under schema_version 1", systemPath)
 		}
 		if !LockableKeys[key] {
@@ -495,7 +495,7 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 	// A system file carries only the lockable environments subset with the
 	// §12.1 value grammars; isolation is lockable in either direction (§12.2).
 	if rawEnv, present := systemData["environments"]; present && rawEnv != nil {
-		if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion {
+		if systemSchema != SchemaVersion2 && systemSchema != StartupVerificationSchemaVersion && systemSchema != SchemaVersion12 {
 			return nil, nil, verr.New("environments", "system config %s carries environments under schema_version 1", systemPath)
 		}
 		if _, err := parseSystemEnvironments(rawEnv); err != nil {
@@ -553,7 +553,7 @@ func applySystem(systemData, userData map[string]any, systemPath string, warn fu
 			}
 		}
 	}
-	if _, present := merged["startup_verification"]; present {
+	if _, present := merged["startup_verification"]; present && userSchema != SchemaVersion12 {
 		merged["schema_version"] = StartupVerificationSchemaVersion
 	}
 	return merged, locked, nil

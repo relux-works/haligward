@@ -303,7 +303,7 @@ func SetRuntime(cfg *config.Config, harness string, opts SetRuntimeOptions) (con
 		return rt, "", e
 	}
 	schema, _ := obj["schema_version"].(float64)
-	if schema != float64(config.SchemaVersion5) && schema != float64(config.SchemaVersion7) && schema != float64(config.StartupVerificationSchemaVersion) {
+	if schema != float64(config.SchemaVersion5) && schema != float64(config.SchemaVersion7) && schema != float64(config.StartupVerificationSchemaVersion) && schema != float64(config.SchemaVersion12) {
 		config.PromoteSchemaPreservingPosture(obj, config.SchemaVersion5, cfg.EffectiveSecurityPosture())
 	}
 	r, _ := obj["runtimes"].(map[string]any)

@@ -40,8 +40,10 @@ type Policy struct {
 
 	// ProxyPort is the loopback TCP port of haligward-proxy permitted for this
 	// seat on lo0. When UnixSocketOnly is true, ProxyPort may be 0 and ALL
-	// outbound TCP/UDP/ICMP egress (including loopback TCP) is blocked while
+	// outbound TCP/UDP egress (including loopback TCP) is blocked while
 	// AF_UNIX domain sockets remain accessible via filesystem/peercred ACLs.
+	// PF cannot attribute ICMP/ICMPv6 to a UID; restricting raw sockets requires
+	// separate OS seat privilege controls.
 	ProxyPort      uint16 `json:"proxy_port,omitempty"`
 	UnixSocketOnly bool   `json:"unix_socket_only,omitempty"`
 
@@ -137,8 +139,7 @@ func (b *MacOSPFBackend) Plan(p Policy) (Plan, error) {
 		}
 	}
 	fmt.Fprintf(&sb, "block return out quick proto { tcp udp } all user %s\n", uidStr)
-	fmt.Fprintf(&sb, "block return out quick proto icmp all user %s\n", uidStr)
-	fmt.Fprintf(&sb, "block return out quick proto icmp6 all user %s\n", uidStr)
+	sb.WriteString("# LIMITATION: PF user matching covers TCP/UDP only; ICMP/ICMPv6 require OS raw-socket privilege controls.\n")
 
 	rules := sb.String()
 	if err := b.ValidateRules(p.SeatUID, rules); err != nil {
@@ -159,10 +160,12 @@ func (b *MacOSPFBackend) Plan(p Policy) (Plan, error) {
 			// 2. Load strictly into the seat's isolated sub-anchor:
 			fmt.Sprintf("pfctl -a %q -f -", anchor),
 			// 3. Acquire a refcounted PF enable token (never blindly disables host PF):
-			"pfctl -E",
+			// Execute the apply/teardown snippets in the same shell; preserve this
+			// token for the seat lifetime. Never use global pfctl -d.
+			`pf_enable_output=$(pfctl -E 2>&1) && pf_enable_token=$(printf '%s\n' "$pf_enable_output" | sed -n 's/^Token[[:space:]]*:[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p') && test -n "$pf_enable_token"`,
 		},
-		// Teardown flushes ONLY this seat's isolated sub-anchor (NEVER host PF!).
-		TeardownCommand: fmt.Sprintf("pfctl -a %q -F all", anchor),
+		// Teardown flushes only the seat anchor and releases its enable reference.
+		TeardownCommand: fmt.Sprintf(`pfctl -a %q -F all && pfctl -X "${pf_enable_token:?missing PF enable token}"`, anchor),
 		InspectCommand:  fmt.Sprintf("pfctl -a %q -sr", anchor),
 	}, nil
 }
@@ -175,7 +178,9 @@ func (b *MacOSPFBackend) Plan(p Policy) (Plan, error) {
 //     bypass host VPN utun routing,
 //   - any rule lacking an exact positive 'user <seatUID>' match (rejecting
 //     missing user clauses, wrong UIDs, negated operators like '!=', ranges,
-//     or multi-UID lists).
+//     or multi-UID lists),
+//   - missing an unconditional outbound quick deny for the seat's TCP/UDP traffic,
+//   - ICMP/ICMPv6 user rules, which PF cannot attribute to a UID.
 func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
 	if seatUID == 0 || seatUID < MinSeatUID {
 		return fmt.Errorf("seatfirewall: hard refusal: invalid seat UID %d (must be >= %d)", seatUID, MinSeatUID)
@@ -183,6 +188,7 @@ func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
 	wantUID := strconv.FormatUint(uint64(seatUID), 10)
 	lines := strings.Split(rules, "\n")
 	ruleCount := 0
+	hasDefaultDeny := false
 
 	for idx, raw := range lines {
 		lineNum := idx + 1
@@ -206,12 +212,29 @@ func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
 		if first != "pass" && first != "block" {
 			return fmt.Errorf("seatfirewall: line %d: forbidden directive %q (only pass/block rules permitted in seat sub-anchor)", lineNum, tokens[0])
 		}
+		for _, token := range tokens {
+			if strings.EqualFold(token, "icmp") || strings.EqualFold(token, "icmp6") {
+				return fmt.Errorf("seatfirewall: line %d: PF cannot attribute ICMP/ICMPv6 to a user UID", lineNum)
+			}
+		}
 		if err := validateRuleTokens(lineNum, tokens, wantUID); err != nil {
 			return err
+		}
+		// Recognize only unconditional deny forms, never a port/address-limited
+		// block or a comment that merely mentions the required rule.
+		deny := strings.Join(tokens, " ")
+		for _, action := range []string{"block", "block return", "block drop"} {
+			if deny == action+" out quick all user "+wantUID ||
+				deny == action+" out quick proto { tcp udp } all user "+wantUID {
+				hasDefaultDeny = true
+			}
 		}
 	}
 	if ruleCount == 0 {
 		return errors.New("seatfirewall: ruleset contains zero PF rules")
+	}
+	if !hasDefaultDeny {
+		return errors.New("seatfirewall: ruleset requires an explicit outbound default-deny rule for the seat UID")
 	}
 	return nil
 }
