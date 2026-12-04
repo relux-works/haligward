@@ -51,19 +51,56 @@ pub fn harness_effect_allowed(enabled_mask: u32, h: Harness) -> Result<(), CoreE
     }
 }
 
+/// Unforgeable staged-publication witness minted strictly by
+/// `begin_staged_publication` (`HW-CORE-009`). Private fields prevent safe
+/// callers outside `haligward-core` from constructing a staged witness directly.
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct StagedPublication {
+    admitted: bool,
+    preimage_verified: bool,
+}
+
+/// Mints a staged-publication witness only when the plan was admitted and its
+/// physical preimage matched.
+pub fn begin_staged_publication(
+    admitted: bool,
+    preimage_matches: bool,
+) -> Result<StagedPublication, CoreError> {
+    if !admitted {
+        Err(CoreError::PublicationNotAdmitted)
+    } else if !preimage_matches {
+        Err(CoreError::PublicationPreimageMismatch)
+    } else {
+        Ok(StagedPublication {
+            admitted: true,
+            preimage_verified: true,
+        })
+    }
+}
+
+/// Commits a staged-publication witness after physical preimage recheck.
+pub fn commit_staged_publication(
+    token: StagedPublication,
+    preimage_matches: bool,
+) -> Result<PublicationPhase, CoreError> {
+    if !token.admitted {
+        Err(CoreError::PublicationNotAdmitted)
+    } else if !token.preimage_verified || !preimage_matches {
+        Err(CoreError::PublicationPreimageMismatch)
+    } else {
+        Ok(PublicationPhase::Committed)
+    }
+}
+
 /// Starts a publication from an admitted plan whose preimage still matches;
 /// the result is the `Staged` phase.
 pub fn begin_publication(
     admitted: bool,
     preimage_matches: bool,
 ) -> Result<PublicationPhase, CoreError> {
-    if !admitted {
-        Err(CoreError::PublicationNotAdmitted)
-    } else if !preimage_matches {
-        Err(CoreError::PublicationPreimageMismatch)
-    } else {
-        Ok(PublicationPhase::Staged)
-    }
+    let _token = begin_staged_publication(admitted, preimage_matches)?;
+    Ok(PublicationPhase::Staged)
 }
 
 /// Commits a staged publication after the physical preimage recheck.

@@ -164,6 +164,12 @@ fn repo_rel_component_table() {
         validate_repo_rel_component(4, false, false, true),
         Err(CoreError::PathInvalidComponent)
     );
+    // Drive prefixes (`:`), separators (`/`, `\`), and NUL are forbidden component bytes.
+    for bad in [b':', b'/', b'\\', 0u8] {
+        assert!(!is_valid_component_byte(bad), "{bad}");
+    }
+    assert!(is_valid_component_byte(b'a'));
+    assert!(is_valid_component_byte(b'_'));
 }
 
 /// Path components used by the confinement walk generator.

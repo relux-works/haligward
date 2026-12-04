@@ -123,6 +123,7 @@ fn sig_alg(name: &str) -> Result<SigAlg, String> {
         "sk-ssh-ed25519" => Ok(SigAlg::SkSshEd25519),
         "reserved-pq" => Ok(SigAlg::ReservedPq),
         "classical-weak" => Ok(SigAlg::ClassicalWeak),
+        "unsigned" => Ok(SigAlg::Unsigned),
         "unknown" => Ok(SigAlg::Unknown),
         other => Err(format!("unknown signature algorithm {other:?}")),
     }
@@ -358,17 +359,16 @@ fn run(op: &str, args: &Value) -> Op {
         }
         "verdict_combine" => {
             let pick = |key: &str| -> Result<Verdict, String> {
-                let kind = verdict_kind(a.str(key)?)?;
-                let code = if matches!(kind, VerdictKind::Admit) {
-                    hc::VERDICT_ADMIT_CODE
-                } else {
-                    1
-                };
-                Ok(Verdict { kind, code })
+                match verdict_kind(a.str(key)?)? {
+                    VerdictKind::Admit => Ok(Verdict::Admit),
+                    VerdictKind::Refuse => Ok(Verdict::Refuse(1)),
+                    VerdictKind::Close => Ok(Verdict::Close(1)),
+                }
             };
-            Ok(json!(verdict_name(
-                hc::combine_verdict(pick("a")?, pick("b")?).kind
-            )))
+            Ok(json!(verdict_name(hc::verdict_kind(hc::combine_verdict(
+                pick("a")?,
+                pick("b")?
+            )))))
         }
         "lock_schema" => unit(hc::lock_schema_readable(a.u16("schema")?)),
         "marker_schema" => unit(hc::marker_schema_readable(a.u16("schema")?)),

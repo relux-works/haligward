@@ -30,13 +30,15 @@ fn knob_min_schemas() {
     for k in KNOBS {
         assert!(is_supported_read_schema(knob_min_schema(k)), "{k:?}");
     }
+    assert_eq!(knob_min_schema(KnobKind::AllowedSources), SCHEMA_V1);
+    assert_eq!(knob_min_schema(KnobKind::CurrentProfile), SCHEMA_V2);
+    assert_eq!(knob_min_schema(KnobKind::SecurityPosture), SCHEMA_V2);
+    assert_eq!(knob_min_schema(KnobKind::IsolationFor), SCHEMA_V2);
     assert_eq!(knob_min_schema(KnobKind::CredentialStoreDefault), SCHEMA_V5);
     assert_eq!(knob_min_schema(KnobKind::CredentialStoreProfile), SCHEMA_V5);
     assert_eq!(knob_min_schema(KnobKind::RuntimeEntry), SCHEMA_V5);
-    assert_eq!(knob_min_schema(KnobKind::ProviderRoleEntry), SCHEMA_V5);
     assert_eq!(knob_min_schema(KnobKind::StartupVerification), SCHEMA_V11);
-    assert_eq!(knob_min_schema(KnobKind::IsolationFor), SCHEMA_V2);
-    assert_eq!(knob_min_schema(KnobKind::CurrentProfile), SCHEMA_V1);
+    assert_eq!(knob_min_schema(KnobKind::ProviderRoleEntry), SCHEMA_V12);
 }
 
 // Claim (B2 regression): credential_store and runtimes edits on a v12 file keep

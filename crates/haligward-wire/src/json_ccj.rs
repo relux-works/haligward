@@ -106,7 +106,11 @@ impl Parser<'_> {
         }
     }
     fn require(&mut self, b: u8) -> Result<()> {
-        if self.take(b) { Ok(()) } else { Err(WireError::InvalidJson) }
+        if self.take(b) {
+            Ok(())
+        } else {
+            Err(WireError::InvalidJson)
+        }
     }
     fn string(&mut self) -> Result<String> {
         self.space();
@@ -118,7 +122,9 @@ impl Parser<'_> {
             match b {
                 b'"' => {
                     return Ok(serde_json::from_slice(
-                        self.input.get(start..self.pos).ok_or(WireError::InvalidJson)?,
+                        self.input
+                            .get(start..self.pos)
+                            .ok_or(WireError::InvalidJson)?,
                     )?);
                 }
                 b'\\' => {
@@ -176,22 +182,42 @@ impl Parser<'_> {
             }
             _ => {
                 let start = self.pos;
-                while self.peek().is_some_and(|b| !matches!(b, b' ' | b'\r' | b'\n' | b'\t' | b',' | b']' | b'}')) {
+                while self.peek().is_some_and(|b| {
+                    !matches!(b, b' ' | b'\r' | b'\n' | b'\t' | b',' | b']' | b'}')
+                }) {
                     self.pos += 1;
                 }
-                let raw = self.input.get(start..self.pos).ok_or(WireError::InvalidJson)?;
+                let raw = self
+                    .input
+                    .get(start..self.pos)
+                    .ok_or(WireError::InvalidJson)?;
                 match raw {
                     b"null" => Ok(Value::Null),
                     b"true" => Ok(Value::Bool(true)),
                     b"false" => Ok(Value::Bool(false)),
                     _ => {
                         let text = std::str::from_utf8(raw).map_err(|_| WireError::InvalidJson)?;
-                        let digits = text.strip_prefix('-').unwrap_or(text);
-                        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                        let starts_numeric = text
+                            .bytes()
+                            .next()
+                            .is_some_and(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+'));
+                        let looks_numeric = starts_numeric
+                            && text.bytes().all(|b| {
+                                b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E')
+                            });
+                        if !looks_numeric {
                             return Err(WireError::InvalidJson);
                         }
-                        let number = text.parse::<i64>().map_err(|_| WireError::CcjNumberOutOfBounds)?;
-                        if number.to_string() != text || !(-MAX_CCJ_SAFE_INT..=MAX_CCJ_SAFE_INT).contains(&number) {
+                        let digits = text.strip_prefix('-').unwrap_or(text);
+                        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(WireError::CcjNumberOutOfBounds);
+                        }
+                        let number = text
+                            .parse::<i64>()
+                            .map_err(|_| WireError::CcjNumberOutOfBounds)?;
+                        if number.to_string() != text
+                            || !(-MAX_CCJ_SAFE_INT..=MAX_CCJ_SAFE_INT).contains(&number)
+                        {
                             return Err(WireError::CcjNumberOutOfBounds);
                         }
                         Ok(Value::from(number))

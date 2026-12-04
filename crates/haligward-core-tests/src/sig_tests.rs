@@ -122,19 +122,25 @@ fn permissive_unsigned_paths() {
         false,
         false,
         false,
-        SigAlg::Unknown,
+        SigAlg::Unsigned,
         false,
         false,
         false,
     );
     assert_eq!(eval(i), Ok(()));
+    // ReservedPQ and Unknown ALWAYS fail closed even under Permissive + !require_signers!
+    for bad in [SigAlg::ReservedPq, SigAlg::Unknown] {
+        let mut supplied = i;
+        supplied.5 = bad;
+        assert_eq!(eval(supplied), Err(CoreError::SignerAlgUnsupported));
+    }
     let tag = (
         Posture::Permissive,
         true,
         false,
         false,
         false,
-        SigAlg::Unknown,
+        SigAlg::Unsigned,
         false,
         true,
         false,
@@ -146,7 +152,7 @@ fn permissive_unsigned_paths() {
         false,
         false,
         false,
-        SigAlg::Unknown,
+        SigAlg::Unsigned,
         false,
         true,
         true,

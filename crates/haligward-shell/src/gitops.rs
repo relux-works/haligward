@@ -101,13 +101,33 @@ fn git(repo: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, ProfileError> {
         Err(std::env::VarError::NotPresent) => Duration::from_secs(60),
         Err(_) => return Err(ProfileError::Invalid("git timeout configuration")),
     };
-    let child =
-        command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut guard = GitChild { child, live: true, readers: Vec::new() };
-    let stdout = guard.child.stdout.take().ok_or(ProfileError::Invalid("git stdout"))?;
-    let stderr = guard.child.stderr.take().ok_or(ProfileError::Invalid("git stderr"))?;
-    guard.readers.push(thread::spawn(move || bounded_pipe(stdout)));
-    guard.readers.push(thread::spawn(move || bounded_pipe(stderr)));
+    let child = command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut guard = GitChild {
+        child,
+        live: true,
+        readers: Vec::new(),
+    };
+    let stdout = guard
+        .child
+        .stdout
+        .take()
+        .ok_or(ProfileError::Invalid("git stdout"))?;
+    let stderr = guard
+        .child
+        .stderr
+        .take()
+        .ok_or(ProfileError::Invalid("git stderr"))?;
+    guard
+        .readers
+        .push(thread::spawn(move || bounded_pipe(stdout)));
+    guard
+        .readers
+        .push(thread::spawn(move || bounded_pipe(stderr)));
     let start = Instant::now();
     let status = loop {
         // Keep the child unreaped while descendants may still hold its pipes.
@@ -125,15 +145,23 @@ fn git(repo: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, ProfileError> {
     };
     let mut results = Vec::new();
     for reader in guard.readers.drain(..) {
-        results
-            .push(reader.join().map_err(|_| ProfileError::Invalid("git reader")).and_then(|result| result));
+        results.push(
+            reader
+                .join()
+                .map_err(|_| ProfileError::Invalid("git reader"))
+                .and_then(|result| result),
+        );
     }
     if !status.success() {
         return Err(ProfileError::Invalid("git command failed"));
     }
     let mut results = results.into_iter();
-    let stdout = results.next().ok_or(ProfileError::Invalid("git stdout"))??;
-    results.next().ok_or(ProfileError::Invalid("git stderr"))??;
+    let stdout = results
+        .next()
+        .ok_or(ProfileError::Invalid("git stdout"))??;
+    results
+        .next()
+        .ok_or(ProfileError::Invalid("git stderr"))??;
     Ok(stdout)
 }
 fn bounded_pipe(reader: impl Read) -> Result<Vec<u8>, ProfileError> {
@@ -151,7 +179,9 @@ fn text(bytes: Vec<u8>) -> Result<String, ProfileError> {
 }
 fn oid(value: &str) -> Result<(), ProfileError> {
     if [40, 64].contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         Ok(())
     } else {
@@ -166,24 +196,43 @@ pub fn is_local_source(raw: &str) -> bool {
 }
 pub fn local_cache_dir(home: &Path, raw: &str) -> Result<PathBuf, ProfileError> {
     let canonical = std::fs::canonicalize(raw)?;
-    let path = canonical.to_str().ok_or(ProfileError::Invalid("local git path"))?;
+    let path = canonical
+        .to_str()
+        .ok_or(ProfileError::Invalid("local git path"))?;
     Ok(home
         .join("local-repos")
-        .join(haligward_wire::json_ccj::sha256_hex(format!("local:{path}").as_bytes())))
+        .join(haligward_wire::json_ccj::sha256_hex(
+            format!("local:{path}").as_bytes(),
+        )))
 }
-pub fn verify_cached_origin(repo_dir: &Path, expected_canonical: &SourceId) -> Result<(), ProfileError> {
-    let source = text(git(Some(repo_dir), &["config", "--get", "haligward.sourceId"])?)?;
+pub fn verify_cached_origin(
+    repo_dir: &Path,
+    expected_canonical: &SourceId,
+) -> Result<(), ProfileError> {
+    let source = text(git(
+        Some(repo_dir),
+        &["config", "--get", "haligward.sourceId"],
+    )?)?;
     if SourceId::parse(&source)? != *expected_canonical {
         return Err(ProfileError::Invalid("cached source mismatch"));
     }
-    let origin = text(git(Some(repo_dir), &["config", "--get", "remote.origin.url"])?)?;
+    let origin = text(git(
+        Some(repo_dir),
+        &["config", "--get", "remote.origin.url"],
+    )?)?;
     if is_local_source(&origin) {
         let canonical = std::fs::canonicalize(&origin)?;
-        let local = text(git(Some(repo_dir), &["config", "--get", "haligward.localPath"])?)?;
+        let local = text(git(
+            Some(repo_dir),
+            &["config", "--get", "haligward.localPath"],
+        )?)?;
         if canonical != Path::new(&local) {
             return Err(ProfileError::Invalid("cached local origin mismatch"));
         }
-        let home = repo_dir.parent().and_then(Path::parent).ok_or(ProfileError::Invalid("cache parent"))?;
+        let home = repo_dir
+            .parent()
+            .and_then(Path::parent)
+            .ok_or(ProfileError::Invalid("cache parent"))?;
         if local_cache_dir(home, &local)? != repo_dir {
             return Err(ProfileError::Invalid("local cache namespace mismatch"));
         }
@@ -204,11 +253,21 @@ pub fn fetch_or_open_repo(
     canonical_id: &SourceId,
 ) -> Result<PathBuf, ProfileError> {
     let local = is_local_source(raw_url);
-    let home = cache_dir.parent().and_then(Path::parent).ok_or(ProfileError::Invalid("cache parent"))?;
-    let destination = if local { local_cache_dir(home, raw_url)? } else { cache_dir.to_owned() };
+    let home = cache_dir
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(ProfileError::Invalid("cache parent"))?;
+    let destination = if local {
+        local_cache_dir(home, raw_url)?
+    } else {
+        cache_dir.to_owned()
+    };
     let cache_dir = destination.as_path();
     let fetch_url = if local {
-        std::fs::canonicalize(raw_url)?.to_str().ok_or(ProfileError::Invalid("local git path"))?.to_owned()
+        std::fs::canonicalize(raw_url)?
+            .to_str()
+            .ok_or(ProfileError::Invalid("local git path"))?
+            .to_owned()
     } else {
         if SourceId::parse(raw_url)? != *canonical_id {
             return Err(ProfileError::Invalid("source identity mismatch"));
@@ -218,7 +277,10 @@ pub fn fetch_or_open_repo(
     crate::profiles::reject_symlinks(cache_dir)?;
     if cache_dir.try_exists()? {
         verify_cached_origin(cache_dir, canonical_id)?;
-        let origin = text(git(Some(cache_dir), &["config", "--get", "remote.origin.url"])?)?;
+        let origin = text(git(
+            Some(cache_dir),
+            &["config", "--get", "remote.origin.url"],
+        )?)?;
         if local && origin != fetch_url {
             return Err(ProfileError::Invalid("cached local origin mismatch"));
         }
@@ -238,7 +300,9 @@ pub fn fetch_or_open_repo(
             ],
         )?;
     } else {
-        let parent = cache_dir.parent().ok_or(ProfileError::Invalid("cache parent"))?;
+        let parent = cache_dir
+            .parent()
+            .ok_or(ProfileError::Invalid("cache parent"))?;
         crate::profiles::private_dir(parent)?;
         let stage = tempfile::tempdir_in(parent)?;
         let repo = stage.path().join("repo");
@@ -258,7 +322,10 @@ pub fn fetch_or_open_repo(
             destination,
         ]);
         git(None, &args)?;
-        git(Some(&repo), &["config", "haligward.sourceId", canonical_id.as_str()])?;
+        git(
+            Some(&repo),
+            &["config", "haligward.sourceId", canonical_id.as_str()],
+        )?;
         if local {
             git(Some(&repo), &["config", "haligward.localPath", &fetch_url])?;
         }
@@ -276,18 +343,28 @@ pub struct ResolvedGitRef {
     pub raw_object: Vec<u8>,
 }
 fn object_headers(raw: &[u8]) -> Result<&[u8], ProfileError> {
-    let end = raw.windows(2).position(|w| w == b"\n\n").ok_or(ProfileError::Invalid("git object headers"))?;
-    Ok(raw.split_at_checked(end).ok_or(ProfileError::Invalid("git object headers"))?.0)
+    let end = raw
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .ok_or(ProfileError::Invalid("git object headers"))?;
+    Ok(raw
+        .split_at_checked(end)
+        .ok_or(ProfileError::Invalid("git object headers"))?
+        .0)
 }
 fn tag_target<'a>(raw: &'a [u8], expected_tag: Option<&str>) -> Result<&'a str, ProfileError> {
     let mut headers = BTreeMap::new();
     for line in object_headers(raw)?.split(|b| *b == b'\n') {
         let (name, value) = line
             .split_at_checked(
-                line.iter().position(|b| *b == b' ').ok_or(ProfileError::Invalid("tag headers"))?,
+                line.iter()
+                    .position(|b| *b == b' ')
+                    .ok_or(ProfileError::Invalid("tag headers"))?,
             )
             .ok_or(ProfileError::Invalid("tag headers"))?;
-        let value = value.strip_prefix(b" ").ok_or(ProfileError::Invalid("tag headers"))?;
+        let value = value
+            .strip_prefix(b" ")
+            .ok_or(ProfileError::Invalid("tag headers"))?;
         if ![b"object".as_slice(), b"type", b"tag", b"tagger"].contains(&name)
             || value.is_empty()
             || headers.insert(name, value).is_some()
@@ -295,7 +372,9 @@ fn tag_target<'a>(raw: &'a [u8], expected_tag: Option<&str>) -> Result<&'a str, 
             return Err(ProfileError::Invalid("tag headers"));
         }
     }
-    let name = headers.get(b"tag".as_slice()).ok_or(ProfileError::Invalid("tag headers"))?;
+    let name = headers
+        .get(b"tag".as_slice())
+        .ok_or(ProfileError::Invalid("tag headers"))?;
     if let Some(expected) = expected_tag
         && *name != expected.as_bytes()
     {
@@ -304,9 +383,12 @@ fn tag_target<'a>(raw: &'a [u8], expected_tag: Option<&str>) -> Result<&'a str, 
     if headers.get(b"type".as_slice()).copied() != Some(b"commit".as_slice()) {
         return Err(ProfileError::Invalid("tag target type"));
     }
-    let target =
-        std::str::from_utf8(headers.get(b"object".as_slice()).ok_or(ProfileError::Invalid("tag headers"))?)
-            .map_err(|_| ProfileError::Invalid("tag target"))?;
+    let target = std::str::from_utf8(
+        headers
+            .get(b"object".as_slice())
+            .ok_or(ProfileError::Invalid("tag headers"))?,
+    )
+    .map_err(|_| ProfileError::Invalid("tag target"))?;
     oid(target)?;
     Ok(target)
 }
@@ -322,7 +404,10 @@ pub fn resolve_commit(repo_dir: &Path, ref_spec: &str) -> Result<ResolvedGitRef,
         oid(ref_spec)?;
         None
     };
-    let object = text(git(Some(repo_dir), &["rev-parse", "--verify", "--end-of-options", ref_spec])?)?;
+    let object = text(git(
+        Some(repo_dir),
+        &["rev-parse", "--verify", "--end-of-options", ref_spec],
+    )?)?;
     oid(&object)?;
     if !ref_spec.starts_with("refs/") && object != ref_spec {
         return Err(ProfileError::Invalid("abbreviated git object id refused"));
@@ -336,14 +421,25 @@ pub fn resolve_commit(repo_dir: &Path, ref_spec: &str) -> Result<ResolvedGitRef,
     }
     let commit = text(git(
         Some(repo_dir),
-        &["rev-parse", "--verify", "--end-of-options", &format!("{object}^{{commit}}")],
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{object}^{{commit}}"),
+        ],
     )?)?;
     oid(&commit)?;
     let raw_object = git(Some(repo_dir), &["cat-file", &kind, &object])?;
     if kind == "tag" {
         tag_target(&raw_object, expected_tag.as_deref())?;
     }
-    Ok(ResolvedGitRef { commit, object, is_tag: kind == "tag", expected_tag, raw_object })
+    Ok(ResolvedGitRef {
+        commit,
+        object,
+        is_tag: kind == "tag",
+        expected_tag,
+        raw_object,
+    })
 }
 pub fn verify_git_object_trust(
     repo_dir: &Path,
@@ -370,7 +466,9 @@ pub fn verify_git_object_trust(
     let signed = if resolved.is_tag {
         let target = tag_target(&raw, resolved.expected_tag.as_deref())?;
         binding = target == resolved.commit;
-        let has_signature = raw.windows(b"-----BEGIN ".len()).any(|w| w == b"-----BEGIN ");
+        let has_signature = raw
+            .windows(b"-----BEGIN ".len())
+            .any(|w| w == b"-----BEGIN ");
         if has_signature {
             Some(sshsig::extract_git_tag_signed_payload_and_target(&raw, target)?.0)
         } else {
@@ -382,15 +480,25 @@ pub fn verify_git_object_trust(
             .filter_map(|line| line.split(|b| *b == b' ').next())
             .filter(|name| *name == b"gpgsig" || *name == b"gpgsig-sha256")
             .collect();
-        let expected =
-            if resolved.object.len() == 40 { b"gpgsig".as_slice() } else { b"gpgsig-sha256".as_slice() };
-        if !signatures.is_empty() && (signatures.len() != 1 || signatures.first().copied() != Some(expected))
+        let expected = if resolved.object.len() == 40 {
+            b"gpgsig".as_slice()
+        } else {
+            b"gpgsig-sha256".as_slice()
+        };
+        if !signatures.is_empty()
+            && (signatures.len() != 1 || signatures.first().copied() != Some(expected))
         {
-            return Err(ProfileError::Invalid("git signature header does not match object format"));
+            return Err(ProfileError::Invalid(
+                "git signature header does not match object format",
+            ));
         }
-        if signatures.is_empty() { None } else { Some(sshsig::extract_git_commit_signed_payload(&raw)?) }
+        if signatures.is_empty() {
+            None
+        } else {
+            Some(sshsig::extract_git_commit_signed_payload(&raw)?)
+        }
     };
-    let mut algorithm = SigAlg::Unknown;
+    let mut algorithm = SigAlg::Unsigned;
     let mut authorized = false;
     let mut verified = false;
     if let Some(signed) = &signed {
@@ -401,8 +509,12 @@ pub fn verify_git_object_trust(
             SignerAlg::ReservedPq(_) => SigAlg::ReservedPq,
             SignerAlg::Unsupported(_) => SigAlg::Unknown,
         };
-        authorized = trusted_signers.iter().any(|key| key.blob() == signature.public_key.blob());
-        verified = signature.verify(&signed.payload, "git", trusted_signers).is_ok();
+        authorized = trusted_signers
+            .iter()
+            .any(|key| key.blob() == signature.public_key.blob());
+        verified = signature
+            .verify(&signed.payload, "git", trusted_signers)
+            .is_ok();
     }
     evaluate_source_trust(
         posture,
@@ -436,10 +548,15 @@ pub(crate) fn tree_files(
     for record in listing.split(|b| *b == 0).filter(|r| !r.is_empty()) {
         let (header, path) = record
             .split_at_checked(
-                record.iter().position(|b| *b == b'\t').ok_or(ProfileError::Invalid("tree entry"))?,
+                record
+                    .iter()
+                    .position(|b| *b == b'\t')
+                    .ok_or(ProfileError::Invalid("tree entry"))?,
             )
             .ok_or(ProfileError::Invalid("tree entry"))?;
-        let path = path.strip_prefix(b"\t").ok_or(ProfileError::Invalid("tree entry"))?;
+        let path = path
+            .strip_prefix(b"\t")
+            .ok_or(ProfileError::Invalid("tree entry"))?;
         let path = if subdir.is_empty() {
             path
         } else if let Some(path) = path.strip_prefix(prefix.as_bytes()) {
@@ -448,7 +565,8 @@ pub(crate) fn tree_files(
             continue;
         };
         let path = std::str::from_utf8(path).map_err(|_| ProfileError::Invalid("tree UTF-8"))?;
-        let header = std::str::from_utf8(header).map_err(|_| ProfileError::Invalid("tree header"))?;
+        let header =
+            std::str::from_utf8(header).map_err(|_| ProfileError::Invalid("tree header"))?;
         // Directory prefixes also collide: A/x and a/y cannot share a safe tree.
         let mut prefix = String::new();
         for part in path.split('/') {
@@ -457,8 +575,13 @@ pub(crate) fn tree_files(
             }
             prefix.push_str(part);
             let lower = prefix.to_lowercase();
-            if folded.get(&lower).is_some_and(|original| original != &prefix) {
-                return Err(ProfileError::Invalid("git tree case-fold collision refused"));
+            if folded
+                .get(&lower)
+                .is_some_and(|original| original != &prefix)
+            {
+                return Err(ProfileError::Invalid(
+                    "git tree case-fold collision refused",
+                ));
             }
             folded.insert(lower, prefix.clone());
         }
@@ -482,7 +605,9 @@ pub(crate) fn tree_files(
         }
         oid(object)?;
         let bytes = git(Some(repo), &["cat-file", "blob", object])?;
-        total = total.checked_add(bytes.len()).ok_or(ProfileError::Invalid("tree budget"))?;
+        total = total
+            .checked_add(bytes.len())
+            .ok_or(ProfileError::Invalid("tree budget"))?;
         if total > OUTPUT_LIMIT as usize || files.len() >= 16384 {
             return Err(ProfileError::Invalid("tree budget"));
         }
@@ -495,5 +620,8 @@ pub fn extract_tree_files(
     commit: &str,
     subdir: &str,
 ) -> Result<BTreeMap<RepoRelPath, Vec<u8>>, ProfileError> {
-    Ok(tree_files(repo_dir, commit, subdir)?.into_iter().map(|(path, (bytes, _))| (path, bytes)).collect())
+    Ok(tree_files(repo_dir, commit, subdir)?
+        .into_iter()
+        .map(|(path, (bytes, _))| (path, bytes))
+        .collect())
 }

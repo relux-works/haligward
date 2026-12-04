@@ -89,6 +89,7 @@ pub enum SigAlg {
     SkSshEd25519,
     ReservedPq,
     ClassicalWeak,
+    Unsigned,
     Unknown,
 }
 
@@ -208,7 +209,8 @@ pub enum CoreError {
 
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
-pub struct Verdict {
-    pub kind: VerdictKind,
-    pub code: u16,
+pub enum Verdict {
+    Admit,
+    Refuse(u16),
+    Close(u16),
 }

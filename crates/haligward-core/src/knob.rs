@@ -7,17 +7,17 @@ use crate::types::{
     SCHEMA_V11, SCHEMA_V12,
 };
 
-/// Minimum machine-config schema that can carry a knob.
+/// Minimum machine-config schema that can carry a knob (`SPEC-011`, `SPEC-022`).
 ///
-/// `v1` top-level fields, `v2` environments knobs, `v5` credential store,
-/// runtimes and providers, `v11` startup verification carrier.
+/// `v1` allowed sources, `v2` environments & security posture, `v5` credential
+/// store & runtimes, `v11` startup verification carrier, `v12` provider registry.
 pub fn knob_min_schema(kind: KnobKind) -> u16 {
     match kind {
-        KnobKind::CurrentProfile => SCHEMA_V1,
-        KnobKind::SourceSignersAll
+        KnobKind::AllowedSources => SCHEMA_V1,
+        KnobKind::CurrentProfile
+        | KnobKind::SourceSignersAll
         | KnobKind::SourceSignersFor
         | KnobKind::RequireSourceSigners
-        | KnobKind::AllowedSources
         | KnobKind::SecurityPosture
         | KnobKind::McpPackageAllowlist
         | KnobKind::PassableEnvNames
@@ -28,9 +28,9 @@ pub fn knob_min_schema(kind: KnobKind) -> u16 {
         | KnobKind::NativeHomeFor => SCHEMA_V2,
         KnobKind::CredentialStoreDefault
         | KnobKind::CredentialStoreProfile
-        | KnobKind::ProviderRoleEntry
         | KnobKind::RuntimeEntry => SCHEMA_V5,
         KnobKind::StartupVerification => SCHEMA_V11,
+        KnobKind::ProviderRoleEntry => SCHEMA_V12,
     }
 }
 

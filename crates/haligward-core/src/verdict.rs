@@ -17,18 +17,32 @@ pub fn verdict_rank(kind: VerdictKind) -> u8 {
     }
 }
 
-/// The canonical `Admit` verdict (identity of `combine_verdict`).
-pub fn verdict_admit() -> Verdict {
-    Verdict {
-        kind: VerdictKind::Admit,
-        code: VERDICT_ADMIT_CODE,
+/// Extracts the lattice kind of a verdict.
+pub fn verdict_kind(v: Verdict) -> VerdictKind {
+    match v {
+        Verdict::Admit => VerdictKind::Admit,
+        Verdict::Refuse(_) => VerdictKind::Refuse,
+        Verdict::Close(_) => VerdictKind::Close,
     }
+}
+
+/// Extracts the wire code of a verdict (`VERDICT_ADMIT_CODE` for `Admit`).
+pub fn verdict_code(v: Verdict) -> u16 {
+    match v {
+        Verdict::Admit => VERDICT_ADMIT_CODE,
+        Verdict::Refuse(code) | Verdict::Close(code) => code,
+    }
+}
+
+/// The canonical `Admit` verdict (unconditional two-sided identity of `combine_verdict`).
+pub fn verdict_admit() -> Verdict {
+    Verdict::Admit
 }
 
 /// Combines two verdicts: the operand with the strictly higher rank wins; on
 /// equal rank the left operand is kept.
 pub fn combine_verdict(a: Verdict, b: Verdict) -> Verdict {
-    if verdict_rank(b.kind) > verdict_rank(a.kind) {
+    if verdict_rank(verdict_kind(b)) > verdict_rank(verdict_kind(a)) {
         b
     } else {
         a
@@ -37,7 +51,7 @@ pub fn combine_verdict(a: Verdict, b: Verdict) -> Verdict {
 
 /// Only an `Admit` verdict may lead to a side effect.
 pub fn verdict_permits_effect(v: Verdict) -> bool {
-    matches!(v.kind, VerdictKind::Admit)
+    matches!(v, Verdict::Admit)
 }
 
 /// Closed classification of every error code into `Refuse` or `Close`
@@ -106,9 +120,11 @@ pub fn core_error_code(e: CoreError) -> u16 {
 
 /// Maps an error to its non-admitting verdict.
 pub fn verdict_from_error(e: CoreError) -> Verdict {
-    Verdict {
-        kind: core_error_verdict_kind(e),
-        code: core_error_code(e),
+    let code = core_error_code(e);
+    match core_error_verdict_kind(e) {
+        VerdictKind::Admit => Verdict::Admit,
+        VerdictKind::Refuse => Verdict::Refuse(code),
+        VerdictKind::Close => Verdict::Close(code),
     }
 }
 

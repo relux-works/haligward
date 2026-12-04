@@ -185,6 +185,33 @@ proptest! {
         prop_assert_eq!(recover_publication(recover_publication(p)), recover_publication(p));
     }
 
+    // Claim: staged publication witness requires admission and preimage match,
+    // and commits iff physical preimage recheck passes.
+    #[test]
+    fn staged_publication_witness_requires_admission_and_recheck(
+        admitted in any::<bool>(), pre1 in any::<bool>(), pre2 in any::<bool>(),
+    ) {
+        match begin_staged_publication(admitted, pre1) {
+            Ok(tok) => {
+                prop_assert!(admitted && pre1);
+                let c = commit_staged_publication(tok, pre2);
+                if pre2 {
+                    prop_assert_eq!(c, Ok(PublicationPhase::Committed));
+                } else {
+                    prop_assert_eq!(c, Err(CoreError::PublicationPreimageMismatch));
+                }
+            }
+            Err(e) => {
+                prop_assert!(!admitted || !pre1);
+                if !admitted {
+                    prop_assert_eq!(e, CoreError::PublicationNotAdmitted);
+                } else {
+                    prop_assert_eq!(e, CoreError::PublicationPreimageMismatch);
+                }
+            }
+        }
+    }
+
     // Claim: timeout validity agrees with the 1..=300 oracle on all u32.
     #[test]
     fn provider_timeout_oracle(s in any::<u32>()) {

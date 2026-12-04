@@ -20,11 +20,12 @@ pub const HARNESSES: [Harness; 4] = [
     Harness::KimiCode,
 ];
 
-pub const SIG_ALGS: [SigAlg; 5] = [
+pub const SIG_ALGS: [SigAlg; 6] = [
     SigAlg::SshEd25519,
     SigAlg::SkSshEd25519,
     SigAlg::ReservedPq,
     SigAlg::ClassicalWeak,
+    SigAlg::Unsigned,
     SigAlg::Unknown,
 ];
 
@@ -229,15 +230,11 @@ pub fn any_verdict_kind() -> impl Strategy<Value = VerdictKind> {
     ])
 }
 
-/// Any verdict, including non-canonical `Admit` codes.
+/// Any verdict; non-canonical `Admit` codes are unrepresentable by construction.
 pub fn any_verdict() -> impl Strategy<Value = Verdict> {
-    (any_verdict_kind(), any::<u16>()).prop_map(|(kind, code)| Verdict { kind, code })
-}
-
-/// Verdicts produced by the core constructors only.
-pub fn any_canonical_verdict() -> impl Strategy<Value = Verdict> {
-    prop_oneof![
-        Just(verdict_admit()),
-        any_error().prop_map(verdict_from_error)
-    ]
+    (any_verdict_kind(), any::<u16>()).prop_map(|(kind, code)| match kind {
+        VerdictKind::Admit => Verdict::Admit,
+        VerdictKind::Close => Verdict::Close(code),
+        VerdictKind::Refuse => Verdict::Refuse(code),
+    })
 }

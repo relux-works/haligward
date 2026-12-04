@@ -3,7 +3,9 @@ use crate::{
     Result,
     fs_safe::{self, Observation},
 };
-use haligward_core::{CoreError, Harness, KnobKind, Posture, ProfileSelKind, ProviderRole, knob, policy};
+use haligward_core::{
+    CoreError, Harness, KnobKind, Posture, ProfileSelKind, ProviderRole, knob, policy,
+};
 use haligward_wire::{
     WireError,
     config::{MachineConfig, SystemConfig},
@@ -136,7 +138,10 @@ pub struct EditOutcome {
     pub source_path: PathBuf,
 }
 impl Serialize for EditOutcome {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         let path = self
             .source_path
             .to_str()
@@ -202,7 +207,11 @@ fn put(raw: &mut Value, path: &[String], value: Option<Value>) -> Result<()> {
             obj.remove(key);
         }
     } else if value.is_some() {
-        put(obj.entry(key.clone()).or_insert_with(|| json!({})), rest, value)?;
+        put(
+            obj.entry(key.clone()).or_insert_with(|| json!({})),
+            rest,
+            value,
+        )?;
     } else if let Some(child) = obj.get_mut(key) {
         put(child, rest, None)?;
     }
@@ -255,7 +264,11 @@ fn merged(user: &Value, system: &Value, locks: &[String]) -> Result<MachineConfi
         put(&mut raw, &path, at(system, &path).cloned())?;
     }
     let version = schema(user)?.max(if present { schema(system)? } else { 1 });
-    put(&mut raw, &segments(&["schema_version"]), Some(json!(version)))?;
+    put(
+        &mut raw,
+        &segments(&["schema_version"]),
+        Some(json!(version)),
+    )?;
     if version >= 2 {
         put(
             &mut raw,
@@ -299,7 +312,8 @@ impl ConfigStore {
         let mut preimages = BTreeMap::new();
         let mut source_path = None;
         let skills = self.paths.home_dir.join(".haligward/skills");
-        let mut user_raw = json!({"schema_version":1,"skills_root":path_text(&skills)?,"projects":{}});
+        let mut user_raw =
+            json!({"schema_version":1,"skills_root":path_text(&skills)?,"projects":{}});
         for path in self.paths.read_paths() {
             path_text(&path)?;
             match fs_safe::read_state_observation(&path) {
@@ -332,11 +346,19 @@ impl ConfigStore {
                     {
                         return Err(CoreError::PolicyPathUntrusted.into());
                     }
-                    policy::system_policy_gate(haligward_core::ObservationKind::Absent, false, false)?;
+                    policy::system_policy_gate(
+                        haligward_core::ObservationKind::Absent,
+                        false,
+                        false,
+                    )?;
                     (json!({}), None)
                 }
                 Err(_) => {
-                    policy::system_policy_gate(haligward_core::ObservationKind::Unavailable, false, false)?;
+                    policy::system_policy_gate(
+                        haligward_core::ObservationKind::Unavailable,
+                        false,
+                        false,
+                    )?;
                     return Err(CoreError::PolicyPathUntrusted.into());
                 }
                 Ok(meta) => {
@@ -349,7 +371,8 @@ impl ConfigStore {
                     let Observation::Present(bytes) = fs_safe::read_state_observation(path) else {
                         return Err(CoreError::PolicyPathUntrusted.into());
                     };
-                    let after = fs::symlink_metadata(path).map_err(|_| CoreError::PolicyPathUntrusted)?;
+                    let after =
+                        fs::symlink_metadata(path).map_err(|_| CoreError::PolicyPathUntrusted)?;
                     policy::system_policy_gate(
                         haligward_core::ObservationKind::Present,
                         after.uid() == 0 && after.ino() == meta.ino() && after.dev() == meta.dev(),
@@ -412,25 +435,12 @@ impl ConfigStore {
             .pop()
             .ok_or_else(|| WireError::InvalidKnobValue.into())
     }
-    /// Validate a complete chain against one snapshot, then publish its final candidate once.
-    pub(crate) fn apply_edits(&self, edits: &[(ConfigOp, bool, bool)]) -> Result<Vec<EditOutcome>> {
-        let loaded = self.load_effective()?;
-        let destination = loaded
-            .source_path
-            .clone()
-            .unwrap_or_else(|| self.paths.write_path());
-        path_text(&destination)?;
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let managed = self.paths.managed_parent(parent);
-        fs_safe::check_config_parent(parent, managed)?;
-        let dry_run = edits.first().is_none_or(|(_, dry, _)| *dry);
-        // A batch has one publication boundary; mixing preview and durable statements is ambiguous.
-        if edits.iter().any(|(_, dry, _)| *dry != dry_run) {
-            return Err(WireError::InvalidKnobValue.into());
-        }
+    fn evaluate_chain(
+        loaded: &LoadedConfig,
+        destination: &Path,
+        edits: &[(ConfigOp, bool, bool)],
+        dry_run: bool,
+    ) -> Result<Vec<EditOutcome>> {
         let mut state = loaded.clone();
         let mut outcomes = Vec::new();
         for (op, _, confirm) in edits {
@@ -445,28 +455,75 @@ impl ConfigStore {
             outcomes.push(EditOutcome {
                 user_raw,
                 effective,
-                source_path: destination.clone(),
+                source_path: destination.to_path_buf(),
             });
-        }
-        if !dry_run && let Some(outcome) = outcomes.last() {
-            if managed {
-                fs_safe::ensure_private_dir(parent)?;
-            }
-            fs_safe::check_config_parent(parent, false)?;
-            self.commit_candidate(&loaded, outcome)?;
         }
         Ok(outcomes)
     }
-    fn commit_candidate(&self, loaded: &LoadedConfig, outcome: &EditOutcome) -> Result<()> {
-        let mut lock_path = outcome.source_path.as_os_str().to_os_string();
+    /// Validate a complete chain against one snapshot, then publish its final candidate once.
+    pub(crate) fn apply_edits(&self, edits: &[(ConfigOp, bool, bool)]) -> Result<Vec<EditOutcome>> {
+        let dry_run = edits.first().is_none_or(|(_, dry, _)| *dry);
+        // A batch has one publication boundary; mixing preview and durable statements is ambiguous.
+        if edits.iter().any(|(_, dry, _)| *dry != dry_run) {
+            return Err(WireError::InvalidKnobValue.into());
+        }
+        let initial = self.load_effective()?;
+        let destination = initial
+            .source_path
+            .clone()
+            .unwrap_or_else(|| self.paths.write_path());
+        path_text(&destination)?;
+        let parent = destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let managed = self.paths.managed_parent(parent);
+        fs_safe::check_config_parent(parent, managed)?;
+        // Pre-validate before creating any managed directory or lock file so refused edits have zero side effects.
+        let initial_outcomes = Self::evaluate_chain(&initial, &destination, edits, dry_run)?;
+        if dry_run || initial_outcomes.is_empty() {
+            return Ok(initial_outcomes);
+        }
+        if managed {
+            fs_safe::ensure_private_dir(parent)?;
+        }
+        fs_safe::check_config_parent(parent, false)?;
+        let mut lock_path = destination.as_os_str().to_os_string();
         lock_path.push(".lock");
         let _lock = fs_safe::acquire_lock_file(Path::new(&lock_path))?;
+        let (loaded, outcomes) = if self.verify_preimages(&initial).is_ok() {
+            (initial, initial_outcomes)
+        } else {
+            let fresh = self.load_effective()?;
+            let fresh_dest = fresh
+                .source_path
+                .clone()
+                .unwrap_or_else(|| self.paths.write_path());
+            if fresh_dest != destination {
+                return Err(CoreError::ConfigPreimageChanged.into());
+            }
+            let fresh_outcomes = Self::evaluate_chain(&fresh, &destination, edits, false)?;
+            (fresh, fresh_outcomes)
+        };
+        if let Some(outcome) = outcomes.last() {
+            self.commit_candidate_locked(&loaded, outcome)?;
+        }
+        Ok(outcomes)
+    }
+    fn commit_candidate_locked(&self, loaded: &LoadedConfig, outcome: &EditOutcome) -> Result<()> {
         let bytes = json_ccj::canonical(&outcome.user_raw)?;
         self.verify_preimages(loaded)?;
         if outcome.user_raw == loaded.user_raw {
             return Ok(());
         }
         fs_safe::atomic_write_file(&outcome.source_path, &bytes, 0o600)
+    }
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn commit_candidate(&self, loaded: &LoadedConfig, outcome: &EditOutcome) -> Result<()> {
+        let mut lock_path = outcome.source_path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        let _lock = fs_safe::acquire_lock_file(Path::new(&lock_path))?;
+        self.commit_candidate_locked(loaded, outcome)
     }
     pub fn show_env_configured(&self, address: Option<&KnobAddress>) -> Result<Value> {
         let loaded = self.load_effective()?;
@@ -508,14 +565,21 @@ impl ConfigStore {
             .system_paths()
             .into_iter()
             .find(|p| loaded.preimage_sha256.get(p).is_some_and(Option::is_some))
-            .unwrap_or_else(|| self.paths.system_paths().into_iter().next().unwrap_or_default());
+            .unwrap_or_else(|| {
+                self.paths
+                    .system_paths()
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            });
         Ok(
             json!({"path":path_text(&destination)?,"source_path":loaded.source_path.as_deref().map(path_text).transpose()?,"exists":loaded.source_path.is_some(),"schema_version":loaded.effective.0.schema_version(),"security_posture":match loaded.posture() { Posture::Hardened => "hardened", Posture::Permissive => "permissive" },"system_config_path":path_text(&system)?,"locked_keys":loaded.system_locks}),
         )
     }
 }
 pub(crate) fn path_text(path: &Path) -> Result<&str> {
-    path.to_str().ok_or_else(|| CoreError::ConfigUnavailable.into())
+    path.to_str()
+        .ok_or_else(|| CoreError::ConfigUnavailable.into())
 }
 pub(crate) fn redact(mut value: Value) -> Value {
     if let Some(map) = value.as_object_mut() {
@@ -574,7 +638,9 @@ fn requires_confirmation(loaded: &LoadedConfig, op: &ConfigOp) -> Result<bool> {
                     .and_then(Value::as_array)
                     .is_some_and(|old| old.iter().any(|s| !new.contains(s)))
         }
-        KnobAddress::Provider { .. } => value.get("enabled").and_then(Value::as_bool) == Some(false),
+        KnobAddress::Provider { .. } => {
+            value.get("enabled").and_then(Value::as_bool) == Some(false)
+        }
         _ => false,
     })
 }
@@ -651,14 +717,20 @@ pub const TOP_KEYS: &[&str] = &[
 fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value> {
     let mut raw = loaded.user_raw.clone();
     let runtime_store_written = match &op {
-        ConfigOp::SetRuntime { credential_store, .. } => credential_store.is_some(),
-        ConfigOp::SetEnv(KnobAddress::Runtime { .. }, KnobValue::Runtime(value)) => value.get("credential_store").is_some(),
+        ConfigOp::SetRuntime {
+            credential_store, ..
+        } => credential_store.is_some(),
+        ConfigOp::SetEnv(KnobAddress::Runtime { .. }, KnobValue::Runtime(value)) => {
+            value.get("credential_store").is_some()
+        }
         _ => false,
     };
     let (address, mut value) = match op {
         ConfigOp::SetEnv(a, v) => (a, Some(knob_value(v)?)),
         ConfigOp::UnsetEnv(a) => (a, None),
-        ConfigOp::SetSourceSigners(source, v) => (KnobAddress::SourceSignersFor { source }, Some(v)),
+        ConfigOp::SetSourceSigners(source, v) => {
+            (KnobAddress::SourceSignersFor { source }, Some(v))
+        }
         ConfigOp::UnsetSourceSigner(source) => (KnobAddress::SourceSignersFor { source }, None),
         ConfigOp::SetCredentialStore(p, h, v) => (credential_address(p, h), Some(json!(v))),
         ConfigOp::UnsetCredentialStore(p, h) => (credential_address(p, h), None),
@@ -686,13 +758,15 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
             (a, Some(entry))
         }
         ConfigOp::UnsetRuntime(harness) => (KnobAddress::Runtime { harness }, None),
-        ConfigOp::SetProvider(role, entry) => {
-            (KnobAddress::Provider { role }, Some(serde_json::to_value(entry)?))
-        }
+        ConfigOp::SetProvider(role, entry) => (
+            KnobAddress::Provider { role },
+            Some(serde_json::to_value(entry)?),
+        ),
         ConfigOp::UnsetProvider(role) => (KnobAddress::Provider { role }, None),
-        ConfigOp::SetStartupVerification(level) => {
-            (KnobAddress::StartupVerification, Some(json!({"level":level})))
-        }
+        ConfigOp::SetStartupVerification(level) => (
+            KnobAddress::StartupVerification,
+            Some(json!({"level":level})),
+        ),
         ConfigOp::UseProfile(profile) => {
             ProfileId::parse(&profile)?;
             (KnobAddress::CurrentProfile, Some(json!(profile)))
@@ -720,7 +794,10 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
     }
     knob::validate_knob_edit(kind(&address), schema(&raw)?, locked, dry_run)?;
     let explicit_store = if runtime_store_written {
-        value.as_ref().and_then(|v| v.get("credential_store")).cloned()
+        value
+            .as_ref()
+            .and_then(|v| v.get("credential_store"))
+            .cloned()
     } else {
         None
     };
@@ -740,7 +817,11 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
     }
     if value.is_some() && at(&raw, &path) != value.as_ref() {
         let promoted = schema(&raw)?.max(address.min_schema());
-        put(&mut raw, &segments(&["schema_version"]), Some(json!(promoted)))?;
+        put(
+            &mut raw,
+            &segments(&["schema_version"]),
+            Some(json!(promoted)),
+        )?;
     }
     put(&mut raw, &path, value.clone())?;
     // The environment default is authoritative; synchronize its compatibility runtime mirror
@@ -837,7 +918,9 @@ mod tests {
             false,
         )?;
         assert_eq!(
-            result.user_raw.pointer("/runtimes/claude_code/credential_store"),
+            result
+                .user_raw
+                .pointer("/runtimes/claude_code/credential_store"),
             Some(&json!("keychain"))
         );
         let result = store.apply_edit(ConfigOp::UnsetRuntime(Harness::ClaudeCode), false)?;
@@ -848,7 +931,13 @@ mod tests {
             Some(&json!("keychain"))
         );
         assert!(!store.paths.home_dir.join(".haligward").exists());
-        assert!(store.paths.home_dir.join(".archon/config.json.lock").is_file());
+        assert!(
+            store
+                .paths
+                .home_dir
+                .join(".archon/config.json.lock")
+                .is_file()
+        );
         Ok(())
     }
     #[test]
@@ -856,16 +945,33 @@ mod tests {
         let user = base();
         let system = json!({"schema_version":7,"environments":{"credential_store":{"*":{"claude_code":"keychain"}}}});
         let loaded = LoadedConfig {
-            effective: merged(&user, &system, &[])?, user_raw: user, system_raw: system,
+            effective: merged(&user, &system, &[])?,
+            user_raw: user,
+            system_raw: system,
             system_locks: vec!["environments.credential_store".into()],
-            preimage_sha256: BTreeMap::new(), source_path: None,
+            preimage_sha256: BTreeMap::new(),
+            source_path: None,
         };
         for op in [
-            ConfigOp::SetRuntime { harness: Harness::ClaudeCode, enabled: Some(false), binary: None, credential_store: None, notes: None },
-            ConfigOp::SetEnv(KnobAddress::Runtime { harness: Harness::ClaudeCode }, KnobValue::Runtime(json!({"enabled":false}))),
+            ConfigOp::SetRuntime {
+                harness: Harness::ClaudeCode,
+                enabled: Some(false),
+                binary: None,
+                credential_store: None,
+                notes: None,
+            },
+            ConfigOp::SetEnv(
+                KnobAddress::Runtime {
+                    harness: Harness::ClaudeCode,
+                },
+                KnobValue::Runtime(json!({"enabled":false})),
+            ),
         ] {
             let raw = candidate(&loaded, op, true)?;
-            assert_eq!(raw.pointer("/runtimes/claude_code/credential_store"), Some(&json!("keychain")));
+            assert_eq!(
+                raw.pointer("/runtimes/claude_code/credential_store"),
+                Some(&json!("keychain"))
+            );
             assert!(raw.pointer("/environments/credential_store").is_none());
         }
         Ok(())
@@ -891,14 +997,22 @@ mod tests {
         assert_eq!(fs::metadata(temp.path())?.mode() & 0o777, 0o750);
         fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o777))?;
         for dry in [true, false] {
-            assert!(store.apply_edit(ConfigOp::UseProfile("x".into()), dry).is_err());
+            assert!(
+                store
+                    .apply_edit(ConfigOp::UseProfile("x".into()), dry)
+                    .is_err()
+            );
         }
         fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700))?;
         let managed = temp.path().join(".curator");
         store.paths.config_path = None;
         fs::set_permissions(&managed, fs::Permissions::from_mode(0o777))?;
         for dry in [true, false] {
-            assert!(store.apply_edit(ConfigOp::UseProfile("x".into()), dry).is_err());
+            assert!(
+                store
+                    .apply_edit(ConfigOp::UseProfile("x".into()), dry)
+                    .is_err()
+            );
         }
         assert_eq!(fs::metadata(&managed)?.mode() & 0o777, 0o777);
         Ok(())
@@ -938,7 +1052,8 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn every_agent_surface_redacts_provider_values_and_confirmation_covers_replacement() -> Result<()> {
+    fn every_agent_surface_redacts_provider_values_and_confirmation_covers_replacement()
+    -> Result<()> {
         use crate::agentapi::{AgentApi, ApiOptions};
         let (_temp, store) = fixture(base(), ".haligward")?;
         let api = AgentApi::new(store.clone());
@@ -983,7 +1098,10 @@ mod tests {
     }
     #[test]
     fn sidecar_lock_rechecks_preimage_in_subprocess() -> Result<()> {
-        use std::{process::{Command, Stdio}, time::{Duration, Instant}};
+        use std::{
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
         if let Some(home) = std::env::var_os("HALIGWARD_TEST_LOCK_HOME") {
             let mut paths = ConfigPaths::new(home, None);
             paths.system_config_path = paths.home_dir.join("system.json");
@@ -992,11 +1110,14 @@ mod tests {
             let raw = candidate(&loaded, ConfigOp::UseProfile("blocked".into()), false)?;
             let outcome = EditOutcome {
                 effective: merged(&raw, &loaded.system_raw, &loaded.system_locks)?,
-                user_raw: raw, source_path: store.paths.write_path(),
+                user_raw: raw,
+                source_path: store.paths.write_path(),
             };
             fs::write(store.paths.home_dir.join("snapshot-ready"), b"ready")?;
-            assert!(matches!(store.commit_candidate(&loaded, &outcome),
-                Err(crate::ShellError::Core(CoreError::ConfigPreimageChanged))));
+            assert!(matches!(
+                store.commit_candidate(&loaded, &outcome),
+                Err(crate::ShellError::Core(CoreError::ConfigPreimageChanged))
+            ));
             return Ok(());
         }
         let (temp, store) = fixture(base(), ".haligward")?;
@@ -1004,24 +1125,45 @@ mod tests {
         let lock = fs_safe::acquire_lock_file(&lock_path)?;
         let mut command = Command::new(std::env::current_exe()?);
         for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
-            for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG"] { command.env_remove(format!("{prefix}_{suffix}")); }
+            for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG"] {
+                command.env_remove(format!("{prefix}_{suffix}"));
+            }
         }
-        let mut child = command.args(["--exact", "config_store::tests::sidecar_lock_rechecks_preimage_in_subprocess", "--nocapture"])
-            .env("HALIGWARD_TEST_LOCK_HOME", temp.path()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut child = command
+            .args([
+                "--exact",
+                "config_store::tests::sidecar_lock_rechecks_preimage_in_subprocess",
+                "--nocapture",
+            ])
+            .env("HALIGWARD_TEST_LOCK_HOME", temp.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
         let started = Instant::now();
-        while !temp.path().join("snapshot-ready").exists() && started.elapsed() < Duration::from_secs(15) {
+        while !temp.path().join("snapshot-ready").exists()
+            && started.elapsed() < Duration::from_secs(15)
+        {
             assert!(child.try_wait()?.is_none());
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(temp.path().join("snapshot-ready").exists());
         assert!(child.try_wait()?.is_none());
         let mut changed = base();
-        put(&mut changed, &segments(&["preferred_locale"]), Some(json!("en")))?;
+        put(
+            &mut changed,
+            &segments(&["preferred_locale"]),
+            Some(json!("en")),
+        )?;
         let bytes = json_ccj::canonical(&changed)?;
         fs::write(store.paths.write_path(), &bytes)?;
         drop(lock);
         let output = child.wait_with_output()?;
-        assert!(output.status.success(), "{} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert_eq!(fs::read(store.paths.write_path())?, bytes);
         assert_eq!(fs::metadata(lock_path)?.mode() & 0o777, 0o600);
         Ok(())
@@ -1057,9 +1199,14 @@ mod tests {
         let locks = vec!["security_posture".into()];
         let effective = merged(&user, &system, &locks)?;
         assert_eq!(effective.raw().get("schema_version"), Some(&json!(12)));
-        assert_eq!(effective.raw().get("security_posture"), Some(&json!("hardened")));
         assert_eq!(
-            effective.raw().pointer("/environments/require_source_signers"),
+            effective.raw().get("security_posture"),
+            Some(&json!("hardened"))
+        );
+        assert_eq!(
+            effective
+                .raw()
+                .pointer("/environments/require_source_signers"),
             Some(&json!(true))
         );
         let loaded = LoadedConfig {

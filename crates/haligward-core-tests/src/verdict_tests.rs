@@ -3,10 +3,7 @@ use haligward_core::*;
 use proptest::prelude::*;
 
 fn close(e: CoreError) -> Verdict {
-    Verdict {
-        kind: VerdictKind::Close,
-        code: core_error_code(e),
-    }
+    Verdict::Close(core_error_code(e))
 }
 
 // Claim: ALL_ERRORS lists every CoreError variant exactly once (the exhaustive
@@ -84,9 +81,8 @@ fn rank_order() {
 #[test]
 fn only_admit_permits_effect() {
     assert!(verdict_permits_effect(verdict_admit()));
-    for kind in [VerdictKind::Close, VerdictKind::Refuse] {
-        assert!(!verdict_permits_effect(Verdict { kind, code: 0 }));
-    }
+    assert!(!verdict_permits_effect(Verdict::Close(0)));
+    assert!(!verdict_permits_effect(Verdict::Refuse(0)));
 }
 
 // Claim: Ok maps to the canonical admit; Err maps to the error's own verdict.
@@ -144,9 +140,9 @@ proptest! {
     // Claim: Refuse absorbs any right or left operand.
     #[test]
     fn refuse_absorbs(e in any_error(), v in any_verdict()) {
-        let r = Verdict { kind: VerdictKind::Refuse, code: core_error_code(e) };
-        prop_assert_eq!(combine_verdict(r, v).kind, VerdictKind::Refuse);
-        prop_assert_eq!(combine_verdict(v, r).kind, VerdictKind::Refuse);
+        let r = Verdict::Refuse(core_error_code(e));
+        prop_assert_eq!(verdict_kind(combine_verdict(r, v)), VerdictKind::Refuse);
+        prop_assert_eq!(verdict_kind(combine_verdict(v, r)), VerdictKind::Refuse);
     }
 
     // Claim: Close dominates Admit on both sides, and combining with Close
@@ -154,17 +150,17 @@ proptest! {
     #[test]
     fn close_never_becomes_admit(v in any_verdict()) {
         let c = close(CoreError::EvidenceUnavailable);
-        prop_assert_ne!(combine_verdict(c, v).kind, VerdictKind::Admit);
-        prop_assert_ne!(combine_verdict(v, c).kind, VerdictKind::Admit);
-        if v.kind == VerdictKind::Admit {
+        prop_assert_ne!(verdict_kind(combine_verdict(c, v)), VerdictKind::Admit);
+        prop_assert_ne!(verdict_kind(combine_verdict(v, c)), VerdictKind::Admit);
+        if verdict_kind(v) == VerdictKind::Admit {
             prop_assert_eq!(combine_verdict(c, v), c);
             prop_assert_eq!(combine_verdict(v, c), c);
         }
     }
 
-    // Claim: the canonical Admit is a two-sided identity on canonical verdicts.
+    // Claim: Admit is an unconditional two-sided identity on ALL verdicts.
     #[test]
-    fn admit_is_identity(v in any_canonical_verdict()) {
+    fn admit_is_identity(v in any_verdict()) {
         prop_assert_eq!(combine_verdict(verdict_admit(), v), v);
         prop_assert_eq!(combine_verdict(v, verdict_admit()), v);
     }
@@ -183,11 +179,11 @@ proptest! {
     #[test]
     fn combine_kind_is_max(a in any_verdict(), b in any_verdict()) {
         let ab = combine_verdict(a, b);
-        prop_assert_eq!(ab.kind, combine_verdict(b, a).kind);
+        prop_assert_eq!(verdict_kind(ab), verdict_kind(combine_verdict(b, a)));
         prop_assert_eq!(combine_verdict(a, a), a);
         prop_assert_eq!(
-            verdict_rank(ab.kind),
-            verdict_rank(a.kind).max(verdict_rank(b.kind))
+            verdict_rank(verdict_kind(ab)),
+            verdict_rank(verdict_kind(a)).max(verdict_rank(verdict_kind(b)))
         );
         prop_assert!(ab == a || ab == b);
     }

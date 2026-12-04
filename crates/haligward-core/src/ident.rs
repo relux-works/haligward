@@ -19,6 +19,12 @@ pub fn is_valid_rel_byte(b: u8) -> bool {
     is_valid_ident_byte(b) || b == b'/'
 }
 
+/// Single `RepoRelPath` component byte: excludes `/`, `\`, `:`, NUL, and all
+/// non-portable characters (including Windows drive prefixes like `C:`).
+pub fn is_valid_component_byte(b: u8) -> bool {
+    is_valid_ident_byte(b)
+}
+
 /// Segment-aware prefix match: `prefix` matches `id` only on a whole-segment
 /// boundary, so `org/repo` matches `org/repo` and `org/repo/sub` but never
 /// `org/repository`.
@@ -97,15 +103,15 @@ pub fn path_confinement_step(
     }
 }
 
-/// Strict `RepoRelPath` component: non-empty, not `.` or `..`, no backslash or
-/// NUL.
+/// Strict `RepoRelPath` component: non-empty, not `.` or `..`, no forbidden
+/// byte (`\`, `/`, `:`, or NUL).
 pub fn validate_repo_rel_component(
     len: u32,
     is_dot: bool,
     is_dotdot: bool,
-    has_backslash_or_nul: bool,
+    has_forbidden_byte: bool,
 ) -> Result<(), CoreError> {
-    check_component_bytes(has_backslash_or_nul)?;
+    check_component_bytes(has_forbidden_byte)?;
     if len == 0 || is_dot {
         Err(CoreError::PathInvalidComponent)
     } else if is_dotdot {

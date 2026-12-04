@@ -14,7 +14,11 @@ pub enum ProfileSel {
 }
 impl ProfileSel {
     pub fn parse(s: &str) -> Result<Self> {
-        if s == "*" { Ok(Self::Default) } else { Ok(Self::Named(ProfileId::parse(s)?)) }
+        if s == "*" {
+            Ok(Self::Default)
+        } else {
+            Ok(Self::Named(ProfileId::parse(s)?))
+        }
     }
     pub fn as_str(&self) -> &str {
         match self {
@@ -26,7 +30,9 @@ impl ProfileSel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnobAddress {
     SourceSignersAll,
-    SourceSignersFor { source: SourceId },
+    SourceSignersFor {
+        source: SourceId,
+    },
     RequireSourceSigners,
     AllowedSources,
     SecurityPosture,
@@ -34,20 +40,40 @@ pub enum KnobAddress {
     McpPackageAllowlist,
     PassableEnvNames,
     OverlaysAllowed,
-    Overlays { profile: ProfileId },
-    Permissions { profile: ProfileId },
-    Isolation { profile: ProfileSel, harness: Harness },
-    CredentialStoreDefault { harness: Harness },
-    CredentialStoreProfile { profile: ProfileId, harness: Harness },
-    NativeHome { harness: Harness },
-    Provider { role: ProviderRole },
-    Runtime { harness: Harness },
+    Overlays {
+        profile: ProfileId,
+    },
+    Permissions {
+        profile: ProfileId,
+    },
+    Isolation {
+        profile: ProfileSel,
+        harness: Harness,
+    },
+    CredentialStoreDefault {
+        harness: Harness,
+    },
+    CredentialStoreProfile {
+        profile: ProfileId,
+        harness: Harness,
+    },
+    NativeHome {
+        harness: Harness,
+    },
+    Provider {
+        role: ProviderRole,
+    },
+    Runtime {
+        harness: Harness,
+    },
     StartupVerification,
 }
 pub fn parse_knob_string(s: &str) -> Result<KnobAddress> {
     let s = s.strip_prefix("environments.").unwrap_or(s);
     if let Some(source) = s.strip_prefix("source_signers.") {
-        return Ok(KnobAddress::SourceSignersFor { source: SourceId::parse(source)? });
+        return Ok(KnobAddress::SourceSignersFor {
+            source: SourceId::parse(source)?,
+        });
     }
     let parts: Vec<String> = s.split('.').map(str::to_owned).collect();
     let limit = match parts.first().map(String::as_str) {
@@ -70,7 +96,9 @@ pub fn parse_knob_path(segments: &[String]) -> Result<KnobAddress> {
             return parse_knob_path(&tail.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
         }
         ["source_signers"] => SourceSignersAll,
-        ["source_signers", source] => SourceSignersFor { source: SourceId::parse(source)? },
+        ["source_signers", source] => SourceSignersFor {
+            source: SourceId::parse(source)?,
+        },
         ["require_source_signers"] => RequireSourceSigners,
         ["allowed_sources"] => AllowedSources,
         ["security_posture"] => SecurityPosture,
@@ -79,18 +107,32 @@ pub fn parse_knob_path(segments: &[String]) -> Result<KnobAddress> {
         ["passable_env_names"] => PassableEnvNames,
         ["overlays_allowed"] => OverlaysAllowed,
         ["startup_verification"] => StartupVerification,
-        ["overlays", p] => Overlays { profile: ProfileId::parse(p)? },
-        ["permissions", p] => Permissions { profile: ProfileId::parse(p)? },
-        ["isolation", p, h] => Isolation { profile: ProfileSel::parse(p)?, harness: Harness::parse(h)? },
-        ["credential_store", h] | ["credential_store", "*", h] => {
-            CredentialStoreDefault { harness: Harness::parse(h)? }
-        }
-        ["credential_store", p, h] => {
-            CredentialStoreProfile { profile: ProfileId::parse(p)?, harness: Harness::parse(h)? }
-        }
-        ["native_home", h] => NativeHome { harness: Harness::parse(h)? },
-        ["providers", role] => Provider { role: provider_role(role)? },
-        ["runtimes", h] => Runtime { harness: Harness::parse(h)? },
+        ["overlays", p] => Overlays {
+            profile: ProfileId::parse(p)?,
+        },
+        ["permissions", p] => Permissions {
+            profile: ProfileId::parse(p)?,
+        },
+        ["isolation", p, h] => Isolation {
+            profile: ProfileSel::parse(p)?,
+            harness: Harness::parse(h)?,
+        },
+        ["credential_store", h] | ["credential_store", "*", h] => CredentialStoreDefault {
+            harness: Harness::parse(h)?,
+        },
+        ["credential_store", p, h] => CredentialStoreProfile {
+            profile: ProfileId::parse(p)?,
+            harness: Harness::parse(h)?,
+        },
+        ["native_home", h] => NativeHome {
+            harness: Harness::parse(h)?,
+        },
+        ["providers", role] => Provider {
+            role: provider_role(role)?,
+        },
+        ["runtimes", h] => Runtime {
+            harness: Harness::parse(h)?,
+        },
         _ => return Err(WireError::UnknownKnob),
     })
 }
@@ -100,10 +142,22 @@ pub fn render_knob_path(address: &KnobAddress) -> Vec<String> {
         SourceSignersFor { source } => vec!["source_signers".into(), source.to_string()],
         Overlays { profile } => vec!["overlays".into(), profile.to_string()],
         Permissions { profile } => vec!["permissions".into(), profile.to_string()],
-        Isolation { profile, harness } => vec!["isolation".into(), profile.as_str().into(), harness.canonical().into()],
-        CredentialStoreDefault { harness } => vec!["credential_store".into(), "*".into(), harness.canonical().into()],
+        Isolation { profile, harness } => vec![
+            "isolation".into(),
+            profile.as_str().into(),
+            harness.canonical().into(),
+        ],
+        CredentialStoreDefault { harness } => vec![
+            "credential_store".into(),
+            "*".into(),
+            harness.canonical().into(),
+        ],
         CredentialStoreProfile { profile, harness } => {
-            vec!["credential_store".into(), profile.to_string(), harness.canonical().into()]
+            vec![
+                "credential_store".into(),
+                profile.to_string(),
+                harness.canonical().into(),
+            ]
         }
         NativeHome { harness } => vec!["native_home".into(), harness.canonical().into()],
         Provider { role } => vec!["providers".into(), provider_name(*role).into()],
@@ -125,14 +179,31 @@ pub fn render_knob_path(address: &KnobAddress) -> Vec<String> {
     }
 }
 impl KnobAddress {
-    pub const fn min_schema(&self) -> u16 {
+    pub fn kind(&self) -> haligward_core::KnobKind {
+        use haligward_core::KnobKind;
         match self {
-            Self::Provider { .. } => 12,
-            Self::StartupVerification => 11,
-            Self::CredentialStoreDefault { .. } | Self::CredentialStoreProfile { .. } | Self::Runtime { .. } => 5,
-            Self::AllowedSources => 1,
-            _ => 2,
+            Self::SourceSignersAll => KnobKind::SourceSignersAll,
+            Self::SourceSignersFor { .. } => KnobKind::SourceSignersFor,
+            Self::RequireSourceSigners => KnobKind::RequireSourceSigners,
+            Self::AllowedSources => KnobKind::AllowedSources,
+            Self::SecurityPosture => KnobKind::SecurityPosture,
+            Self::CurrentProfile => KnobKind::CurrentProfile,
+            Self::McpPackageAllowlist => KnobKind::McpPackageAllowlist,
+            Self::PassableEnvNames => KnobKind::PassableEnvNames,
+            Self::OverlaysAllowed => KnobKind::OverlaysAllowed,
+            Self::Overlays { .. } => KnobKind::OverlaysFor,
+            Self::Permissions { .. } => KnobKind::PermissionsFor,
+            Self::Isolation { .. } => KnobKind::IsolationFor,
+            Self::CredentialStoreDefault { .. } => KnobKind::CredentialStoreDefault,
+            Self::CredentialStoreProfile { .. } => KnobKind::CredentialStoreProfile,
+            Self::NativeHome { .. } => KnobKind::NativeHomeFor,
+            Self::Provider { .. } => KnobKind::ProviderRoleEntry,
+            Self::Runtime { .. } => KnobKind::RuntimeEntry,
+            Self::StartupVerification => KnobKind::StartupVerification,
         }
+    }
+    pub fn min_schema(&self) -> u16 {
+        haligward_core::knob_min_schema(self.kind())
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -154,12 +225,14 @@ pub fn parse_knob_value(address: &KnobAddress, value: Value) -> Result<KnobValue
     let invalid = WireError::InvalidKnobValue;
     json_ccj::canonical(&value)?;
     match address {
-        RequireSourceSigners | OverlaysAllowed => Ok(KnobValue::Boolean(value.as_bool().ok_or(invalid)?)),
+        RequireSourceSigners | OverlaysAllowed => {
+            Ok(KnobValue::Boolean(value.as_bool().ok_or(invalid)?))
+        }
         CurrentProfile if value.is_null() => Ok(KnobValue::Null),
         PassableEnvNames if value.is_null() => Ok(KnobValue::Null),
-        AllowedSources | McpPackageAllowlist | PassableEnvNames => {
-            Ok(KnobValue::Strings(serde_json::from_value(value).map_err(|_| invalid)?))
-        }
+        AllowedSources | McpPackageAllowlist | PassableEnvNames => Ok(KnobValue::Strings(
+            serde_json::from_value(value).map_err(|_| invalid)?,
+        )),
         SourceSignersAll | SourceSignersFor { .. } => {
             crate::config::validate_signers(&value, matches!(address, SourceSignersAll))?;
             Ok(KnobValue::SourceSigners(value))
@@ -169,7 +242,8 @@ pub fn parse_knob_value(address: &KnobAddress, value: Value) -> Result<KnobValue
             Ok(KnobValue::Overlays(value))
         }
         Provider { .. } => {
-            let p: crate::providers_wire::ProviderEntry = serde_json::from_value(value).map_err(|_| invalid)?;
+            let p: crate::providers_wire::ProviderEntry =
+                serde_json::from_value(value).map_err(|_| invalid)?;
             p.validate()?;
             Ok(KnobValue::Provider(p))
         }
