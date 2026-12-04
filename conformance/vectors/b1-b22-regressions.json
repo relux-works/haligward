@@ -1,0 +1,3512 @@
+{
+ "schema": "haligward-conformance-vectors/v1",
+ "suite": "b1-b22-regressions",
+ "description": "Executable regression witnesses for security defects B1, B1a, B1b, B2..B14, B16, B17, B18 and B22 (B15, B19, B20, B21 have no CONF-013 vector).",
+ "requirements": [
+  "CONF-013",
+  "B1-B22"
+ ],
+ "vectors": [
+  {
+   "id": "b1-source-signers-three-segment-all-surfaces",
+   "refs": [
+    "B1",
+    "B1a"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"source_signers.github.com/example-org/repo\",value=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
+     "user": {
+      "/environments/source_signers/github.com~1example-org~1repo/0/fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+     },
+     "written": true
+    },
+    {
+     "query": "env_configured(knob=\"source_signers.github.com/example-org/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "query": "env_effective(knob=\"source_signers.github.com/example-org/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "mutate": "unset_env(knob=\"source_signers.github.com/example-org/repo\")",
+     "user_absent": [
+      "/environments/source_signers/github.com~1example-org~1repo"
+     ]
+    },
+    {
+     "query": "get_source_signers(source=\"github.com/example-org/repo\")",
+     "json": {
+      "/observation": "absent"
+     }
+    },
+    {
+     "mutate": "set_source_signers(source=\"github.com/example-org/repo\",signers=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
+     "user": {
+      "/environments/source_signers/github.com~1example-org~1repo/0/type": "gpg"
+     }
+    },
+    {
+     "query": "get_source_signers(source=\"github.com/example-org/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "mutate": "unset_source_signer(source=\"github.com/example-org/repo\")",
+     "user_absent": [
+      "/environments/source_signers/github.com~1example-org~1repo"
+     ]
+    },
+    {
+     "query": "get_source_signers(source=\"github.com/example-org/repo\")",
+     "json": {
+      "/observation": "absent"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b1-source-signers-four-segment-all-surfaces",
+   "refs": [
+    "B1",
+    "B1b"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"source_signers.gitlab.example.net/group/sub/repo\",value=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
+     "user": {
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+     },
+     "written": true
+    },
+    {
+     "query": "env_configured(knob=\"source_signers.gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "query": "env_effective(knob=\"source_signers.gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "mutate": "unset_env(knob=\"source_signers.gitlab.example.net/group/sub/repo\")",
+     "user_absent": [
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo"
+     ]
+    },
+    {
+     "query": "get_source_signers(source=\"gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/observation": "absent"
+     }
+    },
+    {
+     "mutate": "set_source_signers(source=\"gitlab.example.net/group/sub/repo\",signers=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
+     "user": {
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/type": "gpg"
+     }
+    },
+    {
+     "query": "get_source_signers(source=\"gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/value": [
+       {
+        "type": "gpg",
+        "fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"
+       }
+      ]
+     }
+    },
+    {
+     "mutate": "unset_source_signer(source=\"gitlab.example.net/group/sub/repo\")",
+     "user_absent": [
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo"
+     ]
+    },
+    {
+     "query": "get_source_signers(source=\"gitlab.example.net/group/sub/repo\")",
+     "json": {
+      "/observation": "absent"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b1-source-signers-two-sources-do-not-collide",
+   "refs": [
+    "B1",
+    "B1a",
+    "B1b"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_source_signers(source=\"github.com/example-org/repo\",signers=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])"
+    },
+    {
+     "mutate": "set_source_signers(source=\"gitlab.example.net/group/sub/repo\",signers=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])"
+    },
+    {
+     "mutate": "unset_source_signer(source=\"gitlab.example.net/group/sub/repo\")",
+     "user_absent": [
+      "/environments/source_signers/gitlab.example.net~1group~1sub~1repo"
+     ],
+     "user": {
+      "/environments/source_signers/github.com~1example-org~1repo/0/type": "gpg"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b1-source-id-three-segment-canonical",
+   "refs": [
+    "B1",
+    "B1a",
+    "B1b"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "github.com/example-org/repo"
+   },
+   "expect": {
+    "value": "github.com/example-org/repo"
+   }
+  },
+  {
+   "id": "b1-source-id-four-segment-canonical",
+   "refs": [
+    "B1",
+    "B1a",
+    "B1b"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "gitlab.example.net/group/sub/repo"
+   },
+   "expect": {
+    "value": "gitlab.example.net/group/sub/repo"
+   }
+  },
+  {
+   "id": "b1-source-id-url-and-scp-forms-normalise",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "https://GitLab.Example.net/group/sub/repo.git"
+   },
+   "expect": {
+    "value": "gitlab.example.net/group/sub/repo"
+   }
+  },
+  {
+   "id": "b1-source-id-scp-form",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "git@gitlab.example.net:group/sub/repo.git"
+   },
+   "expect": {
+    "value": "gitlab.example.net/group/sub/repo"
+   }
+  },
+  {
+   "id": "b1-source-id-refused-bad",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "bad"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_source_identity"
+   }
+  },
+  {
+   "id": "b1-source-id-refused-github-com",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "github.com"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_source_identity"
+   }
+  },
+  {
+   "id": "b1-source-id-refused-file----etc-passwd",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "file:///etc/passwd"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_source_identity"
+   }
+  },
+  {
+   "id": "b1-source-id-refused-gitlab-example-net-a-b-c",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "gitlab.example.net/a b/c"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_source_identity"
+   }
+  },
+  {
+   "id": "b1-source-id-refused-gitlab-example-net-a----b",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "source_id",
+   "args": {
+    "input": "gitlab.example.net/a/../b"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_source_identity"
+   }
+  },
+  {
+   "id": "b1-prefix-matches-whole-segments-only",
+   "refs": [
+    "B1a"
+   ],
+   "kind": "core",
+   "op": "matches_prefix",
+   "args": {
+    "identity": "github.com/example-org/repo",
+    "prefix": "github.com/example-org"
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "b1-prefix-does-not-match-partial-segment",
+   "refs": [
+    "B1a"
+   ],
+   "kind": "core",
+   "op": "matches_prefix",
+   "args": {
+    "identity": "github.com/example-organisation/repo",
+    "prefix": "github.com/example-org"
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "b1-prefix-four-segment-parent",
+   "refs": [
+    "B1b"
+   ],
+   "kind": "core",
+   "op": "matches_prefix",
+   "args": {
+    "identity": "gitlab.example.net/group/sub/repo",
+    "prefix": "gitlab.example.net/group/sub"
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "b1-prefix-empty-matches-nothing",
+   "refs": [
+    "B1"
+   ],
+   "kind": "core",
+   "op": "matches_prefix",
+   "args": {
+    "identity": "gitlab.example.net/group/sub/repo",
+    "prefix": ""
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "b1-knob-source-signers-keeps-whole-suffix",
+   "refs": [
+    "B1",
+    "B1b"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "source_signers.gitlab.example.net/group/sub/repo"
+   },
+   "expect": {
+    "value": [
+     "source_signers",
+     "gitlab.example.net/group/sub/repo"
+    ]
+   }
+  },
+  {
+   "id": "b1-bad-source-identity-refused-and-nothing-written",
+   "refs": [
+    "B1"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"source_signers.bad\",value=[])",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_source_identity"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b2-promote-12-runtime_entry",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 12,
+    "knob": "runtime_entry"
+   },
+   "expect": {
+    "value": 12
+   }
+  },
+  {
+   "id": "b2-promote-12-credential_store_default",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 12,
+    "knob": "credential_store_default"
+   },
+   "expect": {
+    "value": 12
+   }
+  },
+  {
+   "id": "b2-promote-12-source_signers_for",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 12,
+    "knob": "source_signers_for"
+   },
+   "expect": {
+    "value": 12
+   }
+  },
+  {
+   "id": "b2-promote-11-overlays_allowed",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 11,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "value": 11
+   }
+  },
+  {
+   "id": "b2-promote-7-credential_store_profile",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 7,
+    "knob": "credential_store_profile"
+   },
+   "expect": {
+    "value": 7
+   }
+  },
+  {
+   "id": "b2-promote-1-source_signers_for",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 1,
+    "knob": "source_signers_for"
+   },
+   "expect": {
+    "value": 2
+   }
+  },
+  {
+   "id": "b2-promote-2-runtime_entry",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 2,
+    "knob": "runtime_entry"
+   },
+   "expect": {
+    "value": 5
+   }
+  },
+  {
+   "id": "b2-promote-5-startup_verification",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 5,
+    "knob": "startup_verification"
+   },
+   "expect": {
+    "value": 11
+   }
+  },
+  {
+   "id": "b2-promote-1-startup_verification",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 1,
+    "knob": "startup_verification"
+   },
+   "expect": {
+    "value": 11
+   }
+  },
+  {
+   "id": "b2-promote-3-overlays_for",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 3,
+    "knob": "overlays_for"
+   },
+   "expect": {
+    "value": 3
+   }
+  },
+  {
+   "id": "b2-promote-unsupported-schema-0-refused",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 0,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b2-promote-unsupported-schema-4-refused",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 4,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b2-promote-unsupported-schema-6-refused",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 6,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b2-promote-unsupported-schema-8-refused",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 8,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b2-promote-unsupported-schema-13-refused",
+   "refs": [
+    "B2"
+   ],
+   "kind": "core",
+   "op": "promote_schema",
+   "args": {
+    "current": 13,
+    "knob": "overlays_allowed"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b2-schema-12-survives-credential-runtime-and-native-home-edits",
+   "refs": [
+    "B2"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_credential_store(harness=codex,store=file)",
+     "user": {
+      "/schema_version": 12
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,enabled=true,credential_store=keychain)",
+     "user": {
+      "/schema_version": 12
+     }
+    },
+    {
+     "mutate": "set_env(knob=\"native_home.codex\",value=\"/tmp/example-native\")",
+     "user": {
+      "/schema_version": 12
+     }
+    },
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/schema_version": 12
+     }
+    }
+   ]
+  },
+  {
+   "id": "b2-schema-7-config-is-not-demoted-and-not-needlessly-promoted",
+   "refs": [
+    "B2"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/schema_version": 7
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,enabled=true)",
+     "user": {
+      "/schema_version": 7
+     }
+    }
+   ]
+  },
+  {
+   "id": "b2-schema-1-promoted-only-as-far-as-the-knob-needs",
+   "refs": [
+    "B2"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 1,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/schema_version": 2
+     }
+    }
+   ]
+  },
+  {
+   "id": "b3-system-schema-12-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 12
+   }
+  },
+  {
+   "id": "b3-system-schema-1-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 1
+   }
+  },
+  {
+   "id": "b3-system-schema-2-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 2
+   }
+  },
+  {
+   "id": "b3-system-schema-3-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 3
+   }
+  },
+  {
+   "id": "b3-system-schema-5-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 5
+   }
+  },
+  {
+   "id": "b3-system-schema-7-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 7
+   }
+  },
+  {
+   "id": "b3-system-schema-11-accepted",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 11
+   }
+  },
+  {
+   "id": "b3-system-schema-4-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 4
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b3-system-schema-13-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_schema",
+   "args": {
+    "schema": 13
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b3-system-config-v12-with-locks-parses",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "security_posture": "hardened",
+     "locked": [
+      "security_posture"
+     ]
+    }
+   }
+  },
+  {
+   "id": "b3-system-config-v12-without-skills-root-parses",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12
+    }
+   }
+  },
+  {
+   "id": "b3-system-config-locking-an-absent-key-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "locked": [
+      "security_posture"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b3-system-config-locking-an-unlockable-key-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "default_agents": [
+      "codex_cli"
+     ],
+     "locked": [
+      "default_agents"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b3-system-config-duplicate-lock-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "security_posture": "hardened",
+     "locked": [
+      "security_posture",
+      "security_posture"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b3-system-config-schema-4-refused",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 4
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b3-user-config-cannot-carry-locked",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "security_posture": "hardened",
+     "locked": [
+      "security_posture"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "b3-user-config-v12-positive-control",
+   "refs": [
+    "B3"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "security_posture": "hardened"
+    }
+   }
+  },
+  {
+   "id": "b4-path-form-permissions-dotted-profile",
+   "refs": [
+    "B4"
+   ],
+   "kind": "core",
+   "op": "knob_path",
+   "args": {
+    "path": [
+     "permissions",
+     "team.prod"
+    ]
+   },
+   "expect": {
+    "value": [
+     "permissions",
+     "team.prod"
+    ]
+   }
+  },
+  {
+   "id": "b4-path-form-overlays-dotted-profile",
+   "refs": [
+    "B4"
+   ],
+   "kind": "core",
+   "op": "knob_path",
+   "args": {
+    "path": [
+     "overlays",
+     "team.prod"
+    ]
+   },
+   "expect": {
+    "value": [
+     "overlays",
+     "team.prod"
+    ]
+   }
+  },
+  {
+   "id": "b4-string-form-permissions-is-ambiguous",
+   "refs": [
+    "B4"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "permissions.team.prod"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ambiguous_knob_address"
+   }
+  },
+  {
+   "id": "b4-string-form-overlays-is-ambiguous",
+   "refs": [
+    "B4"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "overlays.team.prod"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ambiguous_knob_address"
+   }
+  },
+  {
+   "id": "b4-string-form-undotted-profile-is-fine",
+   "refs": [
+    "B4"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "permissions.prod"
+   },
+   "expect": {
+    "value": [
+     "permissions",
+     "prod"
+    ]
+   }
+  },
+  {
+   "id": "b4-dotted-profile-roundtrips-through-path-form",
+   "refs": [
+    "B4"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(path=[\"permissions\",\"team.prod\"],value=\"yolo\")",
+     "user": {
+      "/environments/permissions/team.prod": "yolo"
+     }
+    },
+    {
+     "mutate": "set_env(path=[\"overlays\",\"team.prod\"],value=[])",
+     "user": {
+      "/environments/overlays/team.prod": []
+     }
+    },
+    {
+     "mutate": "set_env(knob=\"permissions.team.prod\",value=\"native\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "ambiguous_knob_address"
+     },
+     "user": {
+      "/environments/permissions/team.prod": "yolo"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b5-isolation-default-selector-string-form",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "isolation.*.codex_cli"
+   },
+   "expect": {
+    "value": [
+     "isolation",
+     "*",
+     "codex_cli"
+    ]
+   }
+  },
+  {
+   "id": "b5-isolation-named-selector-path-form",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "knob_path",
+   "args": {
+    "path": [
+     "isolation",
+     "team.prod",
+     "codex_cli"
+    ]
+   },
+   "expect": {
+    "value": [
+     "isolation",
+     "team.prod",
+     "codex_cli"
+    ]
+   }
+  },
+  {
+   "id": "b5-isolation-dotted-named-string-form-is-ambiguous",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "knob_string",
+   "args": {
+    "knob": "isolation.team.prod.codex_cli"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ambiguous_knob_address"
+   }
+  },
+  {
+   "id": "b5-isolation-star-unlocked-admitted",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "isolation_sel",
+   "args": {
+    "sel": "*",
+    "locked": false
+   }
+  },
+  {
+   "id": "b5-isolation-star-locked-refused",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "isolation_sel",
+   "args": {
+    "sel": "*",
+    "locked": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "locked_by_system"
+   }
+  },
+  {
+   "id": "b5-isolation-named-locked-still-addressable",
+   "refs": [
+    "B5"
+   ],
+   "kind": "core",
+   "op": "isolation_sel",
+   "args": {
+    "sel": "team.prod",
+    "locked": true
+   }
+  },
+  {
+   "id": "b5-isolation-star-codex-edit-and-unset",
+   "refs": [
+    "B5"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"isolation.*.codex_cli\",value=\"isolated\")",
+     "user": {
+      "/environments/isolation/*/codex_cli": "isolated"
+     }
+    },
+    {
+     "mutate": "set_env(path=[\"isolation\",\"*\",\"codex\"],value=\"shared\")",
+     "user": {
+      "/environments/isolation/*/codex_cli": "shared"
+     }
+    },
+    {
+     "mutate": "unset_env(knob=\"isolation.*.codex_cli\")",
+     "user_absent": [
+      "/environments/isolation/*/codex_cli"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b5-isolation-invalid-mode-refused",
+   "refs": [
+    "B5"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"isolation.*.codex_cli\",value=\"banana\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-numeric-looking-string-stays-a-string",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"native_home.codex\",value=\"2024\")",
+     "user": {
+      "/environments/native_home/codex_cli": "2024"
+     }
+    },
+    {
+     "mutate": "set_env(knob=\"native_home.codex\",value=\"true\")",
+     "user": {
+      "/environments/native_home/codex_cli": "true"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-string-for-boolean",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=require_source_signers,value=\"banana\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-true-string-for-boolean",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=\"true\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-number-for-string",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"native_home.codex\",value=2024)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-number-for-runtime-bool",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_runtime(harness=codex,enabled=1)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-string-for-runtime-bool",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_runtime(harness=codex,enabled=\"banana\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-no-coercion-object-for-signer-list",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=\"source_signers.github.com/example-org/repo\",value={})",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b6-positive-control-real-boolean-accepted",
+   "refs": [
+    "B6"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/environments/overlays_allowed": true
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,enabled=false)",
+     "user": {
+      "/runtimes/codex_cli/enabled": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "b6-knob-value-bool-from-string-refused",
+   "refs": [
+    "B6"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "overlays_allowed",
+    "value": "true"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b6-knob-value-bool-from-bool-admitted",
+   "refs": [
+    "B6"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "overlays_allowed",
+    "value": true
+   }
+  },
+  {
+   "id": "b6-knob-value-bad-posture-refused",
+   "refs": [
+    "B6"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "security_posture",
+    "value": "banana"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b6-knob-value-null-profile-admitted",
+   "refs": [
+    "B6"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "current_profile",
+    "value": null
+   }
+  },
+  {
+   "id": "b16-duplicate-json-key-refused",
+   "refs": [
+    "B16",
+    "B6"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,\"a\":2}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_json_key"
+   }
+  },
+  {
+   "id": "b16-nested-duplicate-json-key-refused",
+   "refs": [
+    "B16"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":{\"b\":1,\"b\":1}}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_json_key"
+   }
+  },
+  {
+   "id": "b16-float-refused-not-rounded",
+   "refs": [
+    "B16",
+    "B6"
+   ],
+   "kind": "ccj1",
+   "input": "1.0",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "b16-control-distinct-keys-admitted",
+   "refs": [
+    "B16"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,\"b\":1}",
+   "canonical": "{\"a\":1,\"b\":1}"
+  },
+  {
+   "id": "b16-duplicate-key-inside-provider-entry-refused",
+   "refs": [
+    "B16"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_provider(role=runtime_provider,entry={executable:\"x\",enabled:false,enabled:true})",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_json_key"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b7-dry-run-matches-apply-on-valid-edits",
+   "refs": [
+    "B7"
+   ],
+   "kind": "dry_run_parity",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "commands": [
+    {
+     "dsl": "set_env(knob=overlays_allowed,value=true)"
+    },
+    {
+     "dsl": "set_env(knob=\"source_signers.github.com/example-org/repo\",value=[{\"type\":\"gpg\",\"fingerprint\":\"0123456789ABCDEF0123456789ABCDEF01234567\"}])"
+    },
+    {
+     "dsl": "set_env(knob=\"native_home.codex\",value=\"2024\")"
+    },
+    {
+     "dsl": "set_env(path=[\"permissions\",\"team.prod\"],value=\"yolo\")"
+    },
+    {
+     "dsl": "set_credential_store(harness=codex,store=file)"
+    }
+   ]
+  },
+  {
+   "id": "b7-dry-run-refuses-exactly-what-apply-refuses",
+   "refs": [
+    "B7"
+   ],
+   "kind": "dry_run_parity",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "commands": [
+    {
+     "dsl": "set_env(knob=require_source_signers,value=\"banana\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     }
+    },
+    {
+     "dsl": "set_env(knob=\"source_signers.bad\",value=[])",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_source_identity"
+     }
+    },
+    {
+     "dsl": "set_runtime(harness=codex,enabled=1)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "invalid_knob_value"
+     }
+    },
+    {
+     "dsl": "set_env(knob=\"permissions.team.prod\",value=\"yolo\")",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "ambiguous_knob_address"
+     }
+    },
+    {
+     "dsl": "set_env(knob=\"not.a.knob\",value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unknown_knob"
+     }
+    },
+    {
+     "dsl": "set_env(knob=overlays_allowed,knob=overlays_allowed,value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b7-dry-run-honours-the-hardened-floor",
+   "refs": [
+    "B7",
+    "B11"
+   ],
+   "kind": "dry_run_parity",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "security_posture": "hardened"
+    }
+   },
+   "commands": [
+    {
+     "dsl": "set_env(knob=require_source_signers,value=false)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "hardened_floor_violation"
+     }
+    },
+    {
+     "dsl": "set_env(knob=require_source_signers,value=true)"
+    }
+   ]
+  },
+  {
+   "id": "b7-core-knob-edit-dry-and-apply-agree-on-success",
+   "refs": [
+    "B7"
+   ],
+   "kind": "core",
+   "op": "knob_edit",
+   "args": {
+    "knob": "overlays_allowed",
+    "schema": 7,
+    "locked": false
+   },
+   "expect": {
+    "value": 7
+   }
+  },
+  {
+   "id": "b7-core-knob-edit-dry-and-apply-agree-on-lock",
+   "refs": [
+    "B7"
+   ],
+   "kind": "core",
+   "op": "knob_edit",
+   "args": {
+    "knob": "overlays_allowed",
+    "schema": 7,
+    "locked": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "locked_by_system"
+   }
+  },
+  {
+   "id": "b7-core-knob-edit-dry-and-apply-agree-on-schema",
+   "refs": [
+    "B7"
+   ],
+   "kind": "core",
+   "op": "knob_edit",
+   "args": {
+    "knob": "overlays_allowed",
+    "schema": 4,
+    "locked": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b7-dry-run-writes-nothing-then-apply-writes",
+   "refs": [
+    "B7"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "dry_run": true,
+     "written": false,
+     "json": {
+      "/dry_run": true
+     }
+    },
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "written": true,
+     "user": {
+      "/environments/overlays_allowed": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "b8-alias-agy-is-antigravity",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "agy"
+   },
+   "expect": {
+    "value": "antigravity"
+   }
+  },
+  {
+   "id": "b8-alias-claude-is-claude_code",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "claude"
+   },
+   "expect": {
+    "value": "claude_code"
+   }
+  },
+  {
+   "id": "b8-alias-codex-is-codex_cli",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "codex"
+   },
+   "expect": {
+    "value": "codex_cli"
+   }
+  },
+  {
+   "id": "b8-alias-kimi-is-kimi_code",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "kimi"
+   },
+   "expect": {
+    "value": "kimi_code"
+   }
+  },
+  {
+   "id": "b8-harness-cursor-is-not-in-the-catalog",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "cursor"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "b8-harness-gemini-is-not-in-the-catalog",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "gemini"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "b8-harness-windsurf-is-not-in-the-catalog",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "windsurf"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "b8-harness-opencode-is-not-in-the-catalog",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "opencode"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "b8-catalog-is-exactly-four",
+   "refs": [
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_catalog",
+   "args": {},
+   "expect": {
+    "value": [
+     "antigravity",
+     "claude_code",
+     "codex_cli",
+     "kimi_code"
+    ]
+   }
+  },
+  {
+   "id": "b8-aliases-address-the-same-config-slot",
+   "refs": [
+    "B8"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_runtime(harness=agy,enabled=false)",
+     "user": {
+      "/runtimes/antigravity/enabled": false
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=kimi,enabled=false)",
+     "user": {
+      "/runtimes/kimi_code/enabled": false
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=cursor,enabled=false)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unsupported_harness"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b8-disabled-harnesses-have-zero-filesystem-effect",
+   "refs": [
+    "B8"
+   ],
+   "kind": "managed_homes",
+   "mask": 4,
+   "present": [
+    "codex_cli"
+   ],
+   "absent": [
+    "antigravity",
+    "claude_code",
+    "kimi_code"
+   ]
+  },
+  {
+   "id": "b8-all-four-enabled-materialise",
+   "refs": [
+    "B8"
+   ],
+   "kind": "managed_homes",
+   "mask": 15,
+   "present": [
+    "antigravity",
+    "claude_code",
+    "codex_cli",
+    "kimi_code"
+   ],
+   "absent": []
+  },
+  {
+   "id": "b8-mask-outside-catalog-refused-before-any-write",
+   "refs": [
+    "B8"
+   ],
+   "kind": "managed_homes",
+   "mask": 16,
+   "present": [],
+   "absent": [
+    "antigravity",
+    "claude_code",
+    "codex_cli",
+    "kimi_code"
+   ],
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-accepted-on-schema-3",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 3,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-admitted-on-schema-3",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 3,
+    "has_hash_version": true
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-accepted-on-schema-5",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 5,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-admitted-on-schema-5",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 5,
+    "has_hash_version": true
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-accepted-on-schema-7",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-admitted-on-schema-7",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 7,
+    "has_hash_version": true
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-accepted-on-schema-11",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 11,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-admitted-on-schema-11",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 11,
+    "has_hash_version": true
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-accepted-on-schema-12",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-admitted-on-schema-12",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 12,
+    "has_hash_version": true
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-refused-on-schema-2",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 2,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 2
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b9-waiver-hash-version-1-refused-on-schema-12",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic",
+        "hash_version": 1
+       }
+      ]
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b9-waiver-without-hash-version-still-readable",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "environments": {
+      "secret_material_waivers": [
+       {
+        "pin": "example",
+        "file": "example.txt",
+        "span": [
+         1,
+         2
+        ],
+        "reason": "synthetic"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-refused-below-schema-3",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 2,
+    "has_hash_version": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "b9-core-waiver-hash-version-unsupported-schema-refused",
+   "refs": [
+    "B9"
+   ],
+   "kind": "core",
+   "op": "waiver_hash_version",
+   "args": {
+    "schema": 4,
+    "has_hash_version": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "b10-system-file-absent-is-not-an-error",
+   "refs": [
+    "B10"
+   ],
+   "kind": "system_file",
+   "scenario": "absent_is_not_an_error"
+  },
+  {
+   "id": "b10-system-file-world-writable",
+   "refs": [
+    "B10"
+   ],
+   "kind": "system_file",
+   "scenario": "world_writable"
+  },
+  {
+   "id": "b10-system-file-not-root-owned",
+   "refs": [
+    "B10"
+   ],
+   "kind": "system_file",
+   "scenario": "not_root_owned"
+  },
+  {
+   "id": "b10-system-file-dangling-symlink",
+   "refs": [
+    "B10"
+   ],
+   "kind": "system_file",
+   "scenario": "dangling_symlink"
+  },
+  {
+   "id": "b10-system-file-parent-not-directory",
+   "refs": [
+    "B10"
+   ],
+   "kind": "system_file",
+   "scenario": "parent_not_directory"
+  },
+  {
+   "id": "b10-hardened-refuses-environment-overrides-of-policy-and-provider",
+   "refs": [
+    "B10",
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "env_override_hardened"
+  },
+  {
+   "id": "b10-gate-absent-is-no-policy",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_policy_gate",
+   "args": {
+    "obs": "absent",
+    "root_owned": false,
+    "writable_by_others": false
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "b10-gate-trusted-file-admitted",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_policy_gate",
+   "args": {
+    "obs": "present",
+    "root_owned": true,
+    "writable_by_others": false
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "b10-gate-unavailable-closes",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_policy_gate",
+   "args": {
+    "obs": "unavailable",
+    "root_owned": true,
+    "writable_by_others": false
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "policy_path_untrusted"
+   }
+  },
+  {
+   "id": "b10-gate-writable-by-others-closes",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_policy_gate",
+   "args": {
+    "obs": "present",
+    "root_owned": true,
+    "writable_by_others": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "policy_path_untrusted"
+   }
+  },
+  {
+   "id": "b10-gate-not-root-owned-closes",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_policy_gate",
+   "args": {
+    "obs": "present",
+    "root_owned": false,
+    "writable_by_others": false
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "policy_path_untrusted"
+   }
+  },
+  {
+   "id": "b10-system-path-override-closes-under-hardened",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_path_override",
+   "args": {
+    "posture": "hardened",
+    "env_override": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "policy_path_untrusted"
+   }
+  },
+  {
+   "id": "b10-system-path-override-tolerated-under-permissive",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_path_override",
+   "args": {
+    "posture": "permissive",
+    "env_override": true
+   }
+  },
+  {
+   "id": "b10-system-path-no-override-hardened-admitted",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "system_path_override",
+   "args": {
+    "posture": "hardened",
+    "env_override": false
+   }
+  },
+  {
+   "id": "b10-locked-key-accepts-only-the-system-value",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "locked_override",
+   "args": {
+    "locked": true,
+    "same_as_system": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "locked_by_system"
+   }
+  },
+  {
+   "id": "b10-locked-key-same-value-admitted",
+   "refs": [
+    "B10"
+   ],
+   "kind": "core",
+   "op": "locked_override",
+   "args": {
+    "locked": true,
+    "same_as_system": true
+   }
+  },
+  {
+   "id": "b11-system-hardened-beats-hardened-user-schema-1",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "effective_posture",
+   "args": {
+    "user": "hardened",
+    "user_schema": 1,
+    "system_present": true,
+    "system": "hardened",
+    "locked": false
+   },
+   "expect": {
+    "value": "hardened"
+   }
+  },
+  {
+   "id": "b11-system-hardened-beats-permissive-user-schema-1",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "effective_posture",
+   "args": {
+    "user": "permissive",
+    "user_schema": 1,
+    "system_present": true,
+    "system": "hardened",
+    "locked": false
+   },
+   "expect": {
+    "value": "hardened"
+   }
+  },
+  {
+   "id": "b11-permissive-system-does-not-weaken-hardened-user",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "effective_posture",
+   "args": {
+    "user": "hardened",
+    "user_schema": 1,
+    "system_present": true,
+    "system": "permissive",
+    "locked": false
+   },
+   "expect": {
+    "value": "hardened"
+   }
+  },
+  {
+   "id": "b11-locked-permissive-system-sets-the-posture",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "effective_posture",
+   "args": {
+    "user": "hardened",
+    "user_schema": 12,
+    "system_present": true,
+    "system": "permissive",
+    "locked": true
+   },
+   "expect": {
+    "value": "permissive"
+   }
+  },
+  {
+   "id": "b11-no-system-policy-user-posture-stands",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "effective_posture",
+   "args": {
+    "user": "permissive",
+    "user_schema": 1,
+    "system_present": false,
+    "system": "hardened",
+    "locked": true
+   },
+   "expect": {
+    "value": "permissive"
+   }
+  },
+  {
+   "id": "b11-hardened-without-explicit-value-requires-signers",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "require_signers",
+   "args": {
+    "posture": "hardened",
+    "explicit_present": false,
+    "explicit_value": false
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "b11-hardened-explicit-false-violates-floor",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "require_signers",
+   "args": {
+    "posture": "hardened",
+    "explicit_present": true,
+    "explicit_value": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "hardened_floor_violation"
+   }
+  },
+  {
+   "id": "b11-hardened-explicit-true-admitted",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "require_signers",
+   "args": {
+    "posture": "hardened",
+    "explicit_present": true,
+    "explicit_value": true
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "b11-permissive-defaults-to-not-required",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "require_signers",
+   "args": {
+    "posture": "permissive",
+    "explicit_present": false,
+    "explicit_value": false
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "b11-permissive-explicit-false-allowed",
+   "refs": [
+    "B11"
+   ],
+   "kind": "core",
+   "op": "require_signers",
+   "args": {
+    "posture": "permissive",
+    "explicit_present": true,
+    "explicit_value": false
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "b11-hardened-user-config-refuses-require-signers-false",
+   "refs": [
+    "B11"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 1,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "security_posture": "hardened"
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=require_source_signers,value=false)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "hardened_floor_violation"
+     },
+     "written": true,
+     "user_absent": [
+      "/environments/require_source_signers"
+     ]
+    },
+    {
+     "mutate": "set_env(knob=require_source_signers,value=true)",
+     "user": {
+      "/environments/require_source_signers": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "b11-switching-to-hardened-then-weakening-is-refused",
+   "refs": [
+    "B11"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=security_posture,value=\"hardened\")",
+     "user": {
+      "/security_posture": "hardened"
+     }
+    },
+    {
+     "mutate": "set_env(knob=require_source_signers,value=false)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "hardened_floor_violation"
+     }
+    },
+    {
+     "mutate": "set_env(knob=require_source_signers,value=false)",
+     "dry_run": true,
+     "expect": {
+      "verdict": "Refuse",
+      "code": "hardened_floor_violation"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b12-provider-five-roles",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "five_roles"
+  },
+  {
+   "id": "b12-provider-disabled-roles",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "disabled_roles"
+  },
+  {
+   "id": "b12-provider-overflow-stdout",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "overflow_stdout"
+  },
+  {
+   "id": "b12-provider-overflow-stderr",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "overflow_stderr"
+  },
+  {
+   "id": "b12-provider-exact-cap-accepted",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "exact_cap_accepted"
+  },
+  {
+   "id": "b12-provider-allowlist",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "allowlist"
+  },
+  {
+   "id": "b12-provider-wrong-protocol",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "wrong_protocol"
+  },
+  {
+   "id": "b12-provider-config-error-closes",
+   "refs": [
+    "B12"
+   ],
+   "kind": "provider",
+   "scenario": "config_error_closes"
+  },
+  {
+   "id": "b12-response-at-cap-admitted",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_response_cap",
+   "args": {
+    "bytes": 1048576,
+    "truncated": false
+   }
+  },
+  {
+   "id": "b12-response-over-cap-closes",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_response_cap",
+   "args": {
+    "bytes": 1048577,
+    "truncated": false
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_response_overflow"
+   }
+  },
+  {
+   "id": "b12-truncated-response-closes-even-under-cap",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_response_cap",
+   "args": {
+    "bytes": 10,
+    "truncated": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_response_overflow"
+   }
+  },
+  {
+   "id": "b12-hardened-env-override-refused",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_env_override",
+   "args": {
+    "posture": "hardened",
+    "env_override": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_env_override_refused"
+   }
+  },
+  {
+   "id": "b12-permissive-env-override-admitted",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_env_override",
+   "args": {
+    "posture": "permissive",
+    "env_override": true
+   }
+  },
+  {
+   "id": "b12-timeout-1s",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_timeout",
+   "args": {
+    "secs": 1
+   }
+  },
+  {
+   "id": "b12-timeout-300s",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_timeout",
+   "args": {
+    "secs": 300
+   }
+  },
+  {
+   "id": "b12-timeout-0s",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_timeout",
+   "args": {
+    "secs": 0
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "b12-timeout-301s",
+   "refs": [
+    "B12"
+   ],
+   "kind": "core",
+   "op": "provider_timeout",
+   "args": {
+    "secs": 301
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "b13-underscore-vs-slash-do-not-collide",
+   "refs": [
+    "B13"
+   ],
+   "kind": "cache_keys",
+   "a": "github.com/example-org/a_b/c",
+   "b": "github.com/example-org/a/b_c"
+  },
+  {
+   "id": "b13-dash-vs-slash-do-not-collide",
+   "refs": [
+    "B13"
+   ],
+   "kind": "cache_keys",
+   "a": "github.com/example-org/a-b/c",
+   "b": "github.com/example-org/a/b-c"
+  },
+  {
+   "id": "b13-four-segment-keys-differ-per-repo",
+   "refs": [
+    "B13"
+   ],
+   "kind": "cache_keys",
+   "a": "gitlab.example.net/group/sub/repo",
+   "b": "gitlab.example.net/group/sub/other"
+  },
+  {
+   "id": "b13-control-same-identity-same-key",
+   "refs": [
+    "B13"
+   ],
+   "kind": "cache_keys",
+   "a": "gitlab.example.net/group/sub/repo",
+   "b": "https://gitlab.example.net/group/sub/repo.git"
+  },
+  {
+   "id": "b14-ed25519-signed-commit-verifies",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha512"
+  },
+  {
+   "id": "b14-ed25519-signed-tag-verifies",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha512"
+  },
+  {
+   "id": "b14-tag-pointing-at-another-commit-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "tag_target_other_commit",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "b14-tag-retargeted-after-signing-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "retarget_tag_object",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "b14-tag-of-tag-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "tag_of_tag",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "b14-tampered-commit-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "tamper_message",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "b14-wrong-namespace-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "wrong_namespace",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ssh_sig_invalid_namespace"
+   }
+  },
+  {
+   "id": "b14-untrusted-signer-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "other_key",
+   "mutation": "none",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "b14-reserved-pq-signature-closes",
+   "refs": [
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "reserved_pq_envelope",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "b14-core-tag-binding-mismatch-refused",
+   "refs": [
+    "B14"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": true,
+    "verified": true,
+    "matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "b14-core-tag-binding-match-admitted",
+   "refs": [
+    "B14"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": true,
+    "verified": true,
+    "matches": true
+   }
+  },
+  {
+   "id": "b14-core-commit-needs-no-tag-binding",
+   "refs": [
+    "B14"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": false,
+    "verified": true,
+    "matches": false
+   }
+  },
+  {
+   "id": "b17-rmw-preimage-changed",
+   "refs": [
+    "B17"
+   ],
+   "kind": "rmw",
+   "scenario": "preimage_changed"
+  },
+  {
+   "id": "b17-rmw-discovery-preimage",
+   "refs": [
+    "B17"
+   ],
+   "kind": "rmw",
+   "scenario": "discovery_preimage"
+  },
+  {
+   "id": "b17-rmw-no-delete-before-rename",
+   "refs": [
+    "B17"
+   ],
+   "kind": "rmw",
+   "scenario": "no_delete_before_rename"
+  },
+  {
+   "id": "b17-rmw-threads-no-lost-update",
+   "refs": [
+    "B17"
+   ],
+   "kind": "rmw",
+   "scenario": "threads_no_lost_update"
+  },
+  {
+   "id": "b22-rmw-reload-failure-is-unavailable-not-stale",
+   "refs": [
+    "B22"
+   ],
+   "kind": "rmw",
+   "scenario": "reload_failure_unavailable"
+  },
+  {
+   "id": "b22-rmw-no-delete-before-rename",
+   "refs": [
+    "B22"
+   ],
+   "kind": "rmw",
+   "scenario": "no_delete_before_rename"
+  },
+  {
+   "id": "b17-publication-preimage-mismatch-refused",
+   "refs": [
+    "B17"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "staged",
+    "preimage_matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "publication_preimage_mismatch"
+   }
+  },
+  {
+   "id": "b17-publication-preimage-match-commits",
+   "refs": [
+    "B17"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "staged",
+    "preimage_matches": true
+   },
+   "expect": {
+    "value": "committed"
+   }
+  },
+  {
+   "id": "b22-credential-mirror-has-one-authority",
+   "refs": [
+    "B22"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_credential_store(harness=codex,store=file)",
+     "user": {
+      "/environments/credential_store/*/codex_cli": "file",
+      "/runtimes/codex_cli/credential_store": "file"
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,enabled=false)",
+     "user": {
+      "/environments/credential_store/*/codex_cli": "file",
+      "/runtimes/codex_cli/credential_store": "file"
+     }
+    },
+    {
+     "mutate": "set_runtime(harness=codex,credential_store=keychain)",
+     "user": {
+      "/environments/credential_store/*/codex_cli": "keychain",
+      "/runtimes/codex_cli/credential_store": "keychain"
+     }
+    },
+    {
+     "mutate": "unset_credential_store(harness=codex)",
+     "user_absent": [
+      "/environments/credential_store/*/codex_cli",
+      "/runtimes/codex_cli/credential_store"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b22-configured-and-effective-views-are-separate",
+   "refs": [
+    "B22"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 12,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=security_posture,value=\"hardened\")",
+     "user": {
+      "/security_posture": "hardened"
+     },
+     "effective": {
+      "/security_posture": "hardened"
+     }
+    },
+    {
+     "query": "env_configured(knob=security_posture)",
+     "json": {
+      "/value": "hardened"
+     }
+    }
+   ]
+  },
+  {
+   "id": "b18-duplicate-named-argument-refused",
+   "refs": [
+    "B18"
+   ],
+   "kind": "core",
+   "op": "query_normalize",
+   "args": {
+    "input": "set_env(knob=overlays_allowed,knob=overlays_allowed,value=true)",
+    "positional": [
+     "knob",
+     "value"
+    ],
+    "booleans": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_argument"
+   }
+  },
+  {
+   "id": "b18-positional-plus-named-duplicate-refused",
+   "refs": [
+    "B18"
+   ],
+   "kind": "core",
+   "op": "query_normalize",
+   "args": {
+    "input": "set_env(overlays_allowed,knob=overlays_allowed,value=true)",
+    "positional": [
+     "knob",
+     "value"
+    ],
+    "booleans": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_argument"
+   }
+  },
+  {
+   "id": "b18-apply-refuses-named-twice",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,knob=overlays_allowed,value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-dry-run-refuses-named-twice",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,knob=overlays_allowed,value=true)",
+     "dry_run": true,
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-apply-refuses-positional-and-named",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(overlays_allowed,knob=overlays_allowed,value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-dry-run-refuses-positional-and-named",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(overlays_allowed,knob=overlays_allowed,value=true)",
+     "dry_run": true,
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-apply-refuses-path-and-knob",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(path=[\"overlays_allowed\"],knob=overlays_allowed,value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-dry-run-refuses-path-and-knob",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(path=[\"overlays_allowed\"],knob=overlays_allowed,value=true)",
+     "dry_run": true,
+     "expect": {
+      "verdict": "Refuse",
+      "code": "duplicate_argument"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-confirmation-required-before-any-batch-effect",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true); unset_env(knob=overlays_allowed)",
+     "confirm": false,
+     "expect": {
+      "verdict": "Refuse",
+      "code": "confirmation_required"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-batch-with-confirmation-positive-control",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "confirm": true,
+     "written": true,
+     "user": {
+      "/environments/overlays_allowed": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "b18-query-verb-cannot-mutate",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "query": "set_env(knob=overlays_allowed,value=true)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unknown_knob"
+     },
+     "written": false
+    }
+   ]
+  },
+  {
+   "id": "b18-refused-projection-never-commits",
+   "refs": [
+    "B18"
+   ],
+   "kind": "agent_script",
+   "files": {},
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true) { nonexistent }",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unknown_field"
+     },
+     "written": false
+    }
+   ]
+  }
+ ]
+}
