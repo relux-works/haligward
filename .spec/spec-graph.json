@@ -1,716 +1,716 @@
 {
-  "schema": "axiloom-spec-graph/v2",
+  "board_seq": 902,
+  "edges": [
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-004"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-005"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-006"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-007"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-009"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-010"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-011"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-012"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-013"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-015"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-016"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-017"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-018"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-019"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-020"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-021"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-022"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-009"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-010"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-011"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-012"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-013"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-004",
+      "target": "CONF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-004",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-005",
+      "target": "CONF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-005",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-006",
+      "target": "CONF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-006",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-006",
+      "target": "SPEC-009"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-006",
+      "target": "SPEC-017"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "CONF-009"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-010"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-011"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-012"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-015"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-016"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-017"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-018"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-019"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-020"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-009",
+      "target": "CONF-002"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-010",
+      "target": "CONF-004"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-011",
+      "target": "CONF-005"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-011",
+      "target": "SPEC-022"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-012",
+      "target": "CONF-006"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-013",
+      "target": "CONF-007"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-015",
+      "target": "CONF-008"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-016",
+      "target": "CONF-008"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-017",
+      "target": "CONF-010"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-017",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-017",
+      "target": "SPEC-018"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-017",
+      "target": "SPEC-019"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-017",
+      "target": "SPEC-020"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-018",
+      "target": "CONF-011"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-018",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-019",
+      "target": "CONF-011"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-019",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-020",
+      "target": "CONF-012"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-020",
+      "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-021",
+      "target": "CONF-013"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-021",
+      "target": "SPEC-022"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-022",
+      "target": "CONF-013"
+    }
+  ],
+  "nodes": [
+    {
+      "depth": 0,
+      "entity_id": "ent_fyvo4k4lhus5nxar7tbrc5lfxu",
+      "file": "specs/AXIOM-261126-39atr4.md",
+      "key": "AXIOM-261126-39atr4",
+      "rev_id": "rev_ppunrs567esaz7ziz4px2yudae",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "AXIOM-261126-39atr4: Haligward Agent Environment, Composition & Decoupled Provider Foundation",
+      "type": "axiom"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_ncslb5kknimt4vxmkhkddtfwji",
+      "file": "specs/SPEC-004.md",
+      "key": "SPEC-004",
+      "rev_id": "rev_2efhelz4tcnkummji2fmpgxcaa",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_oruzxghhnsfssppynmdh4va6xi",
+      "file": "specs/SPEC-005.md",
+      "key": "SPEC-005",
+      "rev_id": "rev_wbtstbzwawk7zr3ttzrp4ehhke",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010)",
+      "type": "spec"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_syxuxwbhi6fjwiung5uxn77r7q",
+      "file": "specs/SPEC-006.md",
+      "key": "SPEC-006",
+      "rev_id": "rev_5skxyqhatszfeguen4qjh463hu",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)",
+      "type": "spec"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_t4lf23rq7m7zn3h23kyqqt7ll4",
+      "file": "specs/SPEC-007.md",
+      "key": "SPEC-007",
+      "rev_id": "rev_xuuqlb5jcqgqc36cpju7u4f6sq",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_3ol5i223elfnige6mud7wf5bla",
+      "file": "specs/SPEC-009.md",
+      "key": "SPEC-009",
+      "rev_id": "rev_jhl267lwoe7qaniqpp6quz3ruu",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_zd7zi7gr5ji6f2zxvoqlzkadh4",
+      "file": "specs/SPEC-010.md",
+      "key": "SPEC-010",
+      "rev_id": "rev_mjzhr3c2ebzrrsegtgompyz4qa",
+      "rev_no": 5,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_urtcovj2wkwjm4fysz3igs62m4",
+      "file": "specs/SPEC-011.md",
+      "key": "SPEC-011",
+      "rev_id": "rev_awrvvrj3vgfuacb7cvtvjhl2dq",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_uya6qryivniamplphmm3u3if7y",
+      "file": "specs/SPEC-012.md",
+      "key": "SPEC-012",
+      "rev_id": "rev_7vlkamukzkdghbqvonezfboiia",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward & haligward-configurator (HW-API-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_nwc4j2osubuf7whgbic3yvx6w4",
+      "file": "specs/SPEC-013.md",
+      "key": "SPEC-013",
+      "rev_id": "rev_d2dj4ze25a73pajp6px576h3je",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-013: Zero-Downtime Legacy Brand Compatibility & 3-Tier Fallback Resolution (HW-MIG-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_exvjbprwauzt5lg4skmjvf6qmi",
+      "file": "specs/SPEC-015.md",
+      "key": "SPEC-015",
+      "rev_id": "rev_is6oe2e4lnbn2sgu7fzh4ikjw4",
+      "rev_no": 5,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_6rsfnrcaktbe5b5ela7zqaeeve",
+      "file": "specs/SPEC-016.md",
+      "key": "SPEC-016",
+      "rev_id": "rev_6ppmsp2qjqxociavgarqsvwkuq",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-016: Declarative LaunchSpec, Fleet Up & Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007)",
+      "type": "spec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_nbosp7pveo4dhddnb4intapyn4",
+      "file": "specs/SPEC-017.md",
+      "key": "SPEC-017",
+      "rev_id": "rev_q5vqq72j3idkyxuwemipmoobfy",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)",
+      "type": "spec"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_zo7j5tsmzi7522ie6m47lq6vgy",
+      "file": "specs/SPEC-018.md",
+      "key": "SPEC-018",
+      "rev_id": "rev_volruf4pwxcr7dt7i66uq3tcnu",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)",
+      "type": "spec"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_7jbehiinmnnlgpz2jr6wz725we",
+      "file": "specs/SPEC-019.md",
+      "key": "SPEC-019",
+      "rev_id": "rev_4ei3cla3f6orqx4wpugwnvga24",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_ozelfj2xzthtd5bkpxzvbsoree",
+      "file": "specs/SPEC-020.md",
+      "key": "SPEC-020",
+      "rev_id": "rev_isokyhezzyzd64hffruqzqaeom",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_kmqrft3qwhp2kkonnvxekfispu",
+      "file": "specs/SPEC-021.md",
+      "key": "SPEC-021",
+      "rev_id": "rev_unocmod22m76u3cvjst47xmzqy",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010)",
+      "type": "spec"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_qjijunlmr2bigsvh5o3ulc5euy",
+      "file": "specs/SPEC-022.md",
+      "key": "SPEC-022",
+      "rev_id": "rev_5e3njxoymgmapayci6gyw5ok7i",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening & Bounded AgentQuery Subset (HW-KNOB-001..010)",
+      "type": "spec"
+    },
+    {
+      "depth": 4,
+      "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
+      "file": "specs/REG-001.md",
+      "key": "REG-001",
+      "rev_id": "rev_hjq6avfpouqvtl6ef774lgopwa",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry",
+      "type": "registry"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_fzaoh3rl5l56nykwksneilwdpu",
+      "file": "specs/CONF-001.md",
+      "key": "CONF-001",
+      "rev_id": "rev_ty726qrtn7coi4idr7uro4mriu",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)",
+      "type": "conformance"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_dz3jme4poduiez4cefka32nzoi",
+      "file": "specs/CONF-002.md",
+      "key": "CONF-002",
+      "rev_id": "rev_yuh4udbtcfgayc7qzzwf2qswlq",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)",
+      "type": "conformance"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_7wzssnga24ekhu3xqqk43pjida",
+      "file": "specs/CONF-004.md",
+      "key": "CONF-004",
+      "rev_id": "rev_kondnlh7pedbxhy37kqmuwwiei",
+      "rev_no": 4,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010)",
+      "type": "conformance"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_icfakafezni42wybomovblchwu",
+      "file": "specs/CONF-005.md",
+      "key": "CONF-005",
+      "rev_id": "rev_sqtowy33vtld3gwcp5uycerqoq",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011)",
+      "type": "conformance"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_wjnlqfbj3jkun3hex7w5puabhe",
+      "file": "specs/CONF-006.md",
+      "key": "CONF-006",
+      "rev_id": "rev_sca33eui2u7kjrgvzg3lu4f5c4",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012)",
+      "type": "conformance"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_l3naksxwywao3elaohrepj2nz4",
+      "file": "specs/CONF-007.md",
+      "key": "CONF-007",
+      "rev_id": "rev_pj5xnfjf6ru3ffkvgvyd3buvxm",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013)",
+      "type": "conformance"
+    },
+    {
+      "depth": 3,
+      "entity_id": "ent_bg2iynax5rcmxmsfawiy5ievuq",
+      "file": "specs/CONF-008.md",
+      "key": "CONF-008",
+      "rev_id": "rev_redyjwwteancftqlzqrwh5a7we",
+      "rev_no": 3,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-008: Declarative LaunchSpec, Fleet Up & Provider Integration Conformance Suite (SPEC-015, SPEC-016)",
+      "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_hyvfm4vo5alobsm6x467q5chba",
+      "file": "specs/CONF-009.md",
+      "key": "CONF-009",
+      "rev_id": "rev_tlyvgjxp6hcolaujddkktkg5mq",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)",
+      "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_df63wzu6gnnos57ckngj6oammu",
+      "file": "specs/CONF-010.md",
+      "key": "CONF-010",
+      "rev_id": "rev_lffbhpaiv5xrrvdxfu2tr7wkye",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)",
+      "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_dtkuklul7jqjivt3chmulruloa",
+      "file": "specs/CONF-011.md",
+      "key": "CONF-011",
+      "rev_id": "rev_h7xw2jknuq3atdgl7xp2oon3gy",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)",
+      "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_qji75m4wqgky3hjguxa5rd2sea",
+      "file": "specs/CONF-012.md",
+      "key": "CONF-012",
+      "rev_id": "rev_kyvqpxdtdfjb37kvrcaz76eh3q",
+      "rev_no": 2,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)",
+      "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_u5d32gevjovqtvvypvs4tokcci",
+      "file": "specs/CONF-013.md",
+      "key": "CONF-013",
+      "rev_id": "rev_o7dc3o6uftnrt745epat2yckfm",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)",
+      "type": "conformance"
+    }
+  ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
-  "project_slug": "haligward",
   "project_name": "Haligward",
-  "board_seq": 849,
+  "project_slug": "haligward",
+  "schema": "axiloom-spec-graph/v2",
   "stats": {
-    "total_nodes": 31,
+    "by_state": {
+      "accepted": 31
+    },
     "by_type": {
       "axiom": 1,
       "conformance": 12,
       "registry": 1,
       "spec": 17
     },
-    "by_state": {
-      "accepted": 31
-    },
-    "support_edges": 64
-  },
-  "nodes": [
-    {
-      "key": "AXIOM-261126-39atr4",
-      "entity_id": "ent_fyvo4k4lhus5nxar7tbrc5lfxu",
-      "type": "axiom",
-      "title": "AXIOM-261126-39atr4: Haligward Agent Environment, Composition \u0026 Decoupled Provider Foundation",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_ppunrs567esaz7ziz4px2yudae",
-      "depth": 0,
-      "file": "specs/AXIOM-261126-39atr4.md"
-    },
-    {
-      "key": "SPEC-004",
-      "entity_id": "ent_ncslb5kknimt4vxmkhkddtfwji",
-      "type": "spec",
-      "title": "SPEC-004: Context Manifests, Same-Repo Relative Composition \u0026 Deterministic Closure Graph (HW-CTX-001..008)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_2efhelz4tcnkummji2fmpgxcaa",
-      "depth": 1,
-      "file": "specs/SPEC-004.md"
-    },
-    {
-      "key": "SPEC-005",
-      "entity_id": "ent_oruzxghhnsfssppynmdh4va6xi",
-      "type": "spec",
-      "title": "SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 \u0026 CCJ-1 (HW-SKIL-001..010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_wbtstbzwawk7zr3ttzrp4ehhke",
-      "depth": 1,
-      "file": "specs/SPEC-005.md"
-    },
-    {
-      "key": "SPEC-006",
-      "entity_id": "ent_syxuxwbhi6fjwiung5uxn77r7q",
-      "type": "spec",
-      "title": "SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough \u0026 Snapshot Launch (HW-ENV-001..009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_5skxyqhatszfeguen4qjh463hu",
-      "depth": 1,
-      "file": "specs/SPEC-006.md"
-    },
-    {
-      "key": "SPEC-007",
-      "entity_id": "ent_t4lf23rq7m7zn3h23kyqqt7ll4",
-      "type": "spec",
-      "title": "SPEC-007: Config-Driven Provider Registry (providers.*) \u0026 Closed Subprocess Boundaries (HW-PROV-001..009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_xuuqlb5jcqgqc36cpju7u4f6sq",
-      "depth": 1,
-      "file": "specs/SPEC-007.md"
-    },
-    {
-      "key": "SPEC-009",
-      "entity_id": "ent_3ol5i223elfnige6mud7wf5bla",
-      "type": "spec",
-      "title": "SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_jhl267lwoe7qaniqpp6quz3ruu",
-      "depth": 2,
-      "file": "specs/SPEC-009.md"
-    },
-    {
-      "key": "SPEC-010",
-      "entity_id": "ent_zd7zi7gr5ji6f2zxvoqlzkadh4",
-      "type": "spec",
-      "title": "SPEC-010: Dynamic Global Host Harness \u0026 Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 5,
-      "rev_id": "rev_mjzhr3c2ebzrrsegtgompyz4qa",
-      "depth": 2,
-      "file": "specs/SPEC-010.md"
-    },
-    {
-      "key": "SPEC-011",
-      "entity_id": "ent_urtcovj2wkwjm4fysz3igs62m4",
-      "type": "spec",
-      "title": "SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine \u0026 Provider Registry Admin (HW-CFG-001..009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_awrvvrj3vgfuacb7cvtvjhl2dq",
-      "depth": 2,
-      "file": "specs/SPEC-011.md"
-    },
-    {
-      "key": "SPEC-012",
-      "entity_id": "ent_uya6qryivniamplphmm3u3if7y",
-      "type": "spec",
-      "title": "SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward \u0026 haligward-configurator (HW-API-001..008)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_7vlkamukzkdghbqvonezfboiia",
-      "depth": 2,
-      "file": "specs/SPEC-012.md"
-    },
-    {
-      "key": "SPEC-013",
-      "entity_id": "ent_nwc4j2osubuf7whgbic3yvx6w4",
-      "type": "spec",
-      "title": "SPEC-013: Zero-Downtime Legacy Brand Compatibility \u0026 3-Tier Fallback Resolution (HW-MIG-001..008)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_d2dj4ze25a73pajp6px576h3je",
-      "depth": 1,
-      "file": "specs/SPEC-013.md"
-    },
-    {
-      "key": "SPEC-015",
-      "entity_id": "ent_exvjbprwauzt5lg4skmjvf6qmi",
-      "type": "spec",
-      "title": "SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 5,
-      "rev_id": "rev_is6oe2e4lnbn2sgu7fzh4ikjw4",
-      "depth": 2,
-      "file": "specs/SPEC-015.md"
-    },
-    {
-      "key": "SPEC-016",
-      "entity_id": "ent_6rsfnrcaktbe5b5ela7zqaeeve",
-      "type": "spec",
-      "title": "SPEC-016: Declarative LaunchSpec, Fleet Up \u0026 Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_6ppmsp2qjqxociavgarqsvwkuq",
-      "depth": 2,
-      "file": "specs/SPEC-016.md"
-    },
-    {
-      "key": "SPEC-017",
-      "entity_id": "ent_nbosp7pveo4dhddnb4intapyn4",
-      "type": "spec",
-      "title": "SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning \u0026 git-cow Staging (HW-SEAT-001..009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_q5vqq72j3idkyxuwemipmoobfy",
-      "depth": 2,
-      "file": "specs/SPEC-017.md"
-    },
-    {
-      "key": "SPEC-018",
-      "entity_id": "ent_zo7j5tsmzi7522ie6m47lq6vgy",
-      "type": "spec",
-      "title": "SPEC-018: Universal Zero-Secret Capability Proxy \u0026 Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_volruf4pwxcr7dt7i66uq3tcnu",
-      "depth": 3,
-      "file": "specs/SPEC-018.md"
-    },
-    {
-      "key": "SPEC-019",
-      "entity_id": "ent_7jbehiinmnnlgpz2jr6wz725we",
-      "type": "spec",
-      "title": "SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF \u0026 nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_4ei3cla3f6orqx4wpugwnvga24",
-      "depth": 3,
-      "file": "specs/SPEC-019.md"
-    },
-    {
-      "key": "SPEC-020",
-      "entity_id": "ent_ozelfj2xzthtd5bkpxzvbsoree",
-      "type": "spec",
-      "title": "SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) \u0026 Shadow-Pair Verification (HW-MAIL-001..008)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_isokyhezzyzd64hffruqzqaeom",
-      "depth": 3,
-      "file": "specs/SPEC-020.md"
-    },
-    {
-      "key": "SPEC-021",
-      "entity_id": "ent_kmqrft3qwhp2kkonnvxekfispu",
-      "type": "spec",
-      "title": "SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter \u0026 Bounded Verification Contract (HW-CORE-001..010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_unocmod22m76u3cvjst47xmzqy",
-      "depth": 1,
-      "file": "specs/SPEC-021.md"
-    },
-    {
-      "key": "SPEC-022",
-      "entity_id": "ent_qjijunlmr2bigsvh5o3ulc5euy",
-      "type": "spec",
-      "title": "SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening \u0026 Bounded AgentQuery Subset (HW-KNOB-001..010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 1,
-      "rev_id": "rev_5e3njxoymgmapayci6gyw5ok7i",
-      "depth": 3,
-      "file": "specs/SPEC-022.md"
-    },
-    {
-      "key": "REG-001",
-      "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
-      "type": "registry",
-      "title": "REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic \u0026 Refusal Code Registry",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_hjq6avfpouqvtl6ef774lgopwa",
-      "depth": 4,
-      "file": "specs/REG-001.md"
-    },
-    {
-      "key": "CONF-001",
-      "entity_id": "ent_fzaoh3rl5l56nykwksneilwdpu",
-      "type": "conformance",
-      "title": "CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck \u0026 Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_ty726qrtn7coi4idr7uro4mriu",
-      "depth": 5,
-      "file": "specs/CONF-001.md"
-    },
-    {
-      "key": "CONF-002",
-      "entity_id": "ent_dz3jme4poduiez4cefka32nzoi",
-      "type": "conformance",
-      "title": "CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_yuh4udbtcfgayc7qzzwf2qswlq",
-      "depth": 3,
-      "file": "specs/CONF-002.md"
-    },
-    {
-      "key": "CONF-004",
-      "entity_id": "ent_7wzssnga24ekhu3xqqk43pjida",
-      "type": "conformance",
-      "title": "CONF-004: Host Harness \u0026 Model Availability Registry Conformance Suite (SPEC-010)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 4,
-      "rev_id": "rev_kondnlh7pedbxhy37kqmuwwiei",
-      "depth": 3,
-      "file": "specs/CONF-004.md"
-    },
-    {
-      "key": "CONF-005",
-      "entity_id": "ent_icfakafezni42wybomovblchwu",
-      "type": "conformance",
-      "title": "CONF-005: haligward-configurator \u0026 Shared Machine Config Engine Conformance Suite (SPEC-011)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_sqtowy33vtld3gwcp5uycerqoq",
-      "depth": 3,
-      "file": "specs/CONF-005.md"
-    },
-    {
-      "key": "CONF-006",
-      "entity_id": "ent_wjnlqfbj3jkun3hex7w5puabhe",
-      "type": "conformance",
-      "title": "CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward \u0026 haligward-configurator (SPEC-012)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_sca33eui2u7kjrgvzg3lu4f5c4",
-      "depth": 3,
-      "file": "specs/CONF-006.md"
-    },
-    {
-      "key": "CONF-007",
-      "entity_id": "ent_l3naksxwywao3elaohrepj2nz4",
-      "type": "conformance",
-      "title": "CONF-007: Haligward Zero-Downtime Legacy Compatibility \u0026 3-Tier Fallback Conformance Suite (SPEC-013)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_pj5xnfjf6ru3ffkvgvyd3buvxm",
-      "depth": 2,
-      "file": "specs/CONF-007.md"
-    },
-    {
-      "key": "CONF-008",
-      "entity_id": "ent_bg2iynax5rcmxmsfawiy5ievuq",
-      "type": "conformance",
-      "title": "CONF-008: Declarative LaunchSpec, Fleet Up \u0026 Provider Integration Conformance Suite (SPEC-015, SPEC-016)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 3,
-      "rev_id": "rev_redyjwwteancftqlzqrwh5a7we",
-      "depth": 3,
-      "file": "specs/CONF-008.md"
-    },
-    {
-      "key": "CONF-009",
-      "entity_id": "ent_hyvfm4vo5alobsm6x467q5chba",
-      "type": "conformance",
-      "title": "CONF-009: Config-Driven Provider Registry (providers.*) \u0026 Drop-In Mock Replaceability Suite (SPEC-007)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_tlyvgjxp6hcolaujddkktkg5mq",
-      "depth": 5,
-      "file": "specs/CONF-009.md"
-    },
-    {
-      "key": "CONF-010",
-      "entity_id": "ent_df63wzu6gnnos57ckngj6oammu",
-      "type": "conformance",
-      "title": "CONF-010: OS Seat Provider (haligward-seat) \u0026 Zero-Secret Provisioning Conformance Suite (SPEC-017)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_lffbhpaiv5xrrvdxfu2tr7wkye",
-      "depth": 5,
-      "file": "specs/CONF-010.md"
-    },
-    {
-      "key": "CONF-011",
-      "entity_id": "ent_dtkuklul7jqjivt3chmulruloa",
-      "type": "conformance",
-      "title": "CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) \u0026 Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_h7xw2jknuq3atdgl7xp2oon3gy",
-      "depth": 5,
-      "file": "specs/CONF-011.md"
-    },
-    {
-      "key": "CONF-012",
-      "entity_id": "ent_qji75m4wqgky3hjguxa5rd2sea",
-      "type": "conformance",
-      "title": "CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) \u0026 Shadow-Pair Conformance Suite (SPEC-020)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 2,
-      "rev_id": "rev_kyvqpxdtdfjb37kvrcaz76eh3q",
-      "depth": 5,
-      "file": "specs/CONF-012.md"
-    },
-    {
-      "key": "CONF-013",
-      "entity_id": "ent_u5d32gevjovqtvvypvs4tokcci",
-      "type": "conformance",
-      "title": "CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 \u0026 B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)",
-      "state": "accepted",
-      "support_state": "supported",
-      "rev_no": 1,
-      "rev_id": "rev_o7dc3o6uftnrt745epat2yckfm",
-      "depth": 5,
-      "file": "specs/CONF-013.md"
-    }
-  ],
-  "edges": [
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-004",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-005",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-006",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-007",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-009",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-010",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-011",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-012",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-013",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-015",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-016",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-017",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-018",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-019",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-020",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-021",
-      "kind": "supports"
-    },
-    {
-      "source": "AXIOM-261126-39atr4",
-      "target": "SPEC-022",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-001",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-009",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-010",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-011",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-012",
-      "kind": "supports"
-    },
-    {
-      "source": "REG-001",
-      "target": "CONF-013",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-004",
-      "target": "CONF-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-004",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-005",
-      "target": "CONF-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-005",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-006",
-      "target": "CONF-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-006",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-006",
-      "target": "SPEC-009",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-006",
-      "target": "SPEC-017",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "CONF-009",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-010",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-011",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-012",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-015",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-016",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-017",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-018",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-019",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-007",
-      "target": "SPEC-020",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-009",
-      "target": "CONF-002",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-010",
-      "target": "CONF-004",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-011",
-      "target": "CONF-005",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-011",
-      "target": "SPEC-022",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-012",
-      "target": "CONF-006",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-013",
-      "target": "CONF-007",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-015",
-      "target": "CONF-008",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-016",
-      "target": "CONF-008",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-017",
-      "target": "CONF-010",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-017",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-017",
-      "target": "SPEC-018",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-017",
-      "target": "SPEC-019",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-017",
-      "target": "SPEC-020",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-018",
-      "target": "CONF-011",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-018",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-019",
-      "target": "CONF-011",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-019",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-020",
-      "target": "CONF-012",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-020",
-      "target": "REG-001",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-021",
-      "target": "CONF-013",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-021",
-      "target": "SPEC-022",
-      "kind": "supports"
-    },
-    {
-      "source": "SPEC-022",
-      "target": "CONF-013",
-      "kind": "supports"
-    }
-  ]
+    "support_edges": 64,
+    "total_nodes": 31
+  }
 }
