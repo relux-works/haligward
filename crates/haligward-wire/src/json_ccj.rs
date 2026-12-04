@@ -117,7 +117,9 @@ impl Parser<'_> {
             self.pos += 1;
             match b {
                 b'"' => {
-                    return Ok(serde_json::from_slice(self.input.get(start..self.pos).ok_or(WireError::InvalidJson)?)?);
+                    return Ok(serde_json::from_slice(
+                        self.input.get(start..self.pos).ok_or(WireError::InvalidJson)?,
+                    )?);
                 }
                 b'\\' => {
                     if self.peek().is_none() {
@@ -184,6 +186,10 @@ impl Parser<'_> {
                     b"false" => Ok(Value::Bool(false)),
                     _ => {
                         let text = std::str::from_utf8(raw).map_err(|_| WireError::InvalidJson)?;
+                        let digits = text.strip_prefix('-').unwrap_or(text);
+                        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(WireError::InvalidJson);
+                        }
                         let number = text.parse::<i64>().map_err(|_| WireError::CcjNumberOutOfBounds)?;
                         if number.to_string() != text || !(-MAX_CCJ_SAFE_INT..=MAX_CCJ_SAFE_INT).contains(&number) {
                             return Err(WireError::CcjNumberOutOfBounds);

@@ -306,12 +306,14 @@ pub fn render_output_fields(value: &Value, format: OutputFormat, fields: &[Strin
             Some(v) => String::from_utf8(json_ccj::canonical(v)?).map_err(|_| WireError::InvalidJson),
         }
     }
-    fn keys(map: Option<&Map<String, Value>>, fields: &[String]) -> Vec<String> {
-        if map.is_none_or(|m| fields.iter().any(|f| m.contains_key(f))) {
-            fields.to_vec()
-        } else {
-            map.into_iter().flat_map(|m| m.keys().cloned()).collect()
+    fn keys(map: Option<&Map<String, Value>>, fields: &[String]) -> Result<Vec<String>> {
+        if fields.is_empty() {
+            return Ok(map.into_iter().flat_map(|m| m.keys().cloned()).collect());
         }
+        if map.is_some_and(|m| fields.iter().any(|f| !m.contains_key(f))) {
+            return Err(WireError::UnknownField);
+        }
+        Ok(fields.to_vec())
     }
     fn csv(s: &str) -> String {
         if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.into() }
@@ -320,8 +322,11 @@ pub fn render_output_fields(value: &Value, format: OutputFormat, fields: &[Strin
         if !rows.iter().all(Value::is_object) {
             return json();
         }
-        let fields = keys(rows.first().and_then(Value::as_object), fields);
-        let mut out = format!("{}\n", fields.join(","));
+        let fields = keys(rows.first().and_then(Value::as_object), fields)?;
+        let mut out = format!(
+            "{}\n",
+            fields.iter().map(|s| csv(s)).collect::<Vec<_>>().join(",")
+        );
         for row in rows {
             let cells = fields.iter().map(|k| cell(row.get(k)).map(|s| csv(&s))).collect::<Result<Vec<_>>>()?;
             out.push_str(&cells.join(","));
@@ -331,8 +336,12 @@ pub fn render_output_fields(value: &Value, format: OutputFormat, fields: &[Strin
     }
     if let Some(map) = value.as_object() {
         let mut out = String::new();
-        for key in keys(Some(map), fields) {
-            out.push_str(&format!("{key}:{}\n", cell(map.get(&key))?.replace('\n', "\\n").replace('\r', "\\r")));
+        for key in keys(Some(map), fields)? {
+            out.push_str(&format!(
+                "{}:{}\n",
+                csv(&key),
+                cell(map.get(&key))?.replace('\n', "\\n").replace('\r', "\\r")
+            ));
         }
         return Ok(out);
     }

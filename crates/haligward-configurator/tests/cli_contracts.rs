@@ -20,11 +20,16 @@ impl Fixture {
         Ok(Self(root))
     }
     fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+        let (flags, rest): (Vec<&str>, Vec<&str>) = args
+            .iter()
+            .copied()
+            .partition(|a| ["--dry-run", "--confirm"].contains(a));
         Command::new(env!("CARGO_BIN_EXE_haligward-configurator"))
             .args(["--home"])
             .arg(&self.0)
             .args(["--format", "json"])
-            .args(args)
+            .args(flags)
+            .args(rest)
             .env_remove("HALIGWARD_SYSTEM_CONFIG")
             .env_remove("ARCHON_SYSTEM_CONFIG")
             .env_remove("CURATOR_SYSTEM_CONFIG")
@@ -61,11 +66,8 @@ impl Drop for Fixture {
 #[test]
 fn zero_config_guide_schema_status_version_and_formats() -> TestResult {
     let f = Fixture::new()?;
-    assert_eq!(
-        f.ok(&["guide"])?.pointer("/config/exists"),
-        Some(&json!(false))
-    );
-    assert_eq!(f.ok(&["schema"])?.get("batch_atomic"), Some(&json!(false)));
+    assert_eq!(f.ok(&["guide"])?.pointer("/config/exists"), Some(&json!(false)));
+    assert_eq!(f.ok(&["schema"])?.get("batch_atomic"), Some(&json!(true)));
     assert_eq!(f.ok(&["status"])?.get("exists"), Some(&json!(false)));
     let out = f.run(&["--version"])?;
     assert!(out.status.success());
@@ -85,7 +87,7 @@ fn source_signers_cli_and_dsl_b1_b1a_b1b() -> TestResult {
     let f = Fixture::new()?;
     for source in ["github.com/example-org/repo", "gitlab.example.net/a/b/c"] {
         let knob = format!("source_signers.{source}");
-        f.ok(&["env", "set", &knob, "[]"])?;
+        f.ok(&["--confirm", "env", "set", &knob, "[]"])?;
         assert_eq!(f.ok(&["env", "get", &knob])?.get("value"), Some(&json!([])));
         f.ok(&["env", "unset", &knob, "--confirm"])?;
         assert_eq!(
@@ -93,7 +95,7 @@ fn source_signers_cli_and_dsl_b1_b1a_b1b() -> TestResult {
                 .get("observation"),
             Some(&json!("absent"))
         );
-        f.ok(&["source-signers", "set", source, "[]"])?;
+        f.ok(&["--confirm", "source-signers", "set", source, "[]"])?;
         assert_eq!(
             f.ok(&["source-signers", "get", source])?.get("value"),
             Some(&json!([]))
@@ -102,6 +104,7 @@ fn source_signers_cli_and_dsl_b1_b1a_b1b() -> TestResult {
         f.ok(&[
             "m",
             &format!("set_source_signers(source=\"{source}\",signers=[])"),
+            "--confirm",
         ])?;
         f.ok(&[
             "m",
@@ -124,16 +127,12 @@ fn dry_run_parity_strict_types_and_no_disk_change_b6_b7_b18() -> TestResult {
             "invalid_knob_value",
         ),
         (
-            vec![
-                "m",
-                "set_runtime(harness=codex,enabled=\"banana\")",
-                "--dry-run",
-            ],
+            vec!["m", "set_runtime(harness=codex,enabled=\"banana\")", "--dry-run"],
             "invalid_knob_value",
         ),
         (
             vec!["env", "set", "overlays_allowed", "banana", "--dry-run"],
-            "ccj1_invalid_number",
+            "invalid_json",
         ),
         (
             vec![
@@ -153,7 +152,7 @@ fn dry_run_parity_strict_types_and_no_disk_change_b6_b7_b18() -> TestResult {
                 "banana",
                 "--dry-run",
             ],
-            "ccj1_invalid_number",
+            "invalid_json",
         ),
     ] {
         f.refused(&args, code)?;
@@ -162,16 +161,9 @@ fn dry_run_parity_strict_types_and_no_disk_change_b6_b7_b18() -> TestResult {
     assert!(!f.0.join(".haligward").exists());
     f.ok(&["env", "set", "overlays_allowed", "true"])?;
     let before = fs::read(f.config())?;
+    f.refused(&["env", "unset", "overlays_allowed"], "confirmation_required")?;
     f.refused(
-        &["env", "unset", "overlays_allowed"],
-        "confirmation_required",
-    )?;
-    f.refused(
-        &[
-            "m",
-            "set_env(knob=overlays_allowed,value=\"false\")",
-            "--dry-run",
-        ],
+        &["m", "set_env(knob=overlays_allowed,value=\"false\")", "--dry-run"],
         "invalid_knob_value",
     )?;
     f.refused(
@@ -270,5 +262,164 @@ fn explicit_config_and_failed_reload_are_never_stale() -> TestResult {
     f.refused(&["--config", path, "status"], "invalid_json")?;
     f.refused(&["--format", "yaml", "status"], "duplicate_argument")?;
     f.refused(&["status", "--mystery"], "unknown_field")?;
+    Ok(())
+}
+
+impl Fixture {
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_haligward-configurator"));
+        cmd.arg("--home").arg(&self.0).args(["--format", "json"]);
+        for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+            for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG", "RUNTIME_PROVIDER"] {
+                cmd.env_remove(format!("{prefix}_{suffix}"));
+            }
+        }
+        cmd
+    }
+    fn seed(&self, path: &std::path::Path, posture: Option<&str>) -> TestResult {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut value = json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{}});
+        if let Some(posture) = posture {
+            value
+                .as_object_mut()
+                .ok_or("object")?
+                .insert("security_posture".into(), json!(posture));
+        }
+        fs::write(path, serde_json::to_vec(&value)?)?;
+        Ok(())
+    }
+}
+#[test]
+fn review_user_env_precedence_legacy_writeback_and_untrusted_system_override() -> TestResult {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+        for suffix in ["CONFIG", "HOME"] {
+            let f = Fixture::new()?;
+            let dir = f.0.join("selected");
+            let path = dir.join("config.json");
+            f.seed(&path, None)?;
+            let override_path = if suffix == "HOME" { &dir } else { &path };
+            let output = f
+                .command()
+                .env(format!("{prefix}_{suffix}"), override_path)
+                .args(["m", "use_profile(profile=example)"])
+                .output()?;
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                serde_json::from_slice::<Value>(&fs::read(&path)?)?.pointer("/environments/current_profile"),
+                Some(&json!("example"))
+            );
+            assert!(!f.config().exists());
+        }
+        for posture in ["permissive", "hardened"] {
+            let f = Fixture::new()?;
+            f.seed(&f.config(), Some(posture))?;
+            let policy = f.0.join("policy.json");
+            fs::write(&policy, br#"{"schema_version":7,"security_posture":"hardened"}"#)?;
+            fs::set_permissions(&policy, fs::Permissions::from_mode(0o666))?;
+            let output = f
+                .command()
+                .env(format!("{prefix}_SYSTEM_CONFIG"), &policy)
+                .arg("status")
+                .output()?;
+            assert!(!output.status.success());
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output.stderr)?.pointer("/error/code"),
+                Some(&json!("policy_path_untrusted"))
+            );
+            let link = f.0.join("policy-link.json");
+            symlink(&policy, &link)?;
+            let output = f
+                .command()
+                .env(format!("{prefix}_SYSTEM_CONFIG"), &link)
+                .arg("status")
+                .output()?;
+            assert!(!output.status.success());
+        }
+    }
+    for legacy in [".archon", ".curator"] {
+        let f = Fixture::new()?;
+        let path = f.0.join(legacy).join("config.json");
+        f.seed(&path, None)?;
+        let output = f.command().args(["m", "use_profile(profile=example)"]).output()?;
+        assert!(output.status.success());
+        assert!(!f.config().exists());
+        assert!(path.with_file_name("config.json.lock").exists());
+    }
+    let f = Fixture::new()?;
+    let high = f.0.join("high/config.json");
+    let low = f.0.join("low/config.json");
+    f.seed(&high, None)?;
+    f.seed(&low, Some("permissive"))?;
+    let output = f
+        .command()
+        .env("HALIGWARD_HOME", high.parent().ok_or("parent")?)
+        .env("ARCHON_CONFIG", &low)
+        .arg("status")
+        .output()?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout)?.get("source_path"),
+        Some(&json!(high.to_str().ok_or("path")?))
+    );
+    Ok(())
+}
+#[test]
+fn review_flags_are_values_after_subcommand_and_non_utf8_is_closed() -> TestResult {
+    use std::os::unix::ffi::OsStringExt;
+    let f = Fixture::new()?;
+    let output = f
+        .command()
+        .args(["runtime", "set", "claude", "--notes", "--dry-run"])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(f.config())?)?.pointer("/runtimes/claude_code/notes"),
+        Some(&json!("--dry-run"))
+    );
+    let output = f
+        .command()
+        .args(["--", "runtime", "set", "claude", "--notes", "--confirm"])
+        .output()?;
+    assert!(output.status.success());
+    let bad = std::ffi::OsString::from_vec(vec![0xff]);
+    for args in [
+        vec![bad.clone()],
+        vec!["--config".into(), bad.clone(), "status".into()],
+        vec!["--home".into(), bad, "status".into()],
+    ] {
+        let output = f.command().args(args).output()?;
+        assert!(!output.status.success());
+        assert_ne!(output.status.code(), Some(101));
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stderr)?.pointer("/error/code"),
+            Some(&json!("config_unavailable"))
+        );
+    }
+    Ok(())
+}
+#[test]
+fn review_closed_stdout_does_not_panic() -> TestResult {
+    use std::process::Stdio;
+    let f = Fixture::new()?;
+    // A Unix socket whose reader is already gone reliably produces EPIPE on the first write.
+    let (writer, reader) = std::os::unix::net::UnixStream::pair()?;
+    drop(reader);
+    let fd: std::os::fd::OwnedFd = writer.into();
+    let output = f.command().arg("config").stdout(Stdio::from(fd)).output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }

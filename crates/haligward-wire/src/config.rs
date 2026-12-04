@@ -198,19 +198,94 @@ pub fn validate_runtime(v: &Value) -> Result<()> {
     }
     Ok(())
 }
+fn launcher_reference(v: &Value) -> Result<&str> {
+    let s = string(v)?;
+    if s.is_empty() || s.len() > 4096 || s.trim() != s || s.chars().any(char::is_control) {
+        return Err(WireError::InvalidKnobValue);
+    }
+    Ok(s)
+}
+fn valid_grant_endpoint(raw: &str) -> bool {
+    if raw.len() > 4096
+        || raw.contains(['@', '?', '#', '\\'])
+        || raw.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Some(rest) = raw.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port) = if let Some(ip) = authority.strip_prefix('[') {
+        let Some((host, suffix)) = ip.split_once(']') else {
+            return false;
+        };
+        if host.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            let Some(port) = suffix.strip_prefix(':') else {
+                return false;
+            };
+            Some(port)
+        };
+        (host, port)
+    } else {
+        let (host, port) = authority
+            .split_once(':')
+            .map_or((authority, None), |(h, p)| (h, Some(p)));
+        if host.len() > 253 || host.split('.').any(|label| {
+            label.is_empty() || label.len() > 63
+                || !label.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+                || !label.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+                || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) {
+            return false;
+        }
+        (host, port)
+    };
+    if host.is_empty()
+        || port.is_some_and(|p| {
+            p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || !p.parse::<u16>().is_ok_and(|n| n > 0)
+        })
+    {
+        return false;
+    }
+    // Inspect decoded path segments too: percent-encoded dot traversal is still traversal.
+    let mut decoded = Vec::new();
+    let mut chars = path.bytes();
+    while let Some(b) = chars.next() {
+        if b == b'%' {
+            let Some(a) = chars.next().and_then(|b| (b as char).to_digit(16)) else {
+                return false;
+            };
+            let Some(b) = chars.next().and_then(|b| (b as char).to_digit(16)) else {
+                return false;
+            };
+            decoded.push((a * 16 + b) as u8);
+        } else {
+            decoded.push(b);
+        }
+    }
+    let Ok(path) = std::str::from_utf8(&decoded) else {
+        return false;
+    };
+    !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && !path.split('/').any(|p| p == "." || p == "..")
+}
 fn validate_extensions(v: &Value) -> Result<()> {
     shape(v, "claude_auth:o grant_service:o proxy:o")?;
     if let Some(p) = v.get("proxy") {
         shape(p, "profile!:s")?;
+        launcher_reference(member(p, "profile")?)?;
     }
     if let Some(g) = v.get("grant_service") {
         shape(g, "endpoint!:s")?;
         let ep = string(member(g, "endpoint")?)?;
-        if !ep.starts_with("https://")
-            || ep.len() <= 8
-            || ep.contains(['@', '?', '#', '\\'])
-            || ep.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
+        if !valid_grant_endpoint(ep) {
             return Err(WireError::InvalidKnobValue);
         }
     }
@@ -221,12 +296,21 @@ fn validate_extensions(v: &Value) -> Result<()> {
         match member(store, "type")?.as_str() {
             Some("file") => {
                 shape(store, "type!:s path!:s")?;
-                if !string(member(store, "path")?)?.starts_with('/') {
+                let path = launcher_reference(member(store, "path")?)?;
+                if !path.starts_with('/')
+                    || (path != "/"
+                        && path
+                            .split('/')
+                            .skip(1)
+                            .any(|p| p.is_empty() || p == "." || p == ".."))
+                {
                     return Err(WireError::InvalidKnobValue);
                 }
             }
             Some("keychain") => {
                 shape(store, "type!:s service!:s account!:s")?;
+                launcher_reference(member(store, "service")?)?;
+                launcher_reference(member(store, "account")?)?;
             }
             _ => return Err(WireError::InvalidKnobValue),
         }
@@ -343,6 +427,11 @@ fn validate_environments(v: &Value, schema: u64) -> Result<()> {
 }
 fn validate_config(v: &Value, system: bool) -> Result<()> {
     json_ccj::canonical(v)?;
+    if v.get("schema_version").and_then(Value::as_u64) == Some(1)
+        && (v.get("security_posture").is_some() || v.get("environments").is_some())
+    {
+        return Err(WireError::UnsupportedSchemaVersion);
+    }
     let obj = shape(
         v,
         "schema_version!:n skills_root:s default_agents:l preferred_locale:s? adapter_mode:s worktree_alias_pattern:s projects:o allowed_sources:l audit:o? security_posture:s audit_registries:a? disable_builtin_registries:b execution:o? build_ssh:o? build_https:o? script_interpreters:o? script_diagnostics_dir:s? environments:o extensions:o runtimes:o providers:o startup_verification:o locked:l",

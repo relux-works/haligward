@@ -123,6 +123,13 @@ impl SourceId {
         }
         Ok(Self(canonical))
     }
+    /// Manifest sources must explicitly use a network URL or SCP syntax.
+    pub fn parse_network_uri(raw: &str) -> Result<Self> {
+        if !raw.contains("://") && !raw.split_once(':').is_some_and(|(host, _)| !host.contains('/')) {
+            return Err(WireError::InvalidSourceIdentity);
+        }
+        Self::parse(raw)
+    }
     pub fn matches_prefix(&self, prefix: &str) -> bool {
         matches_prefix(self.as_str(), prefix)
     }

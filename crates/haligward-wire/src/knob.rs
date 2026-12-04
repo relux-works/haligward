@@ -130,7 +130,7 @@ impl KnobAddress {
             Self::Provider { .. } => 12,
             Self::StartupVerification => 11,
             Self::CredentialStoreDefault { .. } | Self::CredentialStoreProfile { .. } | Self::Runtime { .. } => 5,
-            Self::AllowedSources | Self::SecurityPosture => 1,
+            Self::AllowedSources => 1,
             _ => 2,
         }
     }
