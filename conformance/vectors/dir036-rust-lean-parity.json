@@ -1,0 +1,6261 @@
+{
+ "schema": "haligward-conformance-vectors/v1",
+ "suite": "dir036-rust-lean-parity",
+ "description": "Language-neutral positive and negative vectors for the Rust+Lean 4 core: CCJ-1, EmittedOrder, same-repo single-commit closure, inert skills, the closed 4-harness catalog and native SSHSIG Ed25519 with crypto-agile closure.",
+ "requirements": [
+  "SPEC-021",
+  "HW-CORE-003",
+  "HW-CORE-004",
+  "HW-CORE-005",
+  "HW-CORE-006",
+  "HW-CORE-007",
+  "HW-CORE-009"
+ ],
+ "vectors": [
+  {
+   "id": "ccj1-sorted-keys-nested",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"b\":1,\"a\":{\"d\":[3,2,1],\"c\":null}}",
+   "canonical": "{\"a\":{\"c\":null,\"d\":[3,2,1]},\"b\":1}"
+  },
+  {
+   "id": "ccj1-insignificant-whitespace-dropped",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": " { \"a\" : [ 1 , 2 ] } ",
+   "canonical": "{\"a\":[1,2]}"
+  },
+  {
+   "id": "ccj1-unicode-literal-and-escaped-control",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"k\":\"\u00e9\\n\"}",
+   "canonical": "{\"k\":\"\u00e9\\n\"}"
+  },
+  {
+   "id": "ccj1-bytewise-key-order",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":3,\"_\":2,\"B\":1}",
+   "canonical": "{\"B\":1,\"_\":2,\"a\":3}"
+  },
+  {
+   "id": "ccj1-safe-integer-boundaries",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "[9007199254740991,-9007199254740991,0]",
+   "canonical": "[9007199254740991,-9007199254740991,0]"
+  },
+  {
+   "id": "ccj1-empty-containers",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":{},\"b\":[]}",
+   "canonical": "{\"a\":{},\"b\":[]}"
+  },
+  {
+   "id": "ccj1-require-canonical-accepts-canonical",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,\"b\":[true,false,null]}",
+   "canonical": "{\"a\":1,\"b\":[true,false,null]}",
+   "require_canonical": true
+  },
+  {
+   "id": "ccj1-depth-64-accepted",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+   "canonical": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+  },
+  {
+   "id": "ccj1-reject-number-above-safe-int",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "9007199254740992",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-below-safe-int",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "-9007199254740992",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-float",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "1.5",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-exponent",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "1e2",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-leading-zero",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "01",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-negative-zero",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "-0",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-plus-sign",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "+1",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-number-u64-max",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "18446744073709551615",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-reject-duplicate-key",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,\"a\":2}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_json_key"
+   }
+  },
+  {
+   "id": "ccj1-reject-duplicate-key-via-escape",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,\"\\u0061\":2}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_json_key"
+   }
+  },
+  {
+   "id": "ccj1-reject-nested-duplicate-key",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"x\":{\"y\":{\"z\":0,\"z\":1}}}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "duplicate_json_key"
+   }
+  },
+  {
+   "id": "ccj1-reject-trailing-bytes",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{} true",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-reject-trailing-comma",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\":1,}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-reject-literal-control-char",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"x\":\"\n\"}",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-reject-lone-surrogate",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "\"\\ud800\"",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-reject-depth-65",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "json_depth_exceeded"
+   }
+  },
+  {
+   "id": "ccj1-require-canonical-rejects-unsorted",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"b\":1,\"a\":2}",
+   "require_canonical": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-require-canonical-rejects-whitespace",
+   "refs": [
+    "CCJ-1"
+   ],
+   "kind": "ccj1",
+   "input": "{\"a\": 1}",
+   "require_canonical": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "ccj1-core-int-bound-9007199254740991",
+   "refs": [
+    "CCJ-1",
+    "HW-CORE-008"
+   ],
+   "kind": "core",
+   "op": "ccj_int",
+   "args": {
+    "text": "9007199254740991"
+   },
+   "expect": {}
+  },
+  {
+   "id": "ccj1-core-int-bound--9007199254740991",
+   "refs": [
+    "CCJ-1",
+    "HW-CORE-008"
+   ],
+   "kind": "core",
+   "op": "ccj_int",
+   "args": {
+    "text": "-9007199254740991"
+   },
+   "expect": {}
+  },
+  {
+   "id": "ccj1-core-int-bound-9007199254740992",
+   "refs": [
+    "CCJ-1",
+    "HW-CORE-008"
+   ],
+   "kind": "core",
+   "op": "ccj_int",
+   "args": {
+    "text": "9007199254740992"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "ccj1-core-int-bound--9007199254740992",
+   "refs": [
+    "CCJ-1",
+    "HW-CORE-008"
+   ],
+   "kind": "core",
+   "op": "ccj_int",
+   "args": {
+    "text": "-9007199254740992"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ccj1_invalid_number"
+   }
+  },
+  {
+   "id": "order-differing-weights-dependents-ahead-of-dependencies",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "app",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 5,
+     "required_by": [
+      "app"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "app",
+    "lib"
+   ]
+  },
+  {
+   "id": "order-equal-weights-dependency-first-chain",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "mid",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "leaf",
+     "weight": 0,
+     "required_by": [
+      "mid"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "leaf",
+    "mid",
+    "root"
+   ]
+  },
+  {
+   "id": "order-equal-weights-lexicographic-tiebreak",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "zeta",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "alpha",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "alpha",
+    "zeta",
+    "root"
+   ]
+  },
+  {
+   "id": "order-weight-primary-higher-weight-winner-last",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 9,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "root",
+    "util",
+    "lib"
+   ]
+  },
+  {
+   "id": "order-weight-primary-lower-weight-winner-first",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 9,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "lower-weight",
+   "placement": "winner-first",
+   "order": [
+    "root",
+    "util",
+    "lib"
+   ]
+  },
+  {
+   "id": "order-weight-primary-higher-weight-winner-first",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 9,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-first",
+   "order": [
+    "lib",
+    "util",
+    "root"
+   ]
+  },
+  {
+   "id": "order-weight-primary-lower-weight-winner-last",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 9,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "lower-weight",
+   "placement": "winner-last",
+   "order": [
+    "lib",
+    "util",
+    "root"
+   ]
+  },
+  {
+   "id": "order-equal-weight-members-keep-dependency-first-higher-weight-winner-last",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "root",
+    "lib",
+    "util"
+   ]
+  },
+  {
+   "id": "order-equal-weight-members-keep-dependency-first-higher-weight-winner-first",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-first",
+   "order": [
+    "lib",
+    "util",
+    "root"
+   ]
+  },
+  {
+   "id": "order-dangling-required-by-ignored",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "solo",
+     "weight": 0,
+     "required_by": [
+      "ghost"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "solo"
+   ]
+  },
+  {
+   "id": "order-refuse-cycle",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "a",
+     "weight": 0,
+     "required_by": [
+      "b"
+     ]
+    },
+    {
+     "name": "b",
+     "weight": 0,
+     "required_by": [
+      "a"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "closure_cycle_detected"
+   }
+  },
+  {
+   "id": "order-refuse-duplicate-member",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "a",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "a",
+     "weight": 1,
+     "required_by": []
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "order-close-over-budget-257-members",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "m000",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m001",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m002",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m003",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m004",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m005",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m006",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m007",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m008",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m009",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m010",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m011",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m012",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m013",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m014",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m015",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m016",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m017",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m018",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m019",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m020",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m021",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m022",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m023",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m024",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m025",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m026",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m027",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m028",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m029",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m030",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m031",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m032",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m033",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m034",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m035",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m036",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m037",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m038",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m039",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m040",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m041",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m042",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m043",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m044",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m045",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m046",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m047",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m048",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m049",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m050",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m051",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m052",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m053",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m054",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m055",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m056",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m057",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m058",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m059",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m060",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m061",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m062",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m063",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m064",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m065",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m066",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m067",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m068",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m069",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m070",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m071",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m072",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m073",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m074",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m075",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m076",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m077",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m078",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m079",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m080",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m081",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m082",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m083",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m084",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m085",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m086",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m087",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m088",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m089",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m090",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m091",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m092",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m093",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m094",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m095",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m096",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m097",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m098",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m099",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m100",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m101",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m102",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m103",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m104",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m105",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m106",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m107",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m108",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m109",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m110",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m111",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m112",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m113",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m114",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m115",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m116",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m117",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m118",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m119",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m120",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m121",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m122",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m123",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m124",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m125",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m126",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m127",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m128",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m129",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m130",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m131",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m132",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m133",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m134",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m135",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m136",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m137",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m138",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m139",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m140",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m141",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m142",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m143",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m144",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m145",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m146",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m147",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m148",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m149",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m150",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m151",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m152",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m153",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m154",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m155",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m156",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m157",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m158",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m159",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m160",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m161",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m162",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m163",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m164",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m165",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m166",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m167",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m168",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m169",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m170",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m171",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m172",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m173",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m174",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m175",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m176",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m177",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m178",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m179",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m180",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m181",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m182",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m183",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m184",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m185",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m186",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m187",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m188",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m189",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m190",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m191",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m192",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m193",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m194",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m195",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m196",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m197",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m198",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m199",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m200",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m201",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m202",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m203",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m204",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m205",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m206",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m207",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m208",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m209",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m210",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m211",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m212",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m213",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m214",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m215",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m216",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m217",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m218",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m219",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m220",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m221",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m222",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m223",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m224",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m225",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m226",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m227",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m228",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m229",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m230",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m231",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m232",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m233",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m234",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m235",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m236",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m237",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m238",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m239",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m240",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m241",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m242",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m243",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m244",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m245",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m246",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m247",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m248",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m249",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m250",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m251",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m252",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m253",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m254",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m255",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m256",
+     "weight": 0,
+     "required_by": []
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "expect": {
+    "verdict": "Close",
+    "code": "closure_budget_exceeded"
+   }
+  },
+  {
+   "id": "order-256-members-at-budget-accepted",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "m000",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m001",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m002",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m003",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m004",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m005",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m006",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m007",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m008",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m009",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m010",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m011",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m012",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m013",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m014",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m015",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m016",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m017",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m018",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m019",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m020",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m021",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m022",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m023",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m024",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m025",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m026",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m027",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m028",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m029",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m030",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m031",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m032",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m033",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m034",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m035",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m036",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m037",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m038",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m039",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m040",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m041",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m042",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m043",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m044",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m045",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m046",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m047",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m048",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m049",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m050",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m051",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m052",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m053",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m054",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m055",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m056",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m057",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m058",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m059",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m060",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m061",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m062",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m063",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m064",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m065",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m066",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m067",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m068",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m069",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m070",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m071",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m072",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m073",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m074",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m075",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m076",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m077",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m078",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m079",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m080",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m081",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m082",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m083",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m084",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m085",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m086",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m087",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m088",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m089",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m090",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m091",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m092",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m093",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m094",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m095",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m096",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m097",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m098",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m099",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m100",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m101",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m102",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m103",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m104",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m105",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m106",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m107",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m108",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m109",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m110",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m111",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m112",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m113",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m114",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m115",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m116",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m117",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m118",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m119",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m120",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m121",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m122",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m123",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m124",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m125",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m126",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m127",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m128",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m129",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m130",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m131",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m132",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m133",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m134",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m135",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m136",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m137",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m138",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m139",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m140",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m141",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m142",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m143",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m144",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m145",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m146",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m147",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m148",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m149",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m150",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m151",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m152",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m153",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m154",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m155",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m156",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m157",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m158",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m159",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m160",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m161",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m162",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m163",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m164",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m165",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m166",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m167",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m168",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m169",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m170",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m171",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m172",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m173",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m174",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m175",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m176",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m177",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m178",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m179",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m180",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m181",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m182",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m183",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m184",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m185",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m186",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m187",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m188",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m189",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m190",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m191",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m192",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m193",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m194",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m195",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m196",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m197",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m198",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m199",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m200",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m201",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m202",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m203",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m204",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m205",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m206",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m207",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m208",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m209",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m210",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m211",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m212",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m213",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m214",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m215",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m216",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m217",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m218",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m219",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m220",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m221",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m222",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m223",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m224",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m225",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m226",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m227",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m228",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m229",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m230",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m231",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m232",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m233",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m234",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m235",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m236",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m237",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m238",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m239",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m240",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m241",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m242",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m243",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m244",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m245",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m246",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m247",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m248",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m249",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m250",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m251",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m252",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m253",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m254",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "m255",
+     "weight": 0,
+     "required_by": []
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "m000",
+    "m001",
+    "m002",
+    "m003",
+    "m004",
+    "m005",
+    "m006",
+    "m007",
+    "m008",
+    "m009",
+    "m010",
+    "m011",
+    "m012",
+    "m013",
+    "m014",
+    "m015",
+    "m016",
+    "m017",
+    "m018",
+    "m019",
+    "m020",
+    "m021",
+    "m022",
+    "m023",
+    "m024",
+    "m025",
+    "m026",
+    "m027",
+    "m028",
+    "m029",
+    "m030",
+    "m031",
+    "m032",
+    "m033",
+    "m034",
+    "m035",
+    "m036",
+    "m037",
+    "m038",
+    "m039",
+    "m040",
+    "m041",
+    "m042",
+    "m043",
+    "m044",
+    "m045",
+    "m046",
+    "m047",
+    "m048",
+    "m049",
+    "m050",
+    "m051",
+    "m052",
+    "m053",
+    "m054",
+    "m055",
+    "m056",
+    "m057",
+    "m058",
+    "m059",
+    "m060",
+    "m061",
+    "m062",
+    "m063",
+    "m064",
+    "m065",
+    "m066",
+    "m067",
+    "m068",
+    "m069",
+    "m070",
+    "m071",
+    "m072",
+    "m073",
+    "m074",
+    "m075",
+    "m076",
+    "m077",
+    "m078",
+    "m079",
+    "m080",
+    "m081",
+    "m082",
+    "m083",
+    "m084",
+    "m085",
+    "m086",
+    "m087",
+    "m088",
+    "m089",
+    "m090",
+    "m091",
+    "m092",
+    "m093",
+    "m094",
+    "m095",
+    "m096",
+    "m097",
+    "m098",
+    "m099",
+    "m100",
+    "m101",
+    "m102",
+    "m103",
+    "m104",
+    "m105",
+    "m106",
+    "m107",
+    "m108",
+    "m109",
+    "m110",
+    "m111",
+    "m112",
+    "m113",
+    "m114",
+    "m115",
+    "m116",
+    "m117",
+    "m118",
+    "m119",
+    "m120",
+    "m121",
+    "m122",
+    "m123",
+    "m124",
+    "m125",
+    "m126",
+    "m127",
+    "m128",
+    "m129",
+    "m130",
+    "m131",
+    "m132",
+    "m133",
+    "m134",
+    "m135",
+    "m136",
+    "m137",
+    "m138",
+    "m139",
+    "m140",
+    "m141",
+    "m142",
+    "m143",
+    "m144",
+    "m145",
+    "m146",
+    "m147",
+    "m148",
+    "m149",
+    "m150",
+    "m151",
+    "m152",
+    "m153",
+    "m154",
+    "m155",
+    "m156",
+    "m157",
+    "m158",
+    "m159",
+    "m160",
+    "m161",
+    "m162",
+    "m163",
+    "m164",
+    "m165",
+    "m166",
+    "m167",
+    "m168",
+    "m169",
+    "m170",
+    "m171",
+    "m172",
+    "m173",
+    "m174",
+    "m175",
+    "m176",
+    "m177",
+    "m178",
+    "m179",
+    "m180",
+    "m181",
+    "m182",
+    "m183",
+    "m184",
+    "m185",
+    "m186",
+    "m187",
+    "m188",
+    "m189",
+    "m190",
+    "m191",
+    "m192",
+    "m193",
+    "m194",
+    "m195",
+    "m196",
+    "m197",
+    "m198",
+    "m199",
+    "m200",
+    "m201",
+    "m202",
+    "m203",
+    "m204",
+    "m205",
+    "m206",
+    "m207",
+    "m208",
+    "m209",
+    "m210",
+    "m211",
+    "m212",
+    "m213",
+    "m214",
+    "m215",
+    "m216",
+    "m217",
+    "m218",
+    "m219",
+    "m220",
+    "m221",
+    "m222",
+    "m223",
+    "m224",
+    "m225",
+    "m226",
+    "m227",
+    "m228",
+    "m229",
+    "m230",
+    "m231",
+    "m232",
+    "m233",
+    "m234",
+    "m235",
+    "m236",
+    "m237",
+    "m238",
+    "m239",
+    "m240",
+    "m241",
+    "m242",
+    "m243",
+    "m244",
+    "m245",
+    "m246",
+    "m247",
+    "m248",
+    "m249",
+    "m250",
+    "m251",
+    "m252",
+    "m253",
+    "m254",
+    "m255"
+   ]
+  },
+  {
+   "id": "order-refuse-unknown-precedence",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "a",
+     "weight": 0,
+     "required_by": []
+    }
+   ],
+   "winner": "sideways",
+   "placement": "winner-last",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "closure-same-repo-edge-inherits-root-pin",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "same_repo_edge",
+   "args": {
+    "root_src": 7,
+    "root_commit": 9,
+    "edge_src": 7,
+    "edge_commit": 9
+   }
+  },
+  {
+   "id": "closure-refuse-same-repo-edge-other-commit",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "same_repo_edge",
+   "args": {
+    "root_src": 7,
+    "root_commit": 9,
+    "edge_src": 7,
+    "edge_commit": 10
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "same_repo_commit_mismatch"
+   }
+  },
+  {
+   "id": "closure-refuse-same-repo-edge-other-source",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "same_repo_edge",
+   "args": {
+    "root_src": 7,
+    "root_commit": 9,
+    "edge_src": 8,
+    "edge_commit": 9
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "same_repo_commit_mismatch"
+   }
+  },
+  {
+   "id": "closure-cross-repo-member-carries-own-pin",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "member_pin",
+   "args": {
+    "same_repo": false,
+    "root_src": 1,
+    "root_commit": 1,
+    "mem_src": 2,
+    "mem_commit": 5,
+    "nodes": 3,
+    "edges": 2
+   }
+  },
+  {
+   "id": "closure-same-repo-member-mismatch-refused",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "member_pin",
+   "args": {
+    "same_repo": true,
+    "root_src": 1,
+    "root_commit": 1,
+    "mem_src": 1,
+    "mem_commit": 5,
+    "nodes": 3,
+    "edges": 2
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "same_repo_commit_mismatch"
+   }
+  },
+  {
+   "id": "closure-budget-checked-before-pin",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "member_pin",
+   "args": {
+    "same_repo": true,
+    "root_src": 1,
+    "root_commit": 1,
+    "mem_src": 1,
+    "mem_commit": 5,
+    "nodes": 257,
+    "edges": 0
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "closure_budget_exceeded"
+   }
+  },
+  {
+   "id": "closure-budget-256-nodes-1024-edges",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "closure_budget",
+   "args": {
+    "nodes": 256,
+    "edges": 1024
+   }
+  },
+  {
+   "id": "closure-budget-257-nodes-0-edges",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "closure_budget",
+   "args": {
+    "nodes": 257,
+    "edges": 0
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "closure_budget_exceeded"
+   }
+  },
+  {
+   "id": "closure-budget-0-nodes-1025-edges",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "closure_budget",
+   "args": {
+    "nodes": 0,
+    "edges": 1025
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "closure_budget_exceeded"
+   }
+  },
+  {
+   "id": "closure-cycle-all-emitted-admits",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "cycle",
+   "args": {
+    "emitted": 3,
+    "total": 3
+   }
+  },
+  {
+   "id": "closure-cycle-short-emission-refused",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "cycle",
+   "args": {
+    "emitted": 2,
+    "total": 3
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "closure_cycle_detected"
+   }
+  },
+  {
+   "id": "weights-non-root-with-weights-refused",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "non_root_weights",
+   "args": {
+    "is_root": false,
+    "declares": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "non_root_weights"
+   }
+  },
+  {
+   "id": "weights-root-with-weights-admitted",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "non_root_weights",
+   "args": {
+    "is_root": true,
+    "declares": true
+   }
+  },
+  {
+   "id": "weights-non-root-without-weights-admitted",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "core",
+   "op": "non_root_weights",
+   "args": {
+    "is_root": false,
+    "declares": false
+   }
+  },
+  {
+   "id": "lock-single-commit-closure-admitted",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "root",
+    "members": [
+     {
+      "kind": "context",
+      "name": "base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [
+       "root"
+      ],
+      "overlay": false,
+      "directory": "contexts/base"
+     },
+     {
+      "kind": "context",
+      "name": "root",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   }
+  },
+  {
+   "id": "lock-refuse-same-repo-two-commits",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "root",
+    "members": [
+     {
+      "kind": "context",
+      "name": "base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "root"
+      ],
+      "overlay": false,
+      "directory": "contexts/base"
+     },
+     {
+      "kind": "context",
+      "name": "root",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "same_repo_commit_mismatch"
+   }
+  },
+  {
+   "id": "lock-distinct-repos-may-pin-distinct-commits",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "root",
+    "members": [
+     {
+      "kind": "context",
+      "name": "base",
+      "source": "gitlab.example.net/group/sub/other",
+      "version": "1.0.0",
+      "commit": "2222222222222222222222222222222222222222",
+      "weight": 0,
+      "required_by": [
+       "root"
+      ],
+      "overlay": false,
+      "directory": "contexts/base"
+     },
+     {
+      "kind": "context",
+      "name": "root",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   }
+  },
+  {
+   "id": "lock-refuse-cycle",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "lock_validate",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "root",
+    "members": [
+     {
+      "kind": "context",
+      "name": "base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [
+       "root"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "root",
+      "source": "gitlab.example.net/group/sub/repo",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 0,
+      "required_by": [
+       "base"
+      ],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "closure_cycle_detected"
+   }
+  },
+  {
+   "id": "manifest-root-declares-weights",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "starter",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weights": {
+     "starter": 10,
+     "base": 20
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "manifest-non-root-weights-refused",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "starter",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weights": {
+     "starter": 10,
+     "base": 20
+    }
+   },
+   "is_root": false,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "non_root_weights"
+   }
+  },
+  {
+   "id": "manifest-non-root-without-weights-admitted",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "starter",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weight": 5
+   },
+   "is_root": false
+  },
+  {
+   "id": "manifest-refuse-negative-weight",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "starter",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weight": -1
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "manifest-refuse-weight-above-int32",
+   "refs": [
+    "HW-CORE-006"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "starter",
+    "version": "1.0.0",
+    "context": {
+     "modules": [
+      {
+       "path": "ROOT.md"
+      }
+     ]
+    },
+    "weight": 2147483648
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "skill-inert-guidance-admitted",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "helper",
+    "files": {
+     "include": [
+      "SKILL.md",
+      "references"
+     ]
+    }
+   }
+  },
+  {
+   "id": "skill-empty-commands-is-inert",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "helper",
+    "commands": {}
+   }
+  },
+  {
+   "id": "skill-compiled-commands-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "tool",
+    "commands": {
+     "build": {
+      "command": "make"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-build-driver-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "tool",
+    "driver": "go"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-nested-script-worker-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "tool",
+    "capabilities": {
+     "script_worker": {
+      "language": "python"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-execution-policy-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "tool",
+    "execution_policy": {
+     "network": false
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-build-roots-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "tool",
+    "build_roots": [
+     "."
+    ]
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-build-repositories-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "tool",
+    "build_repositories": {
+     "x": {
+      "git": "example.com/a/b"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-schema-10-unsupported",
+   "refs": [
+    "HW-CORE-003",
+    "HW-CORE-010"
+   ],
+   "kind": "skill_manifest",
+   "manifest": {
+    "schema_version": 10,
+    "name": "helper"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "skill-core-inert-admitted",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_inert",
+   "args": {
+    "commands": false,
+    "build_driver": false
+   }
+  },
+  {
+   "id": "skill-core-commands-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_inert",
+   "args": {
+    "commands": true,
+    "build_driver": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "skill-core-build-driver-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_inert",
+   "args": {
+    "commands": false,
+    "build_driver": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "guard-clean-skill-has-no-issues",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "---\nname: helper\ndescription: A useful helper\n---\n\nUse it.\n"
+     ]
+    }
+   ],
+   "issues": []
+  },
+  {
+   "id": "guard-hidden-unicode-injection",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "Use it.\u202e hidden\n"
+     ]
+    }
+   ],
+   "issues": [
+    "skill.hidden_unicode_injection"
+   ]
+  },
+  {
+   "id": "guard-token-shaped-secret",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "token: ghp_"
+     ],
+     "repeat": {
+      "unit": "A",
+      "count": 36
+     }
+    }
+   ],
+   "issues": [
+    "skill.secret_detected"
+   ]
+  },
+  {
+   "id": "guard-private-key-header",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "-----BEGIN ",
+      "PRIVATE KEY-----\n"
+     ]
+    }
+   ],
+   "issues": [
+    "skill.secret_detected"
+   ]
+  },
+  {
+   "id": "guard-skill-md-over-24k",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "x"
+     ],
+     "repeat": {
+      "unit": "x",
+      "count": 25000
+     }
+    }
+   ],
+   "issues": [
+    "skill.skill_md_size_exceeded"
+   ]
+  },
+  {
+   "id": "guard-skill-md-over-8k-warns",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "x"
+     ],
+     "repeat": {
+      "unit": "x",
+      "count": 9000
+     }
+    }
+   ],
+   "issues": [
+    "skill.skill_md_size_warning"
+   ]
+  },
+  {
+   "id": "guard-broken-relative-reference",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "See [doc](references/missing.md).\n"
+     ]
+    }
+   ],
+   "issues": [
+    "skill.broken_relative_reference"
+   ]
+  },
+  {
+   "id": "guard-script-without-shebang",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "---\nname: helper\ndescription: A useful helper\n---\n\nUse it.\n"
+     ]
+    },
+    {
+     "path": "scripts/run.sh",
+     "parts": [
+      "echo hi\n"
+     ],
+     "executable": true
+    }
+   ],
+   "issues": [
+    "skill.script_missing_shebang"
+   ]
+  },
+  {
+   "id": "guard-script-not-executable",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "---\nname: helper\ndescription: A useful helper\n---\n\nUse it.\n"
+     ]
+    },
+    {
+     "path": "scripts/run.sh",
+     "parts": [
+      "#!/bin/sh\necho hi\n"
+     ],
+     "executable": false
+    }
+   ],
+   "issues": [
+    "skill.script_not_executable"
+   ]
+  },
+  {
+   "id": "guard-valid-executable-script",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "SKILL.md",
+     "parts": [
+      "---\nname: helper\ndescription: A useful helper\n---\n\nUse it.\n"
+     ]
+    },
+    {
+     "path": "scripts/run.sh",
+     "parts": [
+      "#!/bin/sh\necho hi\n"
+     ],
+     "executable": true
+    }
+   ],
+   "issues": []
+  },
+  {
+   "id": "guard-refuse-missing-skill-md",
+   "refs": [
+    "HW-CORE-003",
+    "SPEC-005"
+   ],
+   "kind": "skill_guard",
+   "files": [
+    {
+     "path": "references/a.md",
+     "parts": [
+      "x"
+     ]
+    }
+   ],
+   "issues": [],
+   "expect": {
+    "verdict": "Refuse",
+    "code": "required_skill_file_missing"
+   }
+  },
+  {
+   "id": "quick-validate-valid-frontmatter",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: helper\ndescription: A useful helper\n---\n\nUse it.\n"
+   ],
+   "valid": true
+  },
+  {
+   "id": "quick-validate-uppercase-name",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: Helper\ndescription: A useful helper\n---\n\nBody\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "quick-validate-double-hyphen-name",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: my--skill\ndescription: A useful helper\n---\n\nBody\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "quick-validate-angle-bracket-description",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: helper\ndescription: <b>bold</b>\n---\n\nBody\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "quick-validate-unknown-key",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: helper\ndescription: A useful helper\nextra: yes\n---\n\nBody\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "quick-validate-missing-description",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "---\nname: helper\n---\n\nBody\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "quick-validate-no-frontmatter",
+   "refs": [
+    "HW-CORE-003",
+    "codex-quick-validate-v1"
+   ],
+   "kind": "quick_validate",
+   "parts": [
+    "Body only\n"
+   ],
+   "valid": false
+  },
+  {
+   "id": "skill-bounds-name-64-desc-1024-admitted",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "codex_skill_bounds",
+   "args": {
+    "name_len": 64,
+    "desc_len": 1024,
+    "has_nul": false
+   }
+  },
+  {
+   "id": "skill-bounds-name-65-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "codex_skill_bounds",
+   "args": {
+    "name_len": 65,
+    "desc_len": 10,
+    "has_nul": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_bounds_exceeded"
+   }
+  },
+  {
+   "id": "skill-bounds-empty-description-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "codex_skill_bounds",
+   "args": {
+    "name_len": 5,
+    "desc_len": 0,
+    "has_nul": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_bounds_exceeded"
+   }
+  },
+  {
+   "id": "skill-bounds-nul-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "codex_skill_bounds",
+   "args": {
+    "name_len": 5,
+    "desc_len": 5,
+    "has_nul": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_bounds_exceeded"
+   }
+  },
+  {
+   "id": "skill-file-hard-excluded-skipped",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_file_admission",
+   "args": {
+    "hard_excluded": true,
+    "required": false,
+    "producer_included": true,
+    "producer_excluded": false,
+    "consumer_included": true,
+    "consumer_excluded": false
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "skill-file-hard-excluded-required-refused",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_file_admission",
+   "args": {
+    "hard_excluded": true,
+    "required": true,
+    "producer_included": true,
+    "producer_excluded": false,
+    "consumer_included": true,
+    "consumer_excluded": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "hard_excluded_skill_path"
+   }
+  },
+  {
+   "id": "skill-file-required-beats-filters",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_file_admission",
+   "args": {
+    "hard_excluded": false,
+    "required": true,
+    "producer_included": false,
+    "producer_excluded": false,
+    "consumer_included": true,
+    "consumer_excluded": true
+   },
+   "expect": {
+    "value": true
+   }
+  },
+  {
+   "id": "skill-file-consumer-cannot-resurrect-producer-exclusion",
+   "refs": [
+    "HW-CORE-003"
+   ],
+   "kind": "core",
+   "op": "skill_file_admission",
+   "args": {
+    "hard_excluded": false,
+    "required": false,
+    "producer_included": true,
+    "producer_excluded": true,
+    "consumer_included": true,
+    "consumer_excluded": false
+   },
+   "expect": {
+    "value": false
+   }
+  },
+  {
+   "id": "harness-canonical-antigravity",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "antigravity"
+   },
+   "expect": {
+    "value": "antigravity"
+   }
+  },
+  {
+   "id": "harness-canonical-claude_code",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "claude_code"
+   },
+   "expect": {
+    "value": "claude_code"
+   }
+  },
+  {
+   "id": "harness-canonical-codex_cli",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "codex_cli"
+   },
+   "expect": {
+    "value": "codex_cli"
+   }
+  },
+  {
+   "id": "harness-canonical-kimi_code",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "kimi_code"
+   },
+   "expect": {
+    "value": "kimi_code"
+   }
+  },
+  {
+   "id": "harness-alias-agy",
+   "refs": [
+    "HW-CORE-005",
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "agy"
+   },
+   "expect": {
+    "value": "antigravity"
+   }
+  },
+  {
+   "id": "harness-alias-claude",
+   "refs": [
+    "HW-CORE-005",
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "claude"
+   },
+   "expect": {
+    "value": "claude_code"
+   }
+  },
+  {
+   "id": "harness-alias-codex",
+   "refs": [
+    "HW-CORE-005",
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "codex"
+   },
+   "expect": {
+    "value": "codex_cli"
+   }
+  },
+  {
+   "id": "harness-alias-kimi",
+   "refs": [
+    "HW-CORE-005",
+    "B8"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "kimi"
+   },
+   "expect": {
+    "value": "kimi_code"
+   }
+  },
+  {
+   "id": "harness-refuse-cursor",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "cursor"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-gemini",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "gemini"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-windsurf",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "windsurf"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-opencode",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "opencode"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-pi",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "pi"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-muse",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "muse"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-claude-code",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "claude-code"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-claude-code-cased",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": "Claude_Code"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-refuse-empty",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_parse",
+   "args": {
+    "input": ""
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-catalog-is-closed-at-four",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_catalog",
+   "args": {},
+   "expect": {
+    "value": [
+     "antigravity",
+     "claude_code",
+     "codex_cli",
+     "kimi_code"
+    ]
+   }
+  },
+  {
+   "id": "harness-index-4-refused",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_index",
+   "args": {
+    "index": 4
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "harness-mask-all-enabled",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_mask",
+   "args": {
+    "mask": 15,
+    "harness": "kimi"
+   }
+  },
+  {
+   "id": "harness-mask-disabled-refused",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_mask",
+   "args": {
+    "mask": 4,
+    "harness": "claude"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "harness_disabled"
+   }
+  },
+  {
+   "id": "harness-mask-zero-disables-everything",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_mask",
+   "args": {
+    "mask": 0,
+    "harness": "codex"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "harness_disabled"
+   }
+  },
+  {
+   "id": "harness-mask-outside-catalog-refused",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "harness_mask",
+   "args": {
+    "mask": 16,
+    "harness": "codex"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "provider-role-runtime_provider",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "runtime_provider"
+   },
+   "expect": {
+    "value": "runtime_provider"
+   }
+  },
+  {
+   "id": "provider-role-session_host",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "session_host"
+   },
+   "expect": {
+    "value": "session_host"
+   }
+  },
+  {
+   "id": "provider-role-seat_provider",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "seat_provider"
+   },
+   "expect": {
+    "value": "seat_provider"
+   }
+  },
+  {
+   "id": "provider-role-capability_proxy",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "capability_proxy"
+   },
+   "expect": {
+    "value": "capability_proxy"
+   }
+  },
+  {
+   "id": "provider-role-egress_firewall",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "egress_firewall"
+   },
+   "expect": {
+    "value": "egress_firewall"
+   }
+  },
+  {
+   "id": "provider-role-unknown-refused",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "runtime"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_provider_role"
+   }
+  },
+  {
+   "id": "homes-all-four-harnesses-materialise-isolated",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "managed_homes",
+   "mask": 15,
+   "present": [
+    "antigravity",
+    "claude_code",
+    "codex_cli",
+    "kimi_code"
+   ],
+   "absent": []
+  },
+  {
+   "id": "homes-disabled-harnesses-have-zero-effect",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "managed_homes",
+   "mask": 4,
+   "present": [
+    "codex_cli"
+   ],
+   "absent": [
+    "antigravity",
+    "claude_code",
+    "kimi_code"
+   ]
+  },
+  {
+   "id": "homes-empty-mask-writes-nothing",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "managed_homes",
+   "mask": 0,
+   "present": [],
+   "absent": [
+    "antigravity",
+    "claude_code",
+    "codex_cli",
+    "kimi_code"
+   ]
+  },
+  {
+   "id": "homes-mask-outside-catalog-refused-before-any-write",
+   "refs": [
+    "HW-CORE-005"
+   ],
+   "kind": "managed_homes",
+   "mask": 16,
+   "present": [],
+   "absent": [
+    "antigravity",
+    "claude_code",
+    "codex_cli",
+    "kimi_code"
+   ],
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_harness"
+   }
+  },
+  {
+   "id": "verdict-combine-admit-admit",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Admit",
+    "b": "Admit"
+   },
+   "expect": {
+    "value": "Admit"
+   }
+  },
+  {
+   "id": "verdict-combine-admit-close",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Admit",
+    "b": "Close"
+   },
+   "expect": {
+    "value": "Close"
+   }
+  },
+  {
+   "id": "verdict-combine-close-admit",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Close",
+    "b": "Admit"
+   },
+   "expect": {
+    "value": "Close"
+   }
+  },
+  {
+   "id": "verdict-combine-close-close",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Close",
+    "b": "Close"
+   },
+   "expect": {
+    "value": "Close"
+   }
+  },
+  {
+   "id": "verdict-combine-close-refuse",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Close",
+    "b": "Refuse"
+   },
+   "expect": {
+    "value": "Refuse"
+   }
+  },
+  {
+   "id": "verdict-combine-refuse-close",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Refuse",
+    "b": "Close"
+   },
+   "expect": {
+    "value": "Refuse"
+   }
+  },
+  {
+   "id": "verdict-combine-refuse-admit",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Refuse",
+    "b": "Admit"
+   },
+   "expect": {
+    "value": "Refuse"
+   }
+  },
+  {
+   "id": "verdict-combine-admit-refuse",
+   "refs": [
+    "HW-CORE-004"
+   ],
+   "kind": "core",
+   "op": "verdict_combine",
+   "args": {
+    "a": "Admit",
+    "b": "Refuse"
+   },
+   "expect": {
+    "value": "Refuse"
+   }
+  },
+  {
+   "id": "sshsig-ed25519-commit-verifies-sha256",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha256"
+  },
+  {
+   "id": "sshsig-ed25519-tag-verifies-sha256",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha256"
+  },
+  {
+   "id": "sshsig-ed25519-commit-verifies-sha512",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha512"
+  },
+  {
+   "id": "sshsig-ed25519-tag-verifies-sha512",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "none",
+   "hash_alg": "sha512"
+  },
+  {
+   "id": "sshsig-commit-tampered-after-signing",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "tamper_message",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "sshsig-commit-signed-by-untrusted-key",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "other_key",
+   "mutation": "none",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "sshsig-commit-with-empty-trust-set",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "empty",
+   "mutation": "none",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "sshsig-commit-wrong-namespace",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "wrong_namespace",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ssh_sig_invalid_namespace"
+   }
+  },
+  {
+   "id": "sshsig-commit-reserved-pq-envelope-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "commit",
+   "trust": "signer",
+   "mutation": "reserved_pq_envelope",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshsig-tag-target-is-another-commit",
+   "refs": [
+    "HW-CORE-007",
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "tag_target_other_commit",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "sshsig-tag-retargeted-after-signing",
+   "refs": [
+    "HW-CORE-007",
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "retarget_tag_object",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "sshsig-tag-of-tag-refused",
+   "refs": [
+    "HW-CORE-007",
+    "B14"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "tag_of_tag",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "sshsig-tag-signed-by-untrusted-key",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "other_key",
+   "mutation": "none",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "sshsig-tag-reserved-pq-envelope-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig",
+   "seed_hex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "object": "tag",
+   "trust": "signer",
+   "mutation": "reserved_pq_envelope",
+   "hash_alg": "sha512",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshsig-openssh-keygen-signature-verifies",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig_openssh",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFiLF9ZWeJ3zPJjDY99wfDHrZE1523fMuisJNlSyZiVm public-test-fixture",
+   "armor": [
+    "-----BEGIN SSH SIGNATURE-----",
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWIsX1lZ4nfM8mMNj33B8MetkTX",
+    "nbd8y6Kwk2VLJmJWYAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5",
+    "AAAAQFuOyP18/6WqMXuByePkmAG8scvD2Fb4su1A0zMib40EzSl0IFjYLJlh0MnyBk09qB",
+    "uNfVRHf+f3Wz1q6Tqo8AU=",
+    "-----END SSH SIGNATURE-----"
+   ],
+   "message": "haligward wire OpenSSH interoperability fixture\n",
+   "namespace": "git"
+  },
+  {
+   "id": "sshsig-openssh-keygen-wrong-namespace",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig_openssh",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFiLF9ZWeJ3zPJjDY99wfDHrZE1523fMuisJNlSyZiVm public-test-fixture",
+   "armor": [
+    "-----BEGIN SSH SIGNATURE-----",
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWIsX1lZ4nfM8mMNj33B8MetkTX",
+    "nbd8y6Kwk2VLJmJWYAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5",
+    "AAAAQFuOyP18/6WqMXuByePkmAG8scvD2Fb4su1A0zMib40EzSl0IFjYLJlh0MnyBk09qB",
+    "uNfVRHf+f3Wz1q6Tqo8AU=",
+    "-----END SSH SIGNATURE-----"
+   ],
+   "message": "haligward wire OpenSSH interoperability fixture\n",
+   "namespace": "file",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "ssh_sig_invalid_namespace"
+   }
+  },
+  {
+   "id": "sshsig-openssh-keygen-altered-message",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "sshsig_openssh",
+   "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFiLF9ZWeJ3zPJjDY99wfDHrZE1523fMuisJNlSyZiVm public-test-fixture",
+   "armor": [
+    "-----BEGIN SSH SIGNATURE-----",
+    "U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgWIsX1lZ4nfM8mMNj33B8MetkTX",
+    "nbd8y6Kwk2VLJmJWYAAAADZ2l0AAAAAAAAAAZzaGE1MTIAAABTAAAAC3NzaC1lZDI1NTE5",
+    "AAAAQFuOyP18/6WqMXuByePkmAG8scvD2Fb4su1A0zMib40EzSl0IFjYLJlh0MnyBk09qB",
+    "uNfVRHf+f3Wz1q6Tqo8AU=",
+    "-----END SSH SIGNATURE-----"
+   ],
+   "message": "haligward wire OpenSSH interoperability fixture\nx",
+   "namespace": "git",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "sshkey-ed25519-line-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFiLF9ZWeJ3zPJjDY99wfDHrZE1523fMuisJNlSyZiVm public-test-fixture"
+  },
+  {
+   "id": "sshkey-reserved-pq-ssh-ml-dsa-65-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "ssh-ml-dsa-65 AAAA",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshkey-reserved-pq-ml-dsa-44-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "ml-dsa-44 AAAA",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshkey-reserved-pq-reserved-pq-1-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "reserved-pq-1 AAAA",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshkey-rsa-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "ssh-rsa AAAA",
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sshkey-garbage-base64-refused",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "ssh_key_line",
+   "line": "ssh-ed25519 !!!",
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signature_invalid"
+   }
+  },
+  {
+   "id": "sigalg-hardened-ed25519-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "hardened",
+    "alg": "ssh-ed25519"
+   }
+  },
+  {
+   "id": "sigalg-hardened-sk-ed25519-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "hardened",
+    "alg": "sk-ssh-ed25519"
+   }
+  },
+  {
+   "id": "sigalg-hardened-reserved-pq-closes-no-fallback",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "hardened",
+    "alg": "reserved-pq"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sigalg-hardened-unknown-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "hardened",
+    "alg": "unknown"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sigalg-permissive-ed25519-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "permissive",
+    "alg": "ssh-ed25519"
+   }
+  },
+  {
+   "id": "sigalg-permissive-sk-ed25519-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "permissive",
+    "alg": "sk-ssh-ed25519"
+   }
+  },
+  {
+   "id": "sigalg-permissive-reserved-pq-closes-no-fallback",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "permissive",
+    "alg": "reserved-pq"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sigalg-permissive-unknown-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "permissive",
+    "alg": "unknown"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sigalg-hardened-classical-weak-closes",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "hardened",
+    "alg": "classical-weak"
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "sigalg-permissive-classical-weak-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "sig_alg",
+   "args": {
+    "posture": "permissive",
+    "alg": "classical-weak"
+   }
+  },
+  {
+   "id": "tagbinding-commit-passes-through",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": false,
+    "verified": false,
+    "matches": false
+   }
+  },
+  {
+   "id": "tagbinding-verified-matching-tag-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": true,
+    "verified": true,
+    "matches": true
+   }
+  },
+  {
+   "id": "tagbinding-target-mismatch-refused",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": true,
+    "verified": true,
+    "matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "tagbinding-unverified-tag-refused",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "tag_binding",
+   "args": {
+    "is_tag": true,
+    "verified": false,
+    "matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "trust-hardened-fully-trusted-admitted",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "hardened",
+    "source_allowed": true,
+    "require_signers": true,
+    "signer_configured": true,
+    "signer_in_allowlist": true,
+    "alg": "ssh-ed25519",
+    "sig_verified": true,
+    "is_tag": false,
+    "tag_target_matches": true
+   }
+  },
+  {
+   "id": "trust-source-not-allowed",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "hardened",
+    "source_allowed": false,
+    "require_signers": true,
+    "signer_configured": true,
+    "signer_in_allowlist": true,
+    "alg": "ssh-ed25519",
+    "sig_verified": true,
+    "is_tag": false,
+    "tag_target_matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_not_allowed"
+   }
+  },
+  {
+   "id": "trust-hardened-without-configured-signers",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "hardened",
+    "source_allowed": true,
+    "require_signers": false,
+    "signer_configured": false,
+    "signer_in_allowlist": true,
+    "alg": "ssh-ed25519",
+    "sig_verified": true,
+    "is_tag": false,
+    "tag_target_matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "source_signers_missing"
+   }
+  },
+  {
+   "id": "trust-signer-outside-allowlist",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "hardened",
+    "source_allowed": true,
+    "require_signers": true,
+    "signer_configured": true,
+    "signer_in_allowlist": false,
+    "alg": "ssh-ed25519",
+    "sig_verified": true,
+    "is_tag": false,
+    "tag_target_matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "trust-pq-algorithm-closes-before-allowlist",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "hardened",
+    "source_allowed": true,
+    "require_signers": true,
+    "signer_configured": true,
+    "signer_in_allowlist": false,
+    "alg": "reserved-pq",
+    "sig_verified": true,
+    "is_tag": false,
+    "tag_target_matches": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "signer_alg_unsupported"
+   }
+  },
+  {
+   "id": "trust-permissive-unsigned-tag-mismatch-still-refused",
+   "refs": [
+    "HW-CORE-007"
+   ],
+   "kind": "core",
+   "op": "source_trust",
+   "args": {
+    "posture": "permissive",
+    "source_allowed": true,
+    "require_signers": false,
+    "signer_configured": true,
+    "signer_in_allowlist": true,
+    "alg": "ssh-ed25519",
+    "sig_verified": true,
+    "is_tag": true,
+    "tag_target_matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "tag_commit_binding_mismatch"
+   }
+  },
+  {
+   "id": "publication-begin-requires-admitted-plan",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_begin",
+   "args": {
+    "admitted": false,
+    "preimage_matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "publication_not_admitted"
+   }
+  },
+  {
+   "id": "publication-begin-requires-matching-preimage",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_begin",
+   "args": {
+    "admitted": true,
+    "preimage_matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "publication_preimage_mismatch"
+   }
+  },
+  {
+   "id": "publication-begin-stages",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_begin",
+   "args": {
+    "admitted": true,
+    "preimage_matches": true
+   },
+   "expect": {
+    "value": "staged"
+   }
+  },
+  {
+   "id": "publication-commit-staged",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "staged",
+    "preimage_matches": true
+   },
+   "expect": {
+    "value": "committed"
+   }
+  },
+  {
+   "id": "publication-commit-rechecks-preimage",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "staged",
+    "preimage_matches": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "publication_preimage_mismatch"
+   }
+  },
+  {
+   "id": "publication-commit-is-idempotent",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "committed",
+    "preimage_matches": false
+   },
+   "expect": {
+    "value": "committed"
+   }
+  },
+  {
+   "id": "publication-commit-planned-refused",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_commit",
+   "args": {
+    "phase": "planned",
+    "preimage_matches": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "publication_not_admitted"
+   }
+  },
+  {
+   "id": "publication-recover-committed",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_recover",
+   "args": {
+    "phase": "committed"
+   },
+   "expect": {
+    "value": "committed"
+   }
+  },
+  {
+   "id": "publication-recover-staged",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_recover",
+   "args": {
+    "phase": "staged"
+   },
+   "expect": {
+    "value": "recovered"
+   }
+  },
+  {
+   "id": "publication-recover-planned",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_recover",
+   "args": {
+    "phase": "planned"
+   },
+   "expect": {
+    "value": "recovered"
+   }
+  },
+  {
+   "id": "publication-recover-recovered",
+   "refs": [
+    "HW-CORE-009"
+   ],
+   "kind": "core",
+   "op": "publication_recover",
+   "args": {
+    "phase": "recovered"
+   },
+   "expect": {
+    "value": "recovered"
+   }
+  }
+ ]
+}

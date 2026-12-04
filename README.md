@@ -902,6 +902,39 @@ Managed Muse homes materialize monolithic root context at `config/muse/AGENTS.md
 Project command collision and legacy-shim ownership rules are documented in
 [Project command ownership](docs/project-bin.md).
 
+### haligward-conformance (Rust conformance harness)
+
+`crates/haligward-conformance` replays the language-neutral vector suites in
+`conformance/vectors/` against `haligward-core`, `haligward-wire` and
+`haligward-shell`, and enforces the CONF-013 gates:
+
+| Gate | What it checks |
+|------|----------------|
+| 1 | Replays `dir036-rust-lean-parity.json`, `d617-meta-keeper.json` and `b1-b22-regressions.json`. |
+| 2 | Spawns executable mock scripts for the five provider roles and checks envelopes, disabled-role refusal, hardened env-override refusal and the 1 MiB response cap. |
+| 3 | Every defect `B1`..`B14`, `B16`, `B17`, `B18` and `B22` has at least one passing witness vector. |
+| 4 | Owned production Rust and Lean LOC stay within the ceilings (core <= 7,490, total <= 20,930) and no deleted subsystem is referenced. |
+| 5 | Optional live Go-vs-Rust configurator differential (skipped unless both binaries are configured). |
+
+```sh
+cargo run -p haligward-conformance -- run          # prints VECTOR / SUMMARY lines; exits non-zero on any failure
+cargo nextest run -p haligward-conformance         # one test per gate plus control plants for each checker
+```
+
+Every `VECTOR` and `SUMMARY` line carries a `[backend=rust-core]`,
+`[backend=differential-go]` or `[backend=mock-providers]` tag.
+
+Environment variables:
+
+| Variable | Meaning |
+|----------|---------|
+| `HALIGWARD_VECTORS_DIR` | Vector directory override. Otherwise resolved from the runtime `CARGO_MANIFEST_DIR`, then the compile-time path. |
+| `HALIGWARD_GO_CONFIGURATOR_BIN` and `HALIGWARD_RUST_CONFIGURATOR_BIN` | Enable gate 5; both must be set. Identical `q` / `m` commands run against temporary clones of the config. |
+| `HALIGWARD_CLONED_CONFIG_PATH` | Optional real config to clone for the gate 5 parity cases (a synthetic v12 config is used otherwise). |
+
+Vector files are plain JSON (`kind` selects the case) and can be replayed by any
+implementation. Keep run logs under `.temp/`.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for working agreements: board-first workflow, discrete signed commits, and spec-first rules.
