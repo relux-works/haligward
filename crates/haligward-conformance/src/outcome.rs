@@ -142,7 +142,7 @@ impl Coded for haligward_shell::profiles::ProfileError {
             ProfileError::Wire(e) => e.verdict(),
             ProfileError::Core(e) => e.verdict(),
             ProfileError::ConfirmationRequired => "Refuse",
-            ProfileError::Io(_) | ProfileError::Invalid(_) => "Close",
+            ProfileError::Io(_) | ProfileError::Invalid(_) | ProfileError::Detail(_) => "Close",
         }
     }
     fn code(&self) -> String {
@@ -151,7 +151,9 @@ impl Coded for haligward_shell::profiles::ProfileError {
             ProfileError::Wire(e) => Coded::code(e),
             ProfileError::Core(e) => Coded::code(e),
             ProfileError::ConfirmationRequired => "confirmation_required".to_owned(),
-            ProfileError::Io(_) | ProfileError::Invalid(_) => "evidence_unavailable".to_owned(),
+            ProfileError::Io(_) | ProfileError::Invalid(_) | ProfileError::Detail(_) => {
+                "evidence_unavailable".to_owned()
+            }
         }
     }
 }

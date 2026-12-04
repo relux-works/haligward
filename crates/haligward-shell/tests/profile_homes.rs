@@ -1931,3 +1931,210 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
     ));
     Ok(())
 }
+
+#[test]
+fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnostics() -> Result {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new()?;
+    // Inert v3 skill WITHOUT "name" in agent-skill.json, WITH triggers: in SKILL.md and executable script.
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/agent-skill.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 3,
+            "capabilities": { "network": ["github.com", "crates.io"] }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/SKILL.md",
+        "---\nname: rust-testing-tools\ndescription: Verify Rust lanes.\ntriggers:\n  - rust testing\n  - lean proof gate\n---\n\nRun focused verification.\n",
+    )?;
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/scripts/check.sh",
+        "#!/bin/sh\nexit 0\n",
+    )?;
+    fs::set_permissions(
+        f.repo.join("skills/rust-testing-tools/scripts/check.sh"),
+        fs::Permissions::from_mode(0o755),
+    )?;
+    // Inert manifestless skill (SKILL.md only).
+    write(
+        &f.repo,
+        "skills/sanctuary/SKILL.md",
+        "---\nname: sanctuary\ndescription: Manage sessions.\n---\n\nSession guide.\n",
+    )?;
+    // Transitive capability requiring rust-testing-tools.
+    write(
+        &f.repo,
+        "capabilities/stack-rust/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-cap-stack-rust",
+            "version": "0.1.7",
+            "context": { "modules": [{ "path": "STACK_RUST.md" }] },
+            "requires": {
+                "skills": {
+                    "rust-testing-tools": { "directory": "skills/rust-testing-tools" }
+                }
+            }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "capabilities/stack-rust/context/STACK_RUST.md",
+        "Rust stack rules.\n",
+    )?;
+    // Role requiring both skills directly AND composing ap-cap-stack-rust transitively.
+    write(
+        &f.repo,
+        "roles/tech-lead-rust/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-tech-lead-rust",
+            "version": "0.2.6",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": {
+                    "ap-cap-stack-rust": { "directory": "capabilities/stack-rust", "weight": 58 }
+                },
+                "skills": {
+                    "rust-testing-tools": { "directory": "skills/rust-testing-tools" },
+                    "sanctuary": { "directory": "skills/sanctuary" }
+                }
+            }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "roles/tech-lead-rust/context/ROLE.md",
+        "Tech lead role.\n",
+    )?;
+    // Wrapper role composing tech-lead-rust + org overlay.
+    write(
+        &f.repo,
+        "scoped/org/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-scoped-org",
+            "version": "0.1.0",
+            "context": { "modules": [{ "path": "ORG.md" }] }
+        }))?,
+    )?;
+    write(&f.repo, "scoped/org/context/ORG.md", "Org overlay.\n")?;
+    write(
+        &f.repo,
+        "roles/tech-lead-rust-org/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-tech-lead-rust-org",
+            "version": "0.1.1",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": {
+                    "ap-role-tech-lead-rust": { "directory": "roles/tech-lead-rust", "weight": 50 },
+                    "ap-scoped-org": { "directory": "scoped/org", "weight": 65 }
+                }
+            }
+        }))?,
+    )?;
+    write(
+        &f.repo,
+        "roles/tech-lead-rust-org/context/ROLE.md",
+        "Org tech lead.\n",
+    )?;
+    let rev = f.commit()?;
+
+    // Positive: both roles install with direct + transitive nameless v3 skills and zero drift.
+    let manager = f.manager();
+    for (alias, dir, expected_root) in [
+        (
+            "tech-lead-rust",
+            "roles/tech-lead-rust",
+            "ap-role-tech-lead-rust",
+        ),
+        (
+            "tech-lead-rust-org",
+            "roles/tech-lead-rust-org",
+            "ap-role-tech-lead-rust-org",
+        ),
+    ] {
+        let mut req = f.request()?;
+        req.name = alias.into();
+        req.directory = dir.into();
+        req.ref_spec = rev.clone();
+        let report = manager.install_profile(req)?;
+        assert_eq!(report.name, alias);
+        assert_eq!(report.lock.root, expected_root);
+        let skills: Vec<_> = report
+            .lock
+            .members
+            .iter()
+            .filter(|m| m.kind == "skill")
+            .map(|m| m.name.as_str())
+            .collect();
+        assert_eq!(skills, vec!["rust-testing-tools", "sanctuary"]);
+        let status = manager.profile_status(alias)?;
+        assert!(status.homes.homes.iter().all(|h| h.drift.is_empty()));
+    }
+
+    // Negative 1: explicit wrong "name" in agent-skill.json still refuses as skill name mismatch,
+    // and non-string "name" returns a field-named Detail diagnostic.
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/agent-skill.json",
+        serde_json::to_vec(&json!({ "schema_version": 3, "name": "wrong-skill" }))?,
+    )?;
+    let wrong_rev = f.commit()?;
+    let mut bad_req = f.request()?;
+    bad_req.name = "bad-skill-name".into();
+    bad_req.directory = "roles/tech-lead-rust".into();
+    bad_req.ref_spec = wrong_rev;
+    assert!(matches!(
+        manager.install_profile(bad_req),
+        Err(ProfileError::Invalid("skill name mismatch"))
+    ));
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/agent-skill.json",
+        serde_json::to_vec(&json!({ "schema_version": 3, "name": 42 }))?,
+    )?;
+    let type_rev = f.commit()?;
+    let mut type_req = f.request()?;
+    type_req.name = "bad-skill-type".into();
+    type_req.directory = "roles/tech-lead-rust".into();
+    type_req.ref_spec = type_rev;
+    match manager.install_profile(type_req) {
+        Err(ProfileError::Detail(msg)) => {
+            assert!(
+                msg.contains("field 'name'") && msg.contains("rust-testing-tools"),
+                "{msg}"
+            );
+        }
+        other => {
+            return Err(format!("expected Detail naming field 'name', got {other:?}").into());
+        }
+    }
+
+    // Negative 2: legacy compiled build commands + build_roots still fail closed per HW-CORE-003.
+    write(
+        &f.repo,
+        "skills/rust-testing-tools/agent-skill.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 6,
+            "build_roots": ["src"],
+            "commands": { "cli": { "type": "build", "driver": "go-v1", "source_dir": "src/cmd/cli" } }
+        }))?,
+    )?;
+    let exec_rev = f.commit()?;
+    let mut exec_req = f.request()?;
+    exec_req.name = "exec-skill-refused".into();
+    exec_req.directory = "roles/tech-lead-rust".into();
+    exec_req.ref_spec = exec_rev;
+    assert!(matches!(
+        manager.install_profile(exec_req),
+        Err(ProfileError::Core(CoreError::UnsupportedExecutableSkill))
+    ));
+    Ok(())
+}

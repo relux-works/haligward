@@ -1373,6 +1373,8 @@ fn review_invalid_json_projection_csv_and_frontmatter() -> TestResult {
         "name: example\ndescription:\n  first\n  second",
         "name: example # comment\ndescription: text # comment\nallowed-tools:\n- tool",
         "name: example\ndescription: \"text # preserved\" # removed",
+        "name: rust-testing-tools\ndescription: Verify Rust lanes.\ntriggers:\n  - rust testing\n  - cargo nextest",
+        "name: scoped-skill\ndescription: Valid metadata keys.\nversion: 1.0.0\ntools:\n  - cargo\nglobs:\n  - \"*.rs\"",
     ] {
         assert_eq!(
             quick_validate(format!("---\n{yaml}\n---\n").as_bytes()),
@@ -1380,5 +1382,9 @@ fn review_invalid_json_projection_csv_and_frontmatter() -> TestResult {
             "{yaml}"
         );
     }
+    assert_eq!(
+        quick_validate(b"---\nname: example\ndescription: text\nextra: yes\n---\n"),
+        QuickValidateExit::Invalid
+    );
     Ok(())
 }

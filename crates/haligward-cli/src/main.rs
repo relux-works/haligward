@@ -143,11 +143,20 @@ fn sanitize_token(token: &str) -> String {
 }
 fn profile_error(e: ProfileError) -> ShellError {
     match e {
+        ProfileError::Wire(WireError::UnsupportedExecutableSkill)
+        | ProfileError::Core(CoreError::UnsupportedExecutableSkill) => {
+            ShellError::from(WireError::UnsupportedExecutableSkill).with_detail(
+                "skill manifest declares executable build commands or build_roots (refused by HW-CORE-003)",
+            )
+        }
         ProfileError::Wire(e) => e.into(),
         ProfileError::Core(e) => e.into(),
         ProfileError::Io(e) => e.into(),
         ProfileError::ConfirmationRequired => ShellError::ConfirmationRequired,
         ProfileError::Invalid(msg) => {
+            ShellError::from(WireError::InvalidKnobValue).with_detail(msg)
+        }
+        ProfileError::Detail(msg) => {
             ShellError::from(WireError::InvalidKnobValue).with_detail(msg)
         }
     }

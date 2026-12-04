@@ -1137,6 +1137,10 @@ pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
                 "allowed-tools",
                 "metadata",
                 "compatibility",
+                "triggers",
+                "version",
+                "tools",
+                "globs",
             ]
             .contains(&k.as_str())
             {

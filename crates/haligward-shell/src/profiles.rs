@@ -34,6 +34,8 @@ pub enum ProfileError {
     ConfirmationRequired,
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("{0}")]
+    Detail(String),
 }
 impl From<CoreError> for ProfileError {
     fn from(error: CoreError) -> Self {
@@ -353,10 +355,12 @@ struct Closure<'a> {
     edges: u32,
     weights: Value,
 }
-fn value_string<'a>(v: &'a Value, key: &str) -> Result<&'a str, ProfileError> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .ok_or(ProfileError::Invalid("missing string"))
+fn value_string<'a>(v: &'a Value, key: &str, context: &str) -> Result<&'a str, ProfileError> {
+    v.get(key).and_then(Value::as_str).ok_or_else(|| {
+        ProfileError::Detail(format!(
+            "missing required string field '{key}' in {context}"
+        ))
+    })
 }
 fn selection(value: &Value) -> Result<FileSelection, ProfileError> {
     let filter = value.get("files").cloned().unwrap_or_else(|| {
@@ -536,7 +540,11 @@ fn trust(
             if signer.get("type").and_then(Value::as_str) != Some("ssh") {
                 return Err(CoreError::SignerAlgUnsupported.into());
             }
-            keys.push(parse_public_key(value_string(signer, "key")?)?);
+            keys.push(parse_public_key(value_string(
+                signer,
+                "key",
+                "environments.source_signers",
+            )?)?);
         }
     }
     // Admission before network I/O, with cryptographic evidence still to follow.
@@ -647,7 +655,7 @@ impl Closure<'_> {
         let root = consumer.is_none();
         core::check_non_root_weights(root, manifest.raw().get("weights").is_some())?;
         manifest.validate_root(root)?;
-        let name = value_string(manifest.raw(), "name")?.to_owned();
+        let name = value_string(manifest.raw(), "name", "agent-context.json")?.to_owned();
         ProfileId::parse(&name)?;
         if let Some(expected) = expected_name
             && name != expected
@@ -707,7 +715,7 @@ impl Closure<'_> {
                         }
                         (source.clone(), commit.to_owned(), repo.to_owned())
                     } else {
-                        let url = value_string(declaration, "git")?;
+                        let url = value_string(declaration, "git", "requires declaration")?;
                         let id = SourceId::parse(url)?;
                         let reference = declaration
                             .get("revision")
@@ -765,7 +773,7 @@ impl Closure<'_> {
             name: name.clone(),
             source: source.to_string(),
             directory: directory.into(),
-            version: value_string(&raw, "version")?.into(),
+            version: value_string(&raw, "version", "agent-context.json")?.into(),
             commit: commit.into(),
             state_sha256: String::new(),
             weight,
@@ -836,8 +844,15 @@ impl Closure<'_> {
                 .iter()
                 .any(|k| raw.get(k).is_some()),
         )?;
-        if value_string(&raw, "name")? != name {
-            return Err(ProfileError::Invalid("skill name mismatch"));
+        if let Some(declared) = raw.get("name") {
+            let declared = declared.as_str().ok_or_else(|| {
+                ProfileError::Detail(format!(
+                    "field 'name' must be a string in skill '{name}' manifest"
+                ))
+            })?;
+            if declared != name {
+                return Err(ProfileError::Invalid("skill name mismatch"));
+            }
         }
         let manifest = SkillManifest::parse(&json_ccj::canonical(&raw)?)?;
         let filter = SkillFilter {
@@ -845,14 +860,19 @@ impl Closure<'_> {
             consumer: selection(declaration)?,
         };
         let issues = filter.check(&files)?;
-        if issues.iter().any(|i| i.severity == "error") {
-            return Err(ProfileError::Invalid("skill guard refused"));
+        if let Some(issue) = issues.iter().find(|i| i.severity == "error") {
+            return Err(ProfileError::Detail(format!(
+                "skill '{name}' refused by guard {} ({})",
+                issue.code, issue.path
+            )));
         }
         let skill_md = files
             .get("SKILL.md")
             .ok_or(CoreError::RequiredSkillFileMissing)?;
         if context::quick_validate(&skill_md.bytes) != QuickValidateExit::Valid {
-            return Err(ProfileError::Invalid("codex-quick-validate-v1 refused"));
+            return Err(ProfileError::Detail(format!(
+                "skill '{name}' SKILL.md failed codex-quick-validate-v1"
+            )));
         }
         let selected = filter.select(&files)?;
         let selected_files: BTreeMap<_, _> = selected
@@ -1325,12 +1345,17 @@ impl ProfileManager {
                 .and_then(Value::as_array)
             {
                 for module in modules {
-                    let path = value_string(module, "path")?;
+                    let path = value_string(module, "path", "context.modules")?;
                     RepoRelPath::parse(path)?;
                     let bytes = files
                         .get(&format!("context/{path}"))
                         .or_else(|| files.get(path))
-                        .ok_or(ProfileError::Invalid("context module missing"))?;
+                        .ok_or_else(|| {
+                            ProfileError::Detail(format!(
+                                "context '{}' missing module '{path}'",
+                                member.name
+                            ))
+                        })?;
                     rendered.push(b'\n');
                     rendered.extend(bytes);
                     if rendered.last() != Some(&b'\n') {

@@ -2036,3 +2036,197 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     assert!(!f.state().join("profiles/unsigned-writer").exists());
     Ok(())
 }
+
+// Claim (BUG-008): skill-bearing roles with nameless agent-skill.json, SKILL.md triggers, and
+// transitive requires.skills install & resolve cleanly; executable build skills refuse with
+// unsupported_executable_skill (1284) and diagnostic detail naming HW-CORE-003.
+#[test]
+fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["antigravity", "claude_code", "codex_cli"])?;
+    let repo = f.root.join("repo");
+    fs::create_dir_all(repo.join("skills/rust-testing-tools/scripts"))?;
+    fs::create_dir_all(repo.join("skills/sanctuary"))?;
+    fs::create_dir_all(repo.join("capabilities/stack-rust/context"))?;
+    fs::create_dir_all(repo.join("roles/tech-lead-rust/context"))?;
+    fs::create_dir_all(repo.join("roles/tech-lead-rust-org/context"))?;
+    fs::write(
+        repo.join("skills/rust-testing-tools/agent-skill.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 3,
+            "capabilities": { "network": ["github.com", "crates.io"] }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("skills/rust-testing-tools/SKILL.md"),
+        "---\nname: rust-testing-tools\ndescription: Verify Rust lanes.\ntriggers:\n  - rust testing\n---\n\nGuide.\n",
+    )?;
+    script(
+        &repo.join("skills/rust-testing-tools/scripts/check.sh"),
+        "#!/bin/sh\nexit 0\n",
+    )?;
+    fs::write(
+        repo.join("skills/sanctuary/SKILL.md"),
+        "---\nname: sanctuary\ndescription: Manage sessions.\n---\n\nGuide.\n",
+    )?;
+    fs::write(
+        repo.join("capabilities/stack-rust/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-cap-stack-rust",
+            "version": "0.1.7",
+            "context": { "modules": [{ "path": "STACK_RUST.md" }] },
+            "requires": { "skills": { "rust-testing-tools": { "directory": "skills/rust-testing-tools" } } }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("capabilities/stack-rust/context/STACK_RUST.md"),
+        "Rust stack.\n",
+    )?;
+    fs::write(
+        repo.join("roles/tech-lead-rust/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-tech-lead-rust",
+            "version": "0.2.6",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": { "ap-cap-stack-rust": { "directory": "capabilities/stack-rust", "weight": 58 } },
+                "skills": {
+                    "rust-testing-tools": { "directory": "skills/rust-testing-tools" },
+                    "sanctuary": { "directory": "skills/sanctuary" }
+                }
+            }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("roles/tech-lead-rust/context/ROLE.md"),
+        "Tech lead.\n",
+    )?;
+    fs::write(
+        repo.join("roles/tech-lead-rust-org/agent-context.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 2,
+            "name": "ap-role-tech-lead-rust-org",
+            "version": "0.1.1",
+            "context": { "modules": [{ "path": "ROLE.md" }] },
+            "requires": {
+                "contexts": { "ap-role-tech-lead-rust": { "directory": "roles/tech-lead-rust", "weight": 50 } }
+            }
+        }))?,
+    )?;
+    fs::write(
+        repo.join("roles/tech-lead-rust-org/context/ROLE.md"),
+        "Org tech lead.\n",
+    )?;
+    f.git(&["add", "."])?;
+    f.git(&["commit", "-q", "-m", "signed skill-bearing roles"])?;
+    let rev = f.git(&["rev-parse", "HEAD"])?;
+
+    for (dir, alias, root) in [
+        (
+            "roles/tech-lead-rust",
+            "tech-lead-rust",
+            "ap-role-tech-lead-rust",
+        ),
+        (
+            "roles/tech-lead-rust-org",
+            "tech-lead-rust-org",
+            "ap-role-tech-lead-rust-org",
+        ),
+    ] {
+        let installed = f.ok(&[
+            "profile",
+            "install",
+            utf8(&repo)?,
+            "--directory",
+            dir,
+            "--as",
+            alias,
+            "--revision",
+            &rev,
+            "--replace",
+            "--confirm",
+            "--resolve",
+        ])?;
+        assert_eq!(installed.get("name"), Some(&json!(alias)));
+        assert_eq!(installed.get("root"), Some(&json!(root)));
+        assert_eq!(installed.get("resolved"), Some(&json!(true)));
+    }
+    let check = f.ok(&[
+        "skill",
+        "check",
+        utf8(&repo.join("skills/rust-testing-tools"))?,
+    ])?;
+    assert_eq!(check.get("ok"), Some(&json!(true)));
+    assert_eq!(check.get("quick_validate"), Some(&json!(0)));
+
+    // Negative: compiled build commands in skill manifest refuse with HW-CORE-003 detail.
+    fs::write(
+        repo.join("skills/rust-testing-tools/agent-skill.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 6,
+            "build_roots": ["src"],
+            "commands": { "cli": { "type": "build", "driver": "go-v1", "source_dir": "src/cmd/cli" } }
+        }))?,
+    )?;
+    f.git(&["add", "."])?;
+    f.git(&["commit", "-q", "-m", "compiled skill"])?;
+    let exec_rev = f.git(&["rev-parse", "HEAD"])?;
+    let refused = f.run(&[
+        "profile",
+        "install",
+        utf8(&repo)?,
+        "--directory",
+        "roles/tech-lead-rust",
+        "--as",
+        "tech-lead-exec",
+        "--revision",
+        &exec_rev,
+        "--replace",
+        "--confirm",
+        "--resolve",
+    ])?;
+    assert_eq!(refused.status.code(), Some(4));
+    let err: Value = serde_json::from_slice(&refused.stderr)?;
+    assert_eq!(
+        err.pointer("/error/code"),
+        Some(&json!("unsupported_executable_skill"))
+    );
+    assert_eq!(err.pointer("/error/stable_code"), Some(&json!(1284)));
+    assert!(
+        err.pointer("/error/detail")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.contains("HW-CORE-003"))
+    );
+
+    // Negative: missing context module names the offending context & module path in detail.
+    fs::remove_file(repo.join("capabilities/stack-rust/context/STACK_RUST.md"))?;
+    fs::write(
+        repo.join("skills/rust-testing-tools/agent-skill.json"),
+        serde_json::to_vec(&json!({ "schema_version": 3 }))?,
+    )?;
+    f.git(&["add", "."])?;
+    f.git(&["commit", "-q", "-m", "missing module"])?;
+    let missing_rev = f.git(&["rev-parse", "HEAD"])?;
+    let missing = f.run(&[
+        "profile",
+        "install",
+        utf8(&repo)?,
+        "--directory",
+        "roles/tech-lead-rust",
+        "--as",
+        "tech-lead-missing",
+        "--revision",
+        &missing_rev,
+    ])?;
+    assert_eq!(missing.status.code(), Some(2));
+    let err: Value = serde_json::from_slice(&missing.stderr)?;
+    assert!(
+        err.pointer("/error/detail")
+            .and_then(Value::as_str)
+            .is_some_and(|d| d.contains("STACK_RUST.md") && d.contains("ap-cap-stack-rust")),
+        "unexpected error: {err}"
+    );
+    Ok(())
+}
