@@ -3923,11 +3923,8 @@
       "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567",
       "/environments/source_signers/gitlab.example.net~1group~1sub~1repo/0/type": "gpg"
      },
-     "source": ".haligward/config.json",
-     "written": true,
-     "unchanged": [
-      ".curator/config.json"
-     ]
+     "source": ".curator/config.json",
+     "written": true
     },
     {
      "query": "env_configured(knob=\"source_signers.gitlab.example.net/group/sub/repo\")",
@@ -3966,9 +3963,6 @@
      },
      "user_absent": [
       "/environments/source_signers/gitlab.example.net~1group~1sub~1repo"
-     ],
-     "unchanged": [
-      ".curator/config.json"
      ]
     },
     {
@@ -4080,9 +4074,7 @@
       "/environments/current_profile": "team.prod",
       "/runtimes/codex_cli/enabled": false
      },
-     "unchanged": [
-      ".curator/config.json"
-     ]
+     "written": true
     },
     {
      "mutate": "set_env(knob=overlays_allowed,value=true)",
@@ -4296,7 +4288,7 @@
    ]
   },
   {
-   "id": "config-tier-write-never-touches-legacy-files",
+   "id": "config-write-targets-selected-legacy-source-never-split-brain",
    "refs": [
     "d617"
    ],
@@ -4319,11 +4311,49 @@
      "user": {
       "/environments/overlays_allowed": true
      },
-     "source": ".haligward/config.json",
+     "source": ".archon/config.json",
      "written": true,
      "unchanged": [
-      ".curator/config.json",
+      ".curator/config.json"
+     ],
+     "absent": [
+      ".haligward/config.json"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "config-explicit-config-path-never-mutates-legacy-sources",
+   "refs": [
+    "d617"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".archon/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    },
+    "custom/config.json": {
+     "schema_version": 7,
+     "skills_root": "/tmp/example-skills",
+     "projects": {}
+    }
+   },
+   "config_path": "custom/config.json",
+   "steps": [
+    {
+     "mutate": "set_env(knob=overlays_allowed,value=true)",
+     "user": {
+      "/environments/overlays_allowed": true
+     },
+     "source": "custom/config.json",
+     "written": true,
+     "unchanged": [
       ".archon/config.json"
+     ],
+     "absent": [
+      ".haligward/config.json"
      ]
     }
    ]

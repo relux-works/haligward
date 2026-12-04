@@ -2,13 +2,19 @@
 //!
 //! Enabled only when both `HALIGWARD_GO_CONFIGURATOR_BIN` and
 //! `HALIGWARD_RUST_CONFIGURATOR_BIN` are set. Identical `q` / `m` commands run
-//! against private clones of the same config on both binaries.
+//! against private clones of the same config on both binaries; parity means the same
+//! exact exit status (a code or a signal), the same normalised JSON response envelope on
+//! stdout and stderr, and the same post-state config.
+//!
+//! Global flags (`--format`, `--dry-run`, ...) precede the command word: the configurator
+//! treats everything after the first positional argument as that command's arguments.
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     fs,
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
 };
 
 pub const GO_ENV: &str = "HALIGWARD_GO_CONFIGURATOR_BIN";
@@ -55,7 +61,7 @@ enum Baseline {
 type Check = fn(&Run) -> Result<(), String>;
 
 enum Expectation {
-    /// Exit classification and post-state must be identical.
+    /// Exact exit status, response envelopes and post-state must be identical.
     Parity,
     /// As `Parity`, except that the `runtimes.<harness>.credential_store` mirror is compared
     /// separately: Rust keeps it equal to the single `environments.credential_store` authority
@@ -69,16 +75,55 @@ struct DiffCase {
     id: &'static str,
     refs: &'static str,
     baseline: Baseline,
-    /// Each step is the argument list after `--config <clone>`.
+    /// Each step is the argument list after `--config <clone>`; flags come first.
     steps: &'static [&'static [&'static str]],
     expectation: Expectation,
 }
 
+/// How one command ended. A signal is a crash, not an exit code, and never equals one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exit {
+    Code(i32),
+    Signal(i32),
+    Unknown,
+}
+
+impl Exit {
+    pub fn of(status: ExitStatus) -> Self {
+        match (status.code(), status.signal()) {
+            (Some(code), _) => Self::Code(code),
+            (None, Some(signal)) => Self::Signal(signal),
+            (None, None) => Self::Unknown,
+        }
+    }
+    pub const fn is_success(self) -> bool {
+        matches!(self, Self::Code(0))
+    }
+    /// A clean refusal: the process chose a non-zero exit code.
+    pub const fn is_refusal(self) -> bool {
+        matches!(self, Self::Code(c) if c != 0)
+    }
+}
+
+/// One executed command: exact exit status and the normalised response envelopes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepRun {
+    pub exit: Exit,
+    pub stdout: Value,
+    pub stderr: Value,
+}
+
 #[derive(Debug)]
 pub struct Run {
-    pub codes: Vec<i32>,
+    pub steps: Vec<StepRun>,
     pub config: Option<Value>,
     pub baseline: Value,
+}
+
+impl Run {
+    pub fn exits(&self) -> Vec<Exit> {
+        self.steps.iter().map(|s| s.exit).collect()
+    }
 }
 
 const SOURCE: &str = "github.com/example-org/repo";
@@ -92,7 +137,7 @@ const CASES: [DiffCase; 8] = [
         id: "parity-status",
         refs: "CONF-006",
         baseline: Baseline::Cloned,
-        steps: &[&["q", "status()", "--format", "json"]],
+        steps: &[&["--format", "json", "q", "status()"]],
         expectation: Expectation::Parity,
     },
     DiffCase {
@@ -100,10 +145,10 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
-            "m",
-            "set_env(knob=\"overlays_allowed\", value=true)",
             "--format",
             "json",
+            "m",
+            "set_env(knob=\"overlays_allowed\", value=true)",
         ]],
         expectation: Expectation::Parity,
     },
@@ -112,10 +157,10 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
-            "m",
-            "unset_env(knob=\"overlays_allowed\")",
             "--format",
             "json",
+            "m",
+            "unset_env(knob=\"overlays_allowed\")",
         ]],
         expectation: Expectation::Parity,
     },
@@ -124,10 +169,10 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006",
         baseline: Baseline::Cloned,
         steps: &[&[
-            "m",
-            "set_env(knob=\"security_posture\", value=\"banana\")",
             "--format",
             "json",
+            "m",
+            "set_env(knob=\"security_posture\", value=\"banana\")",
         ]],
         expectation: Expectation::Parity,
     },
@@ -136,10 +181,10 @@ const CASES: [DiffCase; 8] = [
         refs: "CONF-006,B22",
         baseline: Baseline::Cloned,
         steps: &[&[
-            "m",
-            "set_credential_store(harness=\"codex\", store=\"file\")",
             "--format",
             "json",
+            "m",
+            "set_credential_store(harness=\"codex\", store=\"file\")",
         ]],
         expectation: Expectation::ParityModuloMirror,
     },
@@ -148,10 +193,10 @@ const CASES: [DiffCase; 8] = [
         refs: "B1,B1a,B1b",
         baseline: Baseline::V12,
         steps: &[&[
-            "m",
-            "set_env(knob=\"source_signers.github.com/example-org/repo\", value=[{type:\"gpg\", fingerprint:\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
             "--format",
             "json",
+            "m",
+            "set_env(knob=\"source_signers.github.com/example-org/repo\", value=[{type:\"gpg\", fingerprint:\"0123456789ABCDEF0123456789ABCDEF01234567\"}])",
         ]],
         expectation: Expectation::RustFixes(check_b1),
     },
@@ -160,10 +205,10 @@ const CASES: [DiffCase; 8] = [
         refs: "B2",
         baseline: Baseline::V12,
         steps: &[&[
-            "m",
-            "set_credential_store(harness=\"codex\", store=\"file\")",
             "--format",
             "json",
+            "m",
+            "set_credential_store(harness=\"codex\", store=\"file\")",
         ]],
         expectation: Expectation::RustFixes(check_b2),
     },
@@ -173,17 +218,17 @@ const CASES: [DiffCase; 8] = [
         baseline: Baseline::V12,
         steps: &[
             &[
-                "m",
-                "set_env(knob=\"require_source_signers\", value=\"banana\")",
                 "--dry-run",
                 "--format",
                 "json",
-            ],
-            &[
                 "m",
                 "set_env(knob=\"require_source_signers\", value=\"banana\")",
+            ],
+            &[
                 "--format",
                 "json",
+                "m",
+                "set_env(knob=\"require_source_signers\", value=\"banana\")",
             ],
         ],
         expectation: Expectation::RustFixes(check_b7),
@@ -192,8 +237,8 @@ const CASES: [DiffCase; 8] = [
 
 fn check_b1(run: &Run) -> Result<(), String> {
     let config = run.config.as_ref().ok_or("no config after the command")?;
-    if run.codes.first() != Some(&0) {
-        return Err(format!("exit codes {:?}", run.codes));
+    if run.exits().first() != Some(&Exit::Code(0)) {
+        return Err(format!("exit statuses {:?}", run.exits()));
     }
     let signers = config
         .pointer("/environments/source_signers")
@@ -211,25 +256,33 @@ fn check_b1(run: &Run) -> Result<(), String> {
 fn check_b2(run: &Run) -> Result<(), String> {
     let config = run.config.as_ref().ok_or("no config after the command")?;
     let schema = config.get("schema_version").and_then(Value::as_u64);
-    if run.codes.first() == Some(&0) && schema == Some(12) {
+    if run.exits().first() == Some(&Exit::Code(0)) && schema == Some(12) {
         Ok(())
     } else {
         Err(format!(
-            "schema_version {schema:?} after codes {:?}",
-            run.codes
+            "schema_version {schema:?} after exits {:?}",
+            run.exits()
         ))
     }
 }
 
 fn check_b7(run: &Run) -> Result<(), String> {
-    let both_refused = run.codes.len() == 2 && run.codes.iter().all(|c| *c != 0);
+    // A refusal is a chosen non-zero exit with an `ok:false` envelope; a crash is not one.
+    let both_refused = run.steps.len() == 2
+        && run
+            .steps
+            .iter()
+            .all(|s| s.exit.is_refusal() && s.stderr.pointer("/ok") == Some(&Value::Bool(false)));
+    // Dry run and apply run one pipeline: the refusal must be the same envelope.
+    let same_refusal = run.steps.first().map(|s| (&s.exit, &s.stderr))
+        == run.steps.get(1).map(|s| (&s.exit, &s.stderr));
     let untouched = run.config.as_ref() == Some(&run.baseline);
-    if both_refused && untouched {
+    if both_refused && same_refusal && untouched {
         Ok(())
     } else {
         Err(format!(
-            "dry-run/apply codes {:?}, config untouched: {untouched}",
-            run.codes
+            "dry-run/apply {:?}, identical refusal: {same_refusal}, config untouched: {untouched}",
+            run.steps
         ))
     }
 }
@@ -237,6 +290,17 @@ fn check_b7(run: &Run) -> Result<(), String> {
 fn normalise(text: &str, home: &Path) -> Result<Value, String> {
     let replaced = text.replace(&home.to_string_lossy().into_owned(), "<HOME>");
     serde_json::from_str(&replaced).map_err(|e| format!("config is not JSON after the run: {e}"))
+}
+
+/// Response stream as a comparable value: JSON when it is JSON, otherwise the text.
+fn normalise_stream(bytes: &[u8], home: &Path) -> Value {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    if text.is_empty() {
+        return Value::Null;
+    }
+    let replaced = text.replace(&home.to_string_lossy().into_owned(), "<HOME>");
+    serde_json::from_str(&replaced).unwrap_or(Value::String(replaced))
 }
 
 fn execute(binary: &Path, case: &DiffCase, plan: &Plan) -> Result<Run, String> {
@@ -251,7 +315,7 @@ fn execute(binary: &Path, case: &DiffCase, plan: &Plan) -> Result<Run, String> {
     };
     let bytes = serde_json::to_vec(&baseline_value).map_err(|e| e.to_string())?;
     fs::write(&clone, &bytes).map_err(|e| format!("clone config: {e}"))?;
-    let mut codes = Vec::new();
+    let mut steps = Vec::new();
     for step in case.steps {
         let output = Command::new(binary)
             .arg("--config")
@@ -263,12 +327,16 @@ fn execute(binary: &Path, case: &DiffCase, plan: &Plan) -> Result<Run, String> {
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
-        codes.push(output.status.code().unwrap_or(-1));
+        steps.push(StepRun {
+            exit: Exit::of(output.status),
+            stdout: normalise_stream(&output.stdout, home.path()),
+            stderr: normalise_stream(&output.stderr, home.path()),
+        });
     }
     let text = fs::read_to_string(&clone).map_err(|e| format!("read clone: {e}"))?;
     let baseline = normalise(&String::from_utf8_lossy(&bytes), home.path())?;
     Ok(Run {
-        codes,
+        steps,
         config: Some(normalise(&text, home.path())?),
         baseline,
     })
@@ -318,8 +386,66 @@ fn check_mirror(rust: &Mirrored) -> Result<(), String> {
     Ok(())
 }
 
-fn classify(codes: &[i32]) -> Vec<bool> {
-    codes.iter().map(|c| *c == 0).collect()
+/// Removes every `runtimes.<harness>.credential_store` mirror from a value, wherever the
+/// value sits (the config itself or a response envelope that embeds it).
+fn strip_mirror(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if let Some(runtimes) = map.get_mut("runtimes").and_then(Value::as_object_mut) {
+                for entry in runtimes.values_mut() {
+                    if let Some(entry) = entry.as_object_mut() {
+                        entry.remove("credential_store");
+                    }
+                }
+            }
+            map.values_mut().for_each(strip_mirror);
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_mirror),
+        _ => {}
+    }
+}
+
+/// Exact exit statuses must match step for step.
+fn same_exits(go: &Run, rust: &Run) -> Result<(), String> {
+    if go.exits() == rust.exits() {
+        Ok(())
+    } else {
+        Err(format!(
+            "exit status differs: go {:?} vs rust {:?}",
+            go.exits(),
+            rust.exits()
+        ))
+    }
+}
+
+/// Normalised response envelopes must match step for step.
+fn same_envelopes(go: &Run, rust: &Run, modulo_mirror: bool) -> Result<(), String> {
+    for (n, (g, r)) in go.steps.iter().zip(&rust.steps).enumerate() {
+        let (mut g, mut r) = (g.clone(), r.clone());
+        if modulo_mirror {
+            for step in [&mut g, &mut r] {
+                strip_mirror(&mut step.stdout);
+                strip_mirror(&mut step.stderr);
+            }
+        }
+        if g.stdout != r.stdout {
+            return Err(format!(
+                "step {}: stdout envelope differs: go {} vs rust {}",
+                n + 1,
+                g.stdout,
+                r.stdout
+            ));
+        }
+        if g.stderr != r.stderr {
+            return Err(format!(
+                "step {}: stderr envelope differs: go {} vs rust {}",
+                n + 1,
+                g.stderr,
+                r.stderr
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Runs every case; each `(id, refs, result)` is one differential vector.
@@ -332,24 +458,16 @@ pub fn run(plan: &Plan) -> Vec<(String, String, Result<String, String>)> {
                 let go = execute(&plan.go, case, plan).map_err(|e| format!("go: {e}"))?;
                 match &case.expectation {
                     Expectation::Parity => {
-                        if classify(&rust.codes) != classify(&go.codes) {
-                            return Err(format!(
-                                "exit status differs: go {:?} vs rust {:?}",
-                                go.codes, rust.codes
-                            ));
-                        }
+                        same_exits(&go, &rust)?;
+                        same_envelopes(&go, &rust, false)?;
                         if rust.config != go.config {
                             return Err("post-state config differs between Go and Rust".into());
                         }
                         Ok(String::new())
                     }
                     Expectation::ParityModuloMirror => {
-                        if classify(&rust.codes) != classify(&go.codes) {
-                            return Err(format!(
-                                "exit status differs: go {:?} vs rust {:?}",
-                                go.codes, rust.codes
-                            ));
-                        }
+                        same_exits(&go, &rust)?;
+                        same_envelopes(&go, &rust, true)?;
                         let (rust_mirror, go_mirror) =
                             (take_mirror(rust.config), take_mirror(go.config));
                         if rust_mirror.0 != go_mirror.0 {

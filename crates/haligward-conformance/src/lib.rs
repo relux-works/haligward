@@ -22,11 +22,11 @@ use report::{Backend, Report};
 use std::path::PathBuf;
 use vectors::{Case, Suite, Vector};
 
-/// Defects `CONF-013` requires a passing vector for (`SPEC-022` §6). `B15` and `B19`
-/// have no definition in the accepted specs and `B20`/`B21` belong to `CONF-011/012`.
-pub const REQUIRED_DEFECTS: [&str; 20] = [
+/// Defects `CONF-013` requires a passing vector for (`SPEC-022` §6: `B1..B19` and `B22`).
+/// `B20` and `B21` belong to `CONF-011/012`.
+pub const REQUIRED_DEFECTS: [&str; 22] = [
     "B1", "B1a", "B1b", "B2", "B3", "B4", "B5", "B6", "B7", "B8", "B9", "B10", "B11", "B12", "B13",
-    "B14", "B16", "B17", "B18", "B22",
+    "B14", "B15", "B16", "B17", "B18", "B19", "B22",
 ];
 
 /// Where a run finds its inputs.
@@ -126,7 +126,17 @@ pub fn replay_case(vector: &Vector, ctx: &Ctx) -> Result<(), String> {
             expect,
         } => sshsig_cases::openssh(key, armor, message, namespace, expect),
         Case::SshKeyLine { line, expect } => sshsig_cases::key_line(line, expect),
-        Case::AgentScript { files, steps } => shell_cases::agent_script(files, steps),
+        Case::AgentScript {
+            files,
+            config_path,
+            steps,
+        } => shell_cases::agent_script(files, config_path.as_deref(), steps),
+        Case::ImportBoundary {
+            crates,
+            forbidden,
+            sources,
+            refused,
+        } => wire_cases::import_boundary(&ctx.workspace_root, crates, forbidden, sources, refused),
         Case::DryRunParity { files, commands } => shell_cases::dry_run_parity(files, commands),
         Case::CacheKeys { a, b } => shell_cases::cache_keys(a, b),
         Case::Provider { scenario } => mock::scenario(scenario, ctx.probe_exe.as_deref()),
@@ -244,11 +254,15 @@ pub fn gate4(ctx: &Ctx) -> Report {
             "gate4",
             "loc-measured",
             &format!(
-                "core={} std_side={} lean={} total={} (ceilings core<=7490 total<=20930)",
+                "production core={} shell={} std_side={} lean={} total={} (ceilings core<=7490 shell<=9640 total<=20930); tests={} (spec figure 4000, reported); grand_total={} (ceiling 24930); conformance_runner={} (not counted)",
                 m.core,
-                m.std_side,
+                m.shell,
+                m.std_side(),
                 m.lean,
-                m.total()
+                m.production(),
+                m.tests,
+                m.grand_total(),
+                m.conformance
             ),
         ),
         Err(e) => report.record(Backend::RustCore, "gate4", "loc-measured", Err(e)),

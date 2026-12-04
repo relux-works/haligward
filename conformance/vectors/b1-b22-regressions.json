@@ -1,7 +1,7 @@
 {
  "schema": "haligward-conformance-vectors/v1",
  "suite": "b1-b22-regressions",
- "description": "Executable regression witnesses for security defects B1, B1a, B1b, B2..B14, B16, B17, B18 and B22 (B15, B19, B20, B21 have no CONF-013 vector).",
+ "description": "Executable regression witnesses for security defects B1, B1a, B1b, B2..B19, B22 (B20 and B21 belong to CONF-011/012).",
  "requirements": [
   "CONF-013",
   "B1-B22"
@@ -2670,7 +2670,7 @@
    "kind": "agent_script",
    "files": {
     ".haligward/config.json": {
-     "schema_version": 1,
+     "schema_version": 2,
      "skills_root": "/tmp/example-skills",
      "projects": {},
      "security_posture": "hardened"
@@ -2683,7 +2683,6 @@
       "verdict": "Refuse",
       "code": "hardened_floor_violation"
      },
-     "written": true,
      "user_absent": [
       "/environments/require_source_signers"
      ]
@@ -2692,6 +2691,37 @@
      "mutate": "set_env(knob=require_source_signers,value=true)",
      "user": {
       "/environments/require_source_signers": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "b11-schema-1-user-config-cannot-carry-security-posture",
+   "refs": [
+    "B11"
+   ],
+   "kind": "agent_script",
+   "files": {
+    ".haligward/config.json": {
+     "schema_version": 1,
+     "skills_root": "/tmp/example-skills",
+     "projects": {},
+     "security_posture": "hardened"
+    }
+   },
+   "steps": [
+    {
+     "mutate": "set_env(knob=require_source_signers,value=false)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unsupported_schema_version"
+     }
+    },
+    {
+     "query": "env_configured(knob=security_posture)",
+     "expect": {
+      "verdict": "Refuse",
+      "code": "unsupported_schema_version"
      }
     }
    ]
@@ -3268,6 +3298,19 @@
    },
    "steps": [
     {
+     "query": "env_configured(knob=security_posture)",
+     "json": {
+      "/observation": "absent"
+     }
+    },
+    {
+     "query": "env_effective(knob=security_posture)",
+     "json": {
+      "/observation": "present",
+      "/value": "hardened"
+     }
+    },
+    {
      "mutate": "set_env(knob=security_posture,value=\"hardened\")",
      "user": {
       "/security_posture": "hardened"
@@ -3278,6 +3321,12 @@
     },
     {
      "query": "env_configured(knob=security_posture)",
+     "json": {
+      "/value": "hardened"
+     }
+    },
+    {
+     "query": "env_effective(knob=security_posture)",
      "json": {
       "/value": "hardened"
      }
@@ -3506,6 +3555,252 @@
      },
      "written": false
     }
+   ]
+  },
+  {
+   "id": "b19-differing-weights-put-dependents-ahead-of-dependencies",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "app",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 5,
+     "required_by": [
+      "app"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "app",
+    "lib"
+   ]
+  },
+  {
+   "id": "b19-differing-weights-lower-wins-puts-dependency-ahead-again",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "app",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 5,
+     "required_by": [
+      "app"
+     ]
+    }
+   ],
+   "winner": "lower-weight",
+   "placement": "winner-first",
+   "order": [
+    "app",
+    "lib"
+   ]
+  },
+  {
+   "id": "b19-equal-weights-keep-dependency-first",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "app",
+     "weight": 3,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 3,
+     "required_by": [
+      "app"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "lib",
+    "app"
+   ]
+  },
+  {
+   "id": "b19-equal-weights-dependency-first-chain",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "mid",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "leaf",
+     "weight": 0,
+     "required_by": [
+      "mid"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "leaf",
+    "mid",
+    "root"
+   ]
+  },
+  {
+   "id": "b19-weight-is-primary-topology-only-breaks-ties",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 1,
+     "required_by": []
+    },
+    {
+     "name": "lib",
+     "weight": 9,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "util",
+     "weight": 5,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "root",
+    "util",
+    "lib"
+   ]
+  },
+  {
+   "id": "b19-equal-weight-tie-uses-kahn-order-not-name",
+   "refs": [
+    "B19",
+    "HW-CORE-006"
+   ],
+   "kind": "emitted_order",
+   "members": [
+    {
+     "name": "root",
+     "weight": 0,
+     "required_by": []
+    },
+    {
+     "name": "zeta",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    },
+    {
+     "name": "alpha",
+     "weight": 0,
+     "required_by": [
+      "root"
+     ]
+    }
+   ],
+   "winner": "higher-weight",
+   "placement": "winner-last",
+   "order": [
+    "alpha",
+    "zeta",
+    "root"
+   ]
+  },
+  {
+   "id": "b15-source-id-parsing-is-pure-and-import-free",
+   "refs": [
+    "B15"
+   ],
+   "kind": "import_boundary",
+   "crates": [
+    "haligward-wire",
+    "haligward-core"
+   ],
+   "forbidden": [
+    "buildrepo",
+    "buildcache",
+    "closureexec",
+    "closuregraph"
+   ],
+   "sources": [
+    {
+     "input": "github.com/example-org/repo",
+     "canonical": "github.com/example-org/repo"
+    },
+    {
+     "input": "https://gitlab.example.net/group/sub/repo.git",
+     "canonical": "gitlab.example.net/group/sub/repo"
+    },
+    {
+     "input": "git@github.com:example-org/repo.git",
+     "canonical": "github.com/example-org/repo"
+    }
+   ]
+  },
+  {
+   "id": "b15-source-id-parsing-refuses-without-any-build-subsystem",
+   "refs": [
+    "B15"
+   ],
+   "kind": "import_boundary",
+   "crates": [
+    "haligward-wire",
+    "haligward-core"
+   ],
+   "forbidden": [
+    "buildrepo",
+    "buildcache",
+    "closureexec",
+    "closuregraph"
+   ],
+   "sources": [],
+   "refused": [
+    "file:///etc/passwd",
+    "bad",
+    "github.com/a//b"
    ]
   }
  ]

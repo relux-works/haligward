@@ -38,8 +38,16 @@ pub fn write_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
 impl Sandbox {
     /// `files` maps home-relative paths to JSON documents seeded before the first step.
     pub fn new(files: &BTreeMap<String, Value>) -> Result<Self, String> {
+        Self::with_config_path(files, None)
+    }
+
+    /// Like [`Sandbox::new`] with an explicit home-relative `--config` path.
+    pub fn with_config_path(
+        files: &BTreeMap<String, Value>,
+        config_path: Option<&str>,
+    ) -> Result<Self, String> {
         let temp = temp_dir()?;
-        let mut paths = ConfigPaths::new(temp.path(), None);
+        let mut paths = ConfigPaths::new(temp.path(), config_path.map(|p| temp.path().join(p)));
         // The system policy path is an explicit seam; the fixture never touches `/etc`.
         paths.system_config_path = temp.path().join("system.json");
         let mut seeded = BTreeMap::new();
