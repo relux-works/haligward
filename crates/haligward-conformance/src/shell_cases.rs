@@ -3,7 +3,7 @@
 use crate::{
     outcome::{Expect, check_outcome, outcome},
     sandbox::{Sandbox, options, temp_dir},
-    vectors::{ParityCommand, Step},
+    vectors::{ParityCommand, Presence, Step},
 };
 use haligward_core::{HARNESS_ALL_MASK, Harness};
 use haligward_shell::{
@@ -18,7 +18,65 @@ use haligward_wire::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::PermissionsExt, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Read,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+/// One filesystem entry as a step sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    File(Vec<u8>),
+    Dir,
+    Link(PathBuf),
+}
+
+pub type Tree = BTreeMap<PathBuf, Entry>;
+
+/// Byte-exact picture of everything below `root`; symlinks are recorded, not followed.
+pub fn snapshot(root: &Path) -> Result<Tree, String> {
+    fn walk(dir: &Path, out: &mut Tree) -> Result<(), String> {
+        let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let meta =
+                fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if meta.file_type().is_symlink() {
+                let target = fs::read_link(&path).map_err(|e| e.to_string())?;
+                out.insert(path, Entry::Link(target));
+            } else if meta.is_dir() {
+                out.insert(path.clone(), Entry::Dir);
+                walk(&path, out)?;
+            } else {
+                let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.insert(path, Entry::File(bytes));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Tree::new();
+    walk(root, &mut out)?;
+    Ok(out)
+}
+
+/// First difference between two snapshots, rendered relative to `root`.
+pub fn tree_diff(root: &Path, before: &Tree, after: &Tree) -> Option<String> {
+    let rel = |p: &Path| p.strip_prefix(root).unwrap_or(p).display().to_string();
+    for (path, old) in before {
+        match after.get(path) {
+            None => return Some(format!("{} was removed", rel(path))),
+            Some(new) if new != old => return Some(format!("{} bytes changed", rel(path))),
+            Some(_) => {}
+        }
+    }
+    after
+        .keys()
+        .find(|p| !before.contains_key(*p))
+        .map(|p| format!("{} was created", rel(p)))
+}
 
 fn pointer_checks(
     label: &str,
@@ -34,7 +92,40 @@ fn pointer_checks(
     Ok(())
 }
 
+fn check_source(loaded_source: Option<&Path>, expected: &Presence<String>) -> Result<(), String> {
+    match expected {
+        Presence::Omitted => Ok(()),
+        Presence::Null => match loaded_source {
+            None => Ok(()),
+            Some(p) => Err(format!(
+                "no config source was expected, {} was selected",
+                p.display()
+            )),
+        },
+        Presence::Value(suffix) => {
+            if loaded_source.is_some_and(|p| p.ends_with(suffix)) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "config source {loaded_source:?} does not end with {suffix}"
+                ))
+            }
+        }
+    }
+}
+
+/// Where the next edit lands: the selected source, otherwise the default destination.
+fn destination(sb: &Sandbox) -> PathBuf {
+    sb.store
+        .load_effective()
+        .ok()
+        .and_then(|loaded| loaded.source_path)
+        .unwrap_or_else(|| sb.store.paths.write_path())
+}
+
 fn run_step(sb: &Sandbox, step: &Step) -> Result<(), String> {
+    let root = sb.temp.path();
+    let before = snapshot(root)?;
     let mut result: Option<Value> = None;
     let dsl = step.mutate.as_ref().or(step.query.as_ref());
     if let Some(dsl) = dsl {
@@ -57,7 +148,7 @@ fn run_step(sb: &Sandbox, step: &Step) -> Result<(), String> {
     let wants_state = !step.user.is_empty()
         || !step.user_absent.is_empty()
         || !step.effective.is_empty()
-        || step.source.is_some();
+        || step.source != Presence::Omitted;
     if wants_state {
         let loaded = sb
             .store
@@ -70,48 +161,65 @@ fn run_step(sb: &Sandbox, step: &Step) -> Result<(), String> {
                 return Err(format!("user {ptr} must be absent"));
             }
         }
-        match &step.source {
-            None => {}
-            Some(Value::Null) => {
-                if loaded.source_path.is_some() {
-                    return Err("a config source was selected unexpectedly".into());
-                }
-            }
-            Some(Value::String(suffix)) => {
-                let ok = loaded
-                    .source_path
-                    .as_ref()
-                    .is_some_and(|p| p.ends_with(suffix));
-                if !ok {
-                    return Err(format!(
-                        "config source {:?} does not end with {suffix}",
-                        loaded.source_path
-                    ));
-                }
-            }
-            Some(other) => return Err(format!("source must be a string or null, got {other}")),
-        }
+        check_source(loaded.source_path.as_deref(), &step.source)?;
     }
     for rel in &step.unchanged {
         let want = sb
             .seeded()
             .get(rel)
             .ok_or_else(|| format!("{rel} was not seeded"))?;
-        let now = fs::read(sb.temp.path().join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        let now = fs::read(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
         if &now != want {
             return Err(format!("{rel} was modified"));
         }
     }
-    if let Some(written) = step.written
-        && sb.store.paths.write_path().exists() != written
+    for rel in &step.absent {
+        if fs::symlink_metadata(root.join(rel)).is_ok() {
+            return Err(format!("{rel} must not exist"));
+        }
+    }
+    let after = snapshot(root)?;
+    // Only an admitted, durable mutation may touch the filesystem. A refused edit, a
+    // dry run and a query must leave every byte and every entry exactly as it was.
+    let durable = step.mutate.is_some() && !step.dry_run && step.expect.verdict == "Admit";
+    if dsl.is_some()
+        && !durable
+        && let Some(diff) = tree_diff(root, &before, &after)
     {
-        return Err(format!("write destination existence != {written}"));
+        return Err(format!("a non-durable step touched the filesystem: {diff}"));
+    }
+    if let Some(written) = step.written {
+        let dest = destination(sb);
+        let changed = before.get(&dest) != after.get(&dest);
+        match (written, after.get(&dest)) {
+            (true, Some(Entry::File(bytes))) if changed => {
+                haligward_wire::config::MachineConfig::parse(bytes)
+                    .map_err(|e| format!("persisted candidate is unreadable: {}", e.code()))?;
+            }
+            (true, _) => {
+                return Err(format!(
+                    "{} did not receive the accepted edit",
+                    dest.strip_prefix(root).unwrap_or(&dest).display()
+                ));
+            }
+            (false, _) if changed => {
+                return Err(format!(
+                    "{} changed although no write was expected",
+                    dest.strip_prefix(root).unwrap_or(&dest).display()
+                ));
+            }
+            (false, _) => {}
+        }
     }
     Ok(())
 }
 
-pub fn agent_script(files: &BTreeMap<String, Value>, steps: &[Step]) -> Result<(), String> {
-    let sb = Sandbox::new(files)?;
+pub fn agent_script(
+    files: &BTreeMap<String, Value>,
+    config_path: Option<&str>,
+    steps: &[Step],
+) -> Result<(), String> {
+    let sb = Sandbox::with_config_path(files, config_path)?;
     for (i, step) in steps.iter().enumerate() {
         run_step(&sb, step).map_err(|e| format!("step {}: {e}", i + 1))?;
     }
@@ -288,6 +396,103 @@ fn expect_code<T: std::fmt::Debug, E: crate::outcome::Coded>(
     )
 }
 
+/// Replaces the file at a path with the given bytes.
+pub type Writer = dyn Fn(&Path, &[u8]) -> Result<(), String> + Sync;
+
+/// Replaces one file many times while a second thread keeps reading it. A writer that
+/// unlinks the old file before the new one is in place exposes a missing entry; one
+/// that writes in place exposes partial bytes. Either is reported.
+pub fn observe_replace(write: &Writer, rounds: usize) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let temp = temp_dir()?;
+    let path = temp.path().join("state");
+    let payloads = [vec![b'a'; 4096], vec![b'b'; 4096]];
+    let first = payloads.first().ok_or("payloads")?;
+    write(&path, first)?;
+    let (stop, reads) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let observed: Result<(), String> = std::thread::scope(|scope| {
+        let watcher = scope.spawn(|| -> Result<(), String> {
+            while !stop.load(Ordering::Acquire) {
+                match fs::read(&path) {
+                    Ok(bytes) if payloads.contains(&bytes) => {
+                        reads.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(bytes) => return Err(format!("observed {} foreign bytes", bytes.len())),
+                    Err(e) => return Err(format!("destination vanished during replace: {e}")),
+                }
+            }
+            Ok(())
+        });
+        let mut written = Ok(());
+        for round in 0..rounds {
+            let payload = payloads.get(round % 2).ok_or("payloads")?;
+            written = write(&path, payload);
+            if written.is_err() || watcher.is_finished() {
+                break;
+            }
+        }
+        stop.store(true, Ordering::Release);
+        let watched = watcher
+            .join()
+            .unwrap_or_else(|_| Err("observer thread panicked".into()));
+        watched.and(written)
+    });
+    observed?;
+    if reads.load(Ordering::Relaxed) == 0 {
+        return Err("the observer never read the destination (no evidence)".into());
+    }
+    let leftovers: Vec<String> = fs::read_dir(temp.path())
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "state")
+        .collect();
+    if leftovers.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("replace left stray entries {leftovers:?}"))
+    }
+}
+
+/// `B17` / `B22`: the replacement is a rename, never delete-then-create.
+fn no_delete_before_rename() -> Result<(), String> {
+    let temp = temp_dir()?;
+    let path = temp.path().join("state");
+    fs_safe::atomic_write_file(&path, b"old", 0o600).map_err(|e| e.code().to_owned())?;
+    let mut open_old = fs::File::open(&path).map_err(|e| e.to_string())?;
+    fs_safe::atomic_write_file(&path, b"new", 0o600).map_err(|e| e.code().to_owned())?;
+    let mut old = String::new();
+    open_old
+        .read_to_string(&mut old)
+        .map_err(|e| e.to_string())?;
+    let mode = fs::metadata(&path)
+        .map_err(|e| e.to_string())?
+        .permissions()
+        .mode()
+        & 0o777;
+    if old != "old" || fs::read(&path).map_err(|e| e.to_string())? != b"new" || mode != 0o600 {
+        return Err("atomic write did not replace the inode with mode 0600".into());
+    }
+    // An open descriptor survives an unlink as well, so it cannot show the ordering; a
+    // reader of the path can: the entry must never be missing or partial while replaced.
+    observe_replace(
+        &|p, bytes| fs_safe::atomic_write_file(p, bytes, 0o600).map_err(|e| e.code().to_owned()),
+        400,
+    )?;
+    // A failing rename must leave the destination, and the directory around it, untouched.
+    let dir = temp.path().join("directory");
+    fs::create_dir(&dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("keep"), b"unchanged").map_err(|e| e.to_string())?;
+    let before = snapshot(temp.path())?;
+    if fs_safe::atomic_write_file(&dir, b"new", 0o600).is_ok() {
+        return Err("rename over a directory succeeded".into());
+    }
+    match tree_diff(temp.path(), &before, &snapshot(temp.path())?) {
+        None => Ok(()),
+        Some(diff) => Err(format!("failed replace damaged the destination: {diff}")),
+    }
+}
+
 /// `B17` / `B22`: lock + preimage digests + atomic rename, no stale reload.
 pub fn rmw(scenario: &str) -> Result<(), String> {
     match scenario {
@@ -333,39 +538,7 @@ pub fn rmw(scenario: &str) -> Result<(), String> {
                 "config_preimage_changed",
             )
         }
-        "no_delete_before_rename" => {
-            let temp = temp_dir()?;
-            let path = temp.path().join("state");
-            fs_safe::atomic_write_file(&path, b"old", 0o600).map_err(|e| e.code().to_owned())?;
-            let mut open_old = fs::File::open(&path).map_err(|e| e.to_string())?;
-            fs_safe::atomic_write_file(&path, b"new", 0o600).map_err(|e| e.code().to_owned())?;
-            let mut old = String::new();
-            open_old
-                .read_to_string(&mut old)
-                .map_err(|e| e.to_string())?;
-            let mode = fs::metadata(&path)
-                .map_err(|e| e.to_string())?
-                .permissions()
-                .mode()
-                & 0o777;
-            if old != "old"
-                || fs::read(&path).map_err(|e| e.to_string())? != b"new"
-                || mode != 0o600
-            {
-                return Err("atomic write did not replace the inode with mode 0600".into());
-            }
-            // A failing rename must leave the destination untouched.
-            let dir = temp.path().join("directory");
-            fs::create_dir(&dir).map_err(|e| e.to_string())?;
-            fs::write(dir.join("keep"), b"unchanged").map_err(|e| e.to_string())?;
-            if fs_safe::atomic_write_file(&dir, b"new", 0o600).is_ok() {
-                return Err("rename over a directory succeeded".into());
-            }
-            if fs::read(dir.join("keep")).map_err(|e| e.to_string())? != b"unchanged" {
-                return Err("failed rename damaged the destination".into());
-            }
-            Ok(())
-        }
+        "no_delete_before_rename" => no_delete_before_rename(),
         "reload_failure_unavailable" => {
             let sb = fresh_store(&BTreeMap::from([(
                 ".haligward/config.json".into(),
@@ -482,8 +655,15 @@ pub fn system_file(scenario: &str) -> Result<(), String> {
             fs::write(&system, b"{}").map_err(|e| e.to_string())?;
             fs::set_permissions(&system, fs::Permissions::from_mode(0o644))
                 .map_err(|e| e.to_string())?;
-            if nix_is_root() {
-                return Ok(());
+            if effective_uid_is_root(sb.temp.path())? {
+                // Root creates the fixture and hands it to an unprivileged owner, so the
+                // ownership gate is exercised instead of skipped.
+                std::os::unix::fs::chown(&system, Some(UNPRIVILEGED_ID), Some(UNPRIVILEGED_ID))
+                    .map_err(|e| format!("cannot build a non-root-owned fixture as root: {e}"))?;
+            }
+            let owner = fs::metadata(&system).map_err(|e| e.to_string())?.uid();
+            if owner == 0 {
+                return Err("fixture is root-owned; the ownership gate was not exercised".into());
             }
             expect_code(sb.store.load_effective(), "Close", "policy_path_untrusted")
         }
@@ -506,9 +686,15 @@ pub fn system_file(scenario: &str) -> Result<(), String> {
     }
 }
 
-fn nix_is_root() -> bool {
-    std::fs::metadata("/")
-        .map(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0)
-        .unwrap_or(false)
-        && std::env::var_os("USER").is_some_and(|u| u == "root")
+/// Owner id handed to the root-run fixture; any non-zero id proves the same gate.
+const UNPRIVILEGED_ID: u32 = 65_534;
+
+/// Whether this process runs as root, read from the owner of a file it just created:
+/// the effective user owns what it creates, unlike the `USER` variable.
+fn effective_uid_is_root(dir: &Path) -> Result<bool, String> {
+    let probe = dir.join("effective-uid-probe");
+    fs::write(&probe, b"").map_err(|e| e.to_string())?;
+    let uid = fs::metadata(&probe).map_err(|e| e.to_string())?.uid();
+    fs::remove_file(&probe).map_err(|e| e.to_string())?;
+    Ok(uid == 0)
 }

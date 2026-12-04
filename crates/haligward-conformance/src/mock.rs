@@ -252,40 +252,99 @@ fn seed_posture(root: &Path, posture: &str) -> Result<(), String> {
     )
 }
 
+fn expect_probe(
+    exe: &Path,
+    mode: &str,
+    root: &Path,
+    env: &[(&str, &str)],
+    want: &Expect,
+    label: &str,
+) -> Result<(), String> {
+    let got = spawn_probe(exe, mode, root, env)?;
+    check_outcome(&got, want).map_err(|e| format!("{label}: {e}"))
+}
+
+fn refusal_expect(verdict: &str, code: &str) -> Expect {
+    Expect {
+        verdict: verdict.into(),
+        code: Some(code.into()),
+        value: None,
+    }
+}
+
+/// `B10` / `B12`: environment overrides of policy and provider.
+///
+/// * `HALIGWARD_RUNTIME_PROVIDER` is refused under hardened posture and tolerated under
+///   permissive posture (the permissive override is the positive control).
+/// * A nonempty `HALIGWARD_SYSTEM_CONFIG` whose target is not a trusted system file
+///   closes with `policy_path_untrusted` under every posture: an environment variable
+///   can never swap in, or drop, the system policy.
 fn env_override(probe_exe: Option<&Path>) -> Result<(), String> {
     let exe = probe_exe.ok_or("probe executable unavailable")?;
-    for (mode, key) in [
-        ("provider_override", "HALIGWARD_RUNTIME_PROVIDER"),
-        ("system_config", "HALIGWARD_SYSTEM_CONFIG"),
-    ] {
-        let (verdict, code) = if mode == "system_config" {
-            ("Close", "policy_path_untrusted")
-        } else {
-            ("Refuse", "provider_env_override_refused")
-        };
-        let hardened = temp_dir()?;
-        seed_posture(hardened.path(), "hardened")?;
-        let got = spawn_probe(exe, mode, hardened.path(), &[(key, "/tmp/ignored-example")])?;
-        check_outcome(
-            &got,
-            &Expect {
-                verdict: verdict.into(),
-                code: Some(code.into()),
-                value: None,
-            },
-        )
-        .map_err(|e| format!("{key} under hardened: {e}"))?;
-        // Positive control: the same override is not refused under permissive posture,
-        // and hardened without the override is not refused either.
-        let permissive = temp_dir()?;
-        seed_posture(permissive.path(), "permissive")?;
-        let got = spawn_probe(exe, mode, permissive.path(), &[(key, "example-provider")])?;
-        check_outcome(&got, &Expect::default())
-            .map_err(|e| format!("{key} under permissive: {e}"))?;
-        let got = spawn_probe(exe, mode, hardened.path(), &[])?;
-        check_outcome(&got, &Expect::default()).map_err(|e| format!("{key} absent: {e}"))?;
+    let hardened = temp_dir()?;
+    seed_posture(hardened.path(), "hardened")?;
+    let permissive = temp_dir()?;
+    seed_posture(permissive.path(), "permissive")?;
+    let admit = Expect::default();
+
+    let provider = "HALIGWARD_RUNTIME_PROVIDER";
+    expect_probe(
+        exe,
+        "provider_override",
+        hardened.path(),
+        &[(provider, "/tmp/ignored-example")],
+        &refusal_expect("Refuse", "provider_env_override_refused"),
+        "provider override under hardened",
+    )?;
+    expect_probe(
+        exe,
+        "provider_override",
+        permissive.path(),
+        &[(provider, "example-provider")],
+        &admit,
+        "provider override under permissive",
+    )?;
+    expect_probe(
+        exe,
+        "provider_override",
+        hardened.path(),
+        &[],
+        &admit,
+        "provider override absent",
+    )?;
+
+    let system = "HALIGWARD_SYSTEM_CONFIG";
+    let untrusted = refusal_expect("Close", "policy_path_untrusted");
+    for (posture, root) in [("hardened", &hardened), ("permissive", &permissive)] {
+        expect_probe(
+            exe,
+            "system_config",
+            root.path(),
+            &[(system, "/tmp/ignored-example")],
+            &untrusted,
+            &format!("{system} to an absent path under {posture}"),
+        )?;
     }
-    Ok(())
+    // Positive control: without the variable the same homes load.
+    for (posture, root) in [("hardened", &hardened), ("permissive", &permissive)] {
+        expect_probe(
+            exe,
+            "system_config",
+            root.path(),
+            &[],
+            &admit,
+            &format!("{system} absent under {posture}"),
+        )?;
+    }
+    // An empty value is "not set", so it must not close.
+    expect_probe(
+        exe,
+        "system_config",
+        hardened.path(),
+        &[(system, "")],
+        &admit,
+        &format!("{system} empty"),
+    )
 }
 
 fn allowlist(probe_exe: Option<&Path>) -> Result<(), String> {

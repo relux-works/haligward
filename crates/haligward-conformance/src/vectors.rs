@@ -2,7 +2,7 @@
 //! implementation can replay the same files; nothing here is Rust-specific.
 use crate::{outcome::Expect, report::Backend};
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -25,6 +25,30 @@ pub struct Vector {
     pub refs: Vec<String>,
     #[serde(flatten)]
     pub case: Case,
+}
+
+/// A field that distinguishes "not mentioned" from an explicit JSON `null`.
+///
+/// `Option<T>` cannot: serde folds both into `None`, which silently turns an explicit
+/// `"source": null` assertion into "no assertion".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Presence<T> {
+    /// The key is absent from the vector: nothing is asserted.
+    #[default]
+    Omitted,
+    /// The key is present with the value `null`.
+    Null,
+    /// The key is present with a value.
+    Value(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Presence<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match Option::<T>::deserialize(deserializer)? {
+            Some(value) => Self::Value(value),
+            None => Self::Null,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,19 +107,30 @@ pub struct Step {
     /// JSON-pointer -> value expected in the effective (merged) document.
     #[serde(default)]
     pub effective: BTreeMap<String, Value>,
-    /// Suffix of the selected config source (`null` when none was selected).
+    /// Suffix of the selected config source; explicit `null` asserts that none was selected.
     #[serde(default)]
-    pub source: Option<Value>,
+    pub source: Presence<String>,
+    /// Home-relative paths that must not exist after the step (no split-brain files).
+    #[serde(default)]
+    pub absent: Vec<String>,
     /// Home-relative files whose bytes must equal the seeded bytes.
     #[serde(default)]
     pub unchanged: Vec<String>,
-    /// Whether the write destination exists after the step.
+    /// Whether the step changed the write destination's bytes (`true`) or left them
+    /// byte-identical (`false`). Refused, dry-run and query steps are always held to
+    /// "byte-identical, nothing created" without stating it.
     #[serde(default)]
     pub written: Option<bool>,
 }
 
 fn yes() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SourceParse {
+    pub input: String,
+    pub canonical: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,7 +256,19 @@ pub enum Case {
     AgentScript {
         #[serde(default)]
         files: BTreeMap<String, Value>,
+        /// Home-relative explicit `--config` path; legacy sources are then never selected.
+        #[serde(default)]
+        config_path: Option<String>,
         steps: Vec<Step>,
+    },
+    /// `B15`: pure identifier parsing carries no build-subsystem import or dependency.
+    ImportBoundary {
+        crates: Vec<String>,
+        forbidden: Vec<String>,
+        #[serde(default)]
+        sources: Vec<SourceParse>,
+        #[serde(default)]
+        refused: Vec<String>,
     },
     DryRunParity {
         #[serde(default)]

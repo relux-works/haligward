@@ -1,8 +1,9 @@
 //! Replay of the pure wire-level cases: CCJ-1, closure order, locks, manifests,
 //! skill guards and `.agent-environment` markers.
 use crate::{
+    loc,
     outcome::{Expect, check_outcome, outcome},
-    vectors::{GuardFile, OrderMember, PrecedenceSpec},
+    vectors::{GuardFile, OrderMember, PrecedenceSpec, SourceParse},
 };
 use haligward_core as hc;
 use haligward_wire::{
@@ -12,6 +13,7 @@ use haligward_wire::{
         SkillFile, SkillFilter, SkillManifest, emitted_order, quick_validate,
         render_root_context_v2,
     },
+    ident::SourceId,
     json_ccj,
 };
 use serde_json::Value;
@@ -305,6 +307,57 @@ pub fn marker_read(
             && again.raw().get("hash_version").and_then(Value::as_u64) == Some(2);
         if !current || !keys.contains("surfaces") {
             return Err("writer did not emit the current marker schema".into());
+        }
+    }
+    Ok(())
+}
+
+/// `B15`: `SourceId` parsing is pure. The crates that own it name no forbidden build
+/// subsystem in their manifests or sources, and the parse itself behaves as pinned.
+pub fn import_boundary(
+    root: &std::path::Path,
+    crates: &[String],
+    forbidden: &[String],
+    sources: &[SourceParse],
+    refused: &[String],
+) -> Result<(), String> {
+    if crates.is_empty() || forbidden.is_empty() {
+        return Err("import boundary vector needs crates and forbidden families".into());
+    }
+    let stems: Vec<&str> = forbidden.iter().map(String::as_str).collect();
+    // Detector control: a planted family member must be reported for every stem, and an
+    // unrelated identifier must not be.
+    for stem in &stems {
+        for planted in [
+            format!("{stem}_adapter"),
+            format!("My{}", stem.to_ascii_uppercase()),
+        ] {
+            if !loc::family_hit(&planted, &stems) {
+                return Err(format!("import detector missed planted {planted:?}"));
+            }
+        }
+    }
+    if loc::family_hit("source_id_parse", &stems) {
+        return Err("import detector flags an unrelated identifier".into());
+    }
+    for krate in crates {
+        loc::import_boundary(root, krate, &stems)?;
+    }
+    for case in sources {
+        let id =
+            SourceId::parse(&case.input).map_err(|e| format!("{:?}: {}", case.input, e.code()))?;
+        if id.as_str() != case.canonical {
+            return Err(format!(
+                "{:?} parsed to {:?}, pinned {:?}",
+                case.input,
+                id.as_str(),
+                case.canonical
+            ));
+        }
+    }
+    for input in refused {
+        if SourceId::parse(input).is_ok() {
+            return Err(format!("{input:?} must be refused"));
         }
     }
     Ok(())
