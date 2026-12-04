@@ -5,7 +5,8 @@ Kernel-checked safety theorems over the Aeneas extraction of `haligward-core`
 (`HaligwardCore.HaligwardCore`). Every theorem is stated directly over the extracted
 definitions. Safety clauses conditioned on an `ok` result are paired with an unconditional
 progress clause (`∃ r, f .. = ok r`) and concrete execution witnesses, so no safety clause
-holds vacuously. Proofs use only `unfold`, `simp`, `decide`, `omega` and `cases`.
+holds vacuously. Proofs use only `unfold`, `simp`, `decide`, `rfl`, `split_ifs`, `omega` and
+`cases`; `HaligwardCore.CheckAxioms` audits every declaration of the library.
 -/
 
 open Aeneas Aeneas.Std Result haligward_core
@@ -41,6 +42,12 @@ private theorem from_residual_err {α β : Type} (e : β) :
 
 /-! ## Constant value lemmas (Aeneas constants are `irreducible`) -/
 
+private theorem schema_v1_eq : types.SCHEMA_V1 = 1#u16 := by unfold types.SCHEMA_V1; rfl
+private theorem schema_v2_eq : types.SCHEMA_V2 = 2#u16 := by unfold types.SCHEMA_V2; rfl
+private theorem schema_v5_eq : types.SCHEMA_V5 = 5#u16 := by unfold types.SCHEMA_V5; rfl
+private theorem schema_v11_eq : types.SCHEMA_V11 = 11#u16 := by unfold types.SCHEMA_V11; rfl
+private theorem schema_v12_eq : types.SCHEMA_V12 = 12#u16 := by unfold types.SCHEMA_V12; rfl
+
 private theorem schema_v1_val : types.SCHEMA_V1.val = 1 := by unfold types.SCHEMA_V1; decide
 private theorem schema_v2_val : types.SCHEMA_V2.val = 2 := by unfold types.SCHEMA_V2; decide
 private theorem schema_v3_val : types.SCHEMA_V3.val = 3 := by unfold types.SCHEMA_V3; decide
@@ -69,29 +76,26 @@ private theorem u16_eq_iff {s c : Std.U16} : s = c ↔ s.val = c.val :=
 
 /-! ## Verdict lattice helpers (`verdict.rs`) -/
 
-/-- Severity rank of a verdict kind, mirroring `verdict_rank`. -/
-private def rk : types.VerdictKind → Nat
+/-- Severity rank of a verdict, mirroring `verdict_rank ∘ verdict_kind`. -/
+private def rk : types.Verdict → Nat
   | .Admit => 0
-  | .Close => 1
-  | .Refuse => 2
+  | .Close _ => 1
+  | .Refuse _ => 2
 
 private theorem combine_eq (a b : types.Verdict) :
-    verdict.combine_verdict a b = ok (if rk a.kind < rk b.kind then b else a) := by
-  rcases a with ⟨ka, ca⟩
-  rcases b with ⟨kb, cb⟩
-  cases ka <;> cases kb <;> simp +decide [verdict.combine_verdict, verdict.verdict_rank, rk]
+    verdict.combine_verdict a b = ok (if rk a < rk b then b else a) := by
+  cases a <;> cases b <;>
+    simp +decide [verdict.combine_verdict, verdict.verdict_kind, verdict.verdict_rank, rk]
 
 /-! ## 1. `verdict_combine_assoc` -/
 
-/-- `combine_verdict` is associative (as a `Result` computation). -/
+/-- `combine_verdict` is associative (as a `Result` computation) for every three verdicts,
+    including `Refuse`/`Close` operands carrying different codes. -/
 theorem verdict_combine_assoc (a b c : types.Verdict) :
     (do let ab ← verdict.combine_verdict a b; verdict.combine_verdict ab c) =
       (do let bc ← verdict.combine_verdict b c; verdict.combine_verdict a bc) := by
   simp only [combine_eq, bind_ok]
-  rcases a with ⟨ka, ca⟩
-  rcases b with ⟨kb, cb⟩
-  rcases c with ⟨kc, cc⟩
-  cases ka <;> cases kb <;> cases kc <;> simp [rk]
+  cases a <;> cases b <;> cases c <;> simp [rk]
 
 /-! ## 2. `verdict_combine_idem` -/
 
@@ -102,57 +106,41 @@ theorem verdict_combine_idem (v : types.Verdict) : verdict.combine_verdict v v =
 
 /-! ## 3. `verdict_admit_identity` -/
 
-/-- `verdict_admit` is a right identity for every verdict and a left identity for every verdict
-    except a non-canonical `Admit` (whose code differs from `VERDICT_ADMIT_CODE`); the last
-    clause records that exact limit. -/
-theorem verdict_admit_identity (v : types.Verdict) (c : Std.U16) :
-    verdict.verdict_admit =
-      ok { kind := types.VerdictKind.Admit, code := types.VERDICT_ADMIT_CODE } ∧
+/-- `verdict_admit` is the canonical `Admit` and an unconditional two-sided identity of
+    `combine_verdict`: no verdict value is excluded (`HW-CORE-004`; `Admit` carries no code, so
+    no non-canonical admit exists). -/
+theorem verdict_admit_identity (v : types.Verdict) :
+    verdict.verdict_admit = ok types.Verdict.Admit ∧
     (do let a ← verdict.verdict_admit; verdict.combine_verdict v a) = ok v ∧
-    ((v.kind ≠ types.VerdictKind.Admit ∨
-        v = { kind := types.VerdictKind.Admit, code := types.VERDICT_ADMIT_CODE }) →
-      (do let a ← verdict.verdict_admit; verdict.combine_verdict a v) = ok v) ∧
-    (do let a ← verdict.verdict_admit
-        verdict.combine_verdict a { kind := types.VerdictKind.Admit, code := c }) =
-      ok { kind := types.VerdictKind.Admit, code := types.VERDICT_ADMIT_CODE } := by
-  refine ⟨rfl, ?_, ?_, ?_⟩
-  · simp only [verdict.verdict_admit, bind_ok, combine_eq]
-    rcases v with ⟨k, cv⟩
-    cases k <;> simp [rk]
-  · intro h
-    simp only [verdict.verdict_admit, bind_ok, combine_eq]
-    rcases v with ⟨k, cv⟩
-    cases k <;> simp_all [rk]
-  · simp [verdict.verdict_admit, combine_eq, rk]
+    (do let a ← verdict.verdict_admit; verdict.combine_verdict a v) = ok v := by
+  refine ⟨rfl, ?_, ?_⟩ <;> cases v <;> simp [verdict.verdict_admit, combine_eq, rk]
 
 /-! ## 4. `verdict_refuse_absorbing` -/
 
-/-- A `Refuse` verdict absorbs `Admit` and `Close` on both sides, and every combination with a
-    `Refuse` operand is a `Refuse`. -/
-theorem verdict_refuse_absorbing (r v : types.Verdict) (hr : r.kind = types.VerdictKind.Refuse) :
-    ((v.kind = types.VerdictKind.Admit ∨ v.kind = types.VerdictKind.Close) →
-      verdict.combine_verdict r v = ok r ∧ verdict.combine_verdict v r = ok r) ∧
-    (∃ w, verdict.combine_verdict r v = ok w ∧ w.kind = types.VerdictKind.Refuse) ∧
-    (∃ w, verdict.combine_verdict v r = ok w ∧ w.kind = types.VerdictKind.Refuse) := by
-  rcases r with ⟨kr, cr⟩
-  rcases v with ⟨k, cv⟩
-  simp only at hr
-  subst hr
-  cases k <;> simp [combine_eq, rk]
+/-- A `Refuse c` verdict absorbs `Admit` and every `Close d` on both sides, and every
+    combination with a `Refuse` operand is a `Refuse`. -/
+theorem verdict_refuse_absorbing (c d : Std.U16) (v : types.Verdict) :
+    verdict.combine_verdict (.Refuse c) .Admit = ok (.Refuse c) ∧
+    verdict.combine_verdict .Admit (.Refuse c) = ok (.Refuse c) ∧
+    verdict.combine_verdict (.Refuse c) (.Close d) = ok (.Refuse c) ∧
+    verdict.combine_verdict (.Close d) (.Refuse c) = ok (.Refuse c) ∧
+    (∃ w, verdict.combine_verdict (.Refuse c) v = ok w ∧
+      verdict.verdict_kind w = ok types.VerdictKind.Refuse) ∧
+    (∃ w, verdict.combine_verdict v (.Refuse c) = ok w ∧
+      verdict.verdict_kind w = ok types.VerdictKind.Refuse) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> cases v <;> simp [combine_eq, rk, verdict.verdict_kind]
 
 /-! ## 5. `verdict_close_never_admits` -/
 
 /-- Combining a `Close` verdict with any verdict, on either side, never permits the effect;
-    the last clause is the positive control that a canonical `Admit` does permit it. -/
-theorem verdict_close_never_admits (c v : types.Verdict) (hc : c.kind = types.VerdictKind.Close) :
-    (do let w ← verdict.combine_verdict c v; verdict.verdict_permits_effect w) = ok false ∧
-    (do let w ← verdict.combine_verdict v c; verdict.verdict_permits_effect w) = ok false ∧
+    the last clause is the positive control that `Admit` does permit it. -/
+theorem verdict_close_never_admits (c : Std.U16) (v : types.Verdict) :
+    (do let w ← verdict.combine_verdict (.Close c) v; verdict.verdict_permits_effect w) =
+      ok false ∧
+    (do let w ← verdict.combine_verdict v (.Close c); verdict.verdict_permits_effect w) =
+      ok false ∧
     (do let a ← verdict.verdict_admit; verdict.verdict_permits_effect a) = ok true := by
-  rcases c with ⟨kc, cc⟩
-  rcases v with ⟨k, cv⟩
-  simp only at hc
-  subst hc
-  refine ⟨?_, ?_, ?_⟩ <;> cases k <;>
+  refine ⟨?_, ?_, ?_⟩ <;> cases v <;>
     simp [combine_eq, rk, verdict.verdict_permits_effect, verdict.verdict_admit]
 
 /-! ## 6. `admit_requires_complete_evidence` -/
@@ -165,11 +153,10 @@ theorem admit_requires_complete_evidence (a b : types.ObservationKind) :
         ok true ↔
       a = types.ObservationKind.Present ∧ b = types.ObservationKind.Present) ∧
     verdict.require_two_observations .Present .Present =
-      ok { kind := types.VerdictKind.Admit, code := types.VERDICT_ADMIT_CODE } ∧
-    verdict.require_two_observations .Present .Absent =
-      ok { kind := types.VerdictKind.Close, code := 1547#u16 } ∧
+      ok types.Verdict.Admit ∧
+    verdict.require_two_observations .Present .Absent = ok (types.Verdict.Close 1547#u16) ∧
     verdict.require_two_observations .Unavailable .Present =
-      ok { kind := types.VerdictKind.Close, code := 1547#u16 } := by
+      ok (types.Verdict.Close 1547#u16) := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     cases a <;> cases b <;>
     simp [verdict.require_two_observations, verdict.require_observation, verdict.verdict_admit,
@@ -345,6 +332,34 @@ private theorem promote_eq (cur : Std.U16) (k : types.KnobKind) (m : Std.U16)
   · simp only [hs, ↓reduceIte, bind_ok, try_branch_ok, hm, schema_max_eq]
   · simp only [hs, ↓reduceIte, bind_ok, try_branch_err, from_residual_err]
 
+/-! ## 12b. `knob_min_schema_pinned` -/
+
+/-- Every knob minimum is pinned to an explicit literal, independently of the `SCHEMA_V*`
+    constants (`HW-KNOB-002`, `SPEC-011`): `AllowedSources = 1`, `CurrentProfile = 2`,
+    `SecurityPosture = 2`, both credential-store knobs `= 5`, `RuntimeEntry = 5`,
+    `StartupVerification = 11`, `ProviderRoleEntry = 12`; every other knob is `2`. -/
+theorem knob_min_schema_pinned :
+    knob.knob_min_schema .AllowedSources = ok 1#u16 ∧
+    knob.knob_min_schema .CurrentProfile = ok 2#u16 ∧
+    knob.knob_min_schema .SecurityPosture = ok 2#u16 ∧
+    knob.knob_min_schema .CredentialStoreDefault = ok 5#u16 ∧
+    knob.knob_min_schema .CredentialStoreProfile = ok 5#u16 ∧
+    knob.knob_min_schema .RuntimeEntry = ok 5#u16 ∧
+    knob.knob_min_schema .StartupVerification = ok 11#u16 ∧
+    knob.knob_min_schema .ProviderRoleEntry = ok 12#u16 ∧
+    knob.knob_min_schema .SourceSignersAll = ok 2#u16 ∧
+    knob.knob_min_schema .SourceSignersFor = ok 2#u16 ∧
+    knob.knob_min_schema .RequireSourceSigners = ok 2#u16 ∧
+    knob.knob_min_schema .McpPackageAllowlist = ok 2#u16 ∧
+    knob.knob_min_schema .PassableEnvNames = ok 2#u16 ∧
+    knob.knob_min_schema .OverlaysAllowed = ok 2#u16 ∧
+    knob.knob_min_schema .OverlaysFor = ok 2#u16 ∧
+    knob.knob_min_schema .PermissionsFor = ok 2#u16 ∧
+    knob.knob_min_schema .IsolationFor = ok 2#u16 ∧
+    knob.knob_min_schema .NativeHomeFor = ok 2#u16 := by
+  simp only [knob.knob_min_schema, schema_v1_eq, schema_v2_eq, schema_v5_eq, schema_v11_eq,
+    schema_v12_eq, and_self]
+
 /-! ## 13. `config_schema_monotone` -/
 
 /-- Every successful promotion satisfies `current ≤ next` and `knob_min_schema knob ≤ next`
@@ -464,6 +479,11 @@ theorem isolation_default_star_unlocked (locked : Bool) :
     knob.validate_isolation_profile_sel .Named locked = ok (core.result.Result.Ok ()) := by
   refine ⟨?_, ?_, ?_⟩ <;> simp [knob.validate_isolation_profile_sel, knob.check_not_locked]
 
+private theorem edit_unlocked (k : types.KnobKind) (cur : Std.U16) (dry : Bool) :
+    knob.validate_knob_edit k cur false dry = knob.promote_schema_monotone cur k := by
+  simp only [knob.validate_knob_edit, knob.check_not_locked, Bool.false_eq_true, ↓reduceIte,
+    bind_ok, try_branch_ok]
+
 /-! ## 17. `dry_run_matches_apply` -/
 
 /-- A dry-run knob edit returns exactly the apply result for every input (`B7`). Witnesses show
@@ -474,13 +494,49 @@ theorem dry_run_matches_apply (k : types.KnobKind) (cur : Std.U16) (locked dry :
     knob.validate_knob_edit k cur true dry =
       ok (core.result.Result.Err types.CoreError.LockedBySystem) ∧
     knob.validate_knob_edit .CurrentProfile types.SCHEMA_V1 false dry =
-      ok (core.result.Result.Ok types.SCHEMA_V1) := by
+      ok (core.result.Result.Ok types.SCHEMA_V2) := by
   refine ⟨rfl, ?_, ?_⟩
   · simp [knob.validate_knob_edit, knob.check_not_locked, try_branch_err, from_residual_err]
-  · simp only [knob.validate_knob_edit, knob.check_not_locked, Bool.false_eq_true,
-      ↓reduceIte, bind_ok, try_branch_ok]
-    rw [promote_eq _ _ types.SCHEMA_V1 (by simp [knob.knob_min_schema]), schema_v1_val]
+  · rw [edit_unlocked, promote_eq _ _ types.SCHEMA_V2 (by simp [knob.knob_min_schema]),
+      schema_v1_val, schema_v2_val]
     simp
+
+/-! ## 17b. `knob_edit_progress` -/
+
+/-- `validate_knob_edit` terminates with a result for every input (`LRL-12`: no knob kind,
+    schema or lock state panics or diverges). A successful edit is unlocked, never demotes the
+    schema and meets the knob minimum. Witnesses: an unlocked `CurrentProfile` edit at `v7`
+    returns `Ok 7`, an unlocked `ProviderRoleEntry` edit from `v1` returns `Ok 12`, and an edit
+    at the unsupported schema `4` fails `UnsupportedSchemaVersion`. -/
+theorem knob_edit_progress (k : types.KnobKind) (cur n : Std.U16) (locked dry : Bool) :
+    (∃ r, knob.validate_knob_edit k cur locked dry = ok r) ∧
+    (knob.validate_knob_edit k cur locked dry = ok (core.result.Result.Ok n) →
+      locked = false ∧ cur.val ≤ n.val ∧
+        ∃ m, knob.knob_min_schema k = ok m ∧ m.val ≤ n.val) ∧
+    knob.validate_knob_edit .CurrentProfile 7#u16 false dry = ok (core.result.Result.Ok 7#u16) ∧
+    knob.validate_knob_edit .ProviderRoleEntry 1#u16 false dry =
+      ok (core.result.Result.Ok 12#u16) ∧
+    knob.validate_knob_edit k 4#u16 false dry =
+      ok (core.result.Result.Err types.CoreError.UnsupportedSchemaVersion) := by
+  obtain ⟨m, hm⟩ := min_schema_exists k
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · cases locked
+    · rw [edit_unlocked, promote_eq cur k m hm]; exact ⟨_, rfl⟩
+    · simp [knob.validate_knob_edit, knob.check_not_locked, try_branch_err, from_residual_err]
+  · intro h
+    cases locked
+    · rw [edit_unlocked] at h
+      exact ⟨rfl, (config_schema_monotone cur n k).1 h⟩
+    · simp [knob.validate_knob_edit, knob.check_not_locked, try_branch_err,
+        from_residual_err] at h
+  · rw [edit_unlocked, promote_eq _ _ types.SCHEMA_V2 (by simp [knob.knob_min_schema]),
+      schema_v2_val]
+    simp +decide
+  · rw [edit_unlocked, promote_eq _ _ types.SCHEMA_V12 (by simp [knob.knob_min_schema]),
+      schema_v12_val]
+    simp +decide [schema_v12_eq]
+  · rw [edit_unlocked, promote_eq _ _ m hm]
+    simp +decide
 
 /-! ## Source trust helpers (`sig.rs`) -/
 
@@ -523,13 +579,22 @@ private theorem signers_required_exists (p : types.Posture) (rs : Bool) :
       (rs = true → b = true) := by
   cases p <;> cases rs <;> simp [sig.signers_required]
 
+private theorem optional_alg_ok {p : types.Posture} {alg : types.SigAlg}
+    (h : sig.check_optional_sig_alg p alg = ok (core.result.Result.Ok ())) :
+    alg = types.SigAlg.Unsigned ∨ sig.admit_sig_algorithm p alg = ok (core.result.Result.Ok ()) := by
+  cases alg <;> simp only [sig.check_optional_sig_alg] at h <;> simp [h]
+
+/-- Decomposition of an admitted source: it is allowed, a tag target matches, the signed path
+    passed every signer check, and the algorithm is either absent (`Unsigned`) or admitted. -/
 private theorem source_trust_ok {p : types.Posture} {sa rs sc sia sv it ttm : Bool}
     {alg : types.SigAlg}
     (h : sig.evaluate_source_trust p sa rs sc sia alg sv it ttm = ok (core.result.Result.Ok ())) :
     sa = true ∧ (it = true → ttm = true) ∧
       ((p = types.Posture.Hardened ∨ rs = true) →
         sc = true ∧ sig.admit_sig_algorithm p alg = ok (core.result.Result.Ok ()) ∧ sia = true ∧
-          sv = true) := by
+          sv = true) ∧
+      (alg = types.SigAlg.Unsigned ∨
+        sig.admit_sig_algorithm p alg = ok (core.result.Result.Ok ())) := by
   unfold sig.evaluate_source_trust at h
   cases sa
   · simp [sig.check_source_allowed, try_branch_err, from_residual_err] at h
@@ -538,17 +603,22 @@ private theorem source_trust_ok {p : types.Posture} {sa rs sc sia sv it ttm : Bo
     rw [hb, bind_ok] at h
     cases b
     · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      refine ⟨rfl, ?_, ?_⟩
-      · intro hit
-        subst hit
-        cases ttm <;> simp [sig.check_unsigned_tag_target] at h ⊢
-      · intro hc
-        rcases hc with hc | hc
-        · exact absurd (hbh hc) (by simp)
-        · exact absurd (hbr hc) (by simp)
+      obtain ⟨r1, hr1, h⟩ := result_bind_eq_ok h
+      cases r1 with
+      | Err e => simp [try_branch_err, from_residual_err] at h
+      | Ok u =>
+        simp only [try_branch_ok, bind_ok] at h
+        refine ⟨rfl, ?_, ?_, optional_alg_ok (by cases u; exact hr1)⟩
+        · intro hit
+          subst hit
+          cases ttm <;> simp [sig.check_unsigned_tag_target] at h ⊢
+        · intro hc
+          rcases hc with hc | hc
+          · exact absurd (hbh hc) (by simp)
+          · exact absurd (hbr hc) (by simp)
     · simp only [↓reduceIte] at h
       have hs := signed_source_ok h
-      exact ⟨rfl, hs.2.2.2.2, fun _ => ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1⟩⟩
+      exact ⟨rfl, hs.2.2.2.2, fun _ => ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1⟩, Or.inr hs.2.1⟩
 
 private theorem source_trust_total (p : types.Posture) (sa rs sc sia sv it ttm : Bool)
     (alg : types.SigAlg) : ∃ r, sig.evaluate_source_trust p sa rs sc sia alg sv it ttm = ok r := by
@@ -559,7 +629,11 @@ private theorem source_trust_total (p : types.Posture) (sa rs sc sia sv it ttm :
     obtain ⟨b, hb, -, -⟩ := signers_required_exists p rs
     rw [hb, bind_ok]
     cases b
-    · cases it <;> cases ttm <;> simp [sig.check_unsigned_tag_target]
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      cases p <;> cases alg <;>
+        simp [sig.check_optional_sig_alg, sig.admit_sig_algorithm, try_branch_ok,
+          try_branch_err, from_residual_err] <;>
+        cases it <;> cases ttm <;> simp [sig.check_unsigned_tag_target]
     · simp only [↓reduceIte]
       unfold sig.check_signed_source
       cases sc
@@ -593,7 +667,7 @@ theorem source_admit_authorized (sa rs sc sia sv it ttm : Bool) (alg : types.Sig
       ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) := by
   refine ⟨?_, source_trust_total _ _ _ _ _ _ _ _ _, ?_, ?_⟩
   · intro h
-    obtain ⟨hsa, -, hsig⟩ := source_trust_ok h
+    obtain ⟨hsa, -, hsig, -⟩ := source_trust_ok h
     obtain ⟨hsc, halg, hsia, hsv⟩ := hsig (Or.inl rfl)
     refine ⟨hsa, hsc, hsia, hsv, ?_⟩
     cases alg <;> simp [sig.admit_sig_algorithm] at halg ⊢
@@ -616,7 +690,7 @@ theorem tag_signature_binds_selected_commit (p : types.Posture) (sa rs sc sia sv
     sig.evaluate_source_trust p sa rs sc sia alg sv true false ≠ ok (core.result.Result.Ok ()) ∧
     sig.evaluate_source_trust .Hardened true false true true .SshEd25519 true true true =
       ok (core.result.Result.Ok ()) ∧
-    sig.evaluate_source_trust .Permissive true false false false .Unknown false true false =
+    sig.evaluate_source_trust .Permissive true false false false .Unsigned false true false =
       ok (core.result.Result.Err types.CoreError.TagCommitBindingMismatch) := by
   refine ⟨?_, ?_, ?_⟩
   · intro h
@@ -627,14 +701,17 @@ theorem tag_signature_binds_selected_commit (p : types.Posture) (sa rs sc sia sv
       sig.check_signer_in_allowlist, sig.check_signature_verified, sig.check_tag_commit_binding,
       try_branch_ok]
   · simp [sig.evaluate_source_trust, sig.check_source_allowed, sig.signers_required,
-      sig.check_unsigned_tag_target, try_branch_ok]
+      sig.check_optional_sig_alg, sig.check_unsigned_tag_target, try_branch_ok]
 
 /-! ## 20. `signature_algorithm_no_fallback` -/
 
-/-- `ReservedPq` and `Unknown` always fail `SignerAlgUnsupported` under every posture, and
-    `ClassicalWeak` fails under `Hardened`; whenever signers are required (always under
-    `Hardened`) such an algorithm never admits a source. Controls: Ed25519 is admitted under
-    every posture and `ClassicalWeak` under `Permissive`. -/
+/-- `ReservedPq` and `Unknown` always fail `SignerAlgUnsupported` and never admit a source,
+    for every posture, signer requirement, signer configuration, allowlist, verification and
+    tag input (`HW-CORE-007`, no `require_signers` premise). When signers are not required an
+    allowed source carrying such a signature fails exactly `SignerAlgUnsupported`. `Unsigned`
+    never satisfies a signer requirement and `ClassicalWeak` never admits under `Hardened`.
+    Controls: Ed25519 is admitted under every posture, `ClassicalWeak` under `Permissive`, and
+    an unsigned permissive source without a tag is admitted. -/
 theorem signature_algorithm_no_fallback (p : types.Posture) (sa rs sc sia sv it ttm : Bool) :
     sig.admit_sig_algorithm p .ReservedPq =
       ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) ∧
@@ -642,30 +719,58 @@ theorem signature_algorithm_no_fallback (p : types.Posture) (sa rs sc sia sv it 
       ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) ∧
     sig.admit_sig_algorithm .Hardened .ClassicalWeak =
       ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) ∧
+    sig.evaluate_source_trust p sa rs sc sia .ReservedPq sv it ttm ≠
+      ok (core.result.Result.Ok ()) ∧
+    sig.evaluate_source_trust p sa rs sc sia .Unknown sv it ttm ≠ ok (core.result.Result.Ok ()) ∧
+    (sig.signers_required p rs = ok false →
+      sig.evaluate_source_trust p true rs sc sia .ReservedPq sv it ttm =
+        ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) ∧
+      sig.evaluate_source_trust p true rs sc sia .Unknown sv it ttm =
+        ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported)) ∧
+    sig.evaluate_source_trust .Permissive true false sc sia .ReservedPq sv it ttm =
+      ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) ∧
     ((p = types.Posture.Hardened ∨ rs = true) →
-      sig.evaluate_source_trust p sa rs sc sia .ReservedPq sv it ttm ≠
-        ok (core.result.Result.Ok ()) ∧
-      sig.evaluate_source_trust p sa rs sc sia .Unknown sv it ttm ≠
+      sig.evaluate_source_trust p sa rs sc sia .Unsigned sv it ttm ≠
         ok (core.result.Result.Ok ())) ∧
     sig.evaluate_source_trust .Hardened sa rs sc sia .ClassicalWeak sv it ttm ≠
       ok (core.result.Result.Ok ()) ∧
     sig.admit_sig_algorithm p .SshEd25519 = ok (core.result.Result.Ok ()) ∧
     sig.admit_sig_algorithm p .SkSshEd25519 = ok (core.result.Result.Ok ()) ∧
-    sig.admit_sig_algorithm .Permissive .ClassicalWeak = ok (core.result.Result.Ok ()) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    sig.admit_sig_algorithm .Permissive .ClassicalWeak = ok (core.result.Result.Ok ()) ∧
+    sig.evaluate_source_trust .Permissive true false false false .Unsigned false false false =
+      ok (core.result.Result.Ok ()) := by
+  have unsupported : ∀ q r, sig.signers_required q r = ok false →
+      ∀ alg, (alg = types.SigAlg.ReservedPq ∨ alg = types.SigAlg.Unknown) →
+      sig.evaluate_source_trust q true r sc sia alg sv it ttm =
+        ok (core.result.Result.Err types.CoreError.SignerAlgUnsupported) := by
+    intro q r hq alg halg
+    rcases halg with rfl | rfl <;>
+      simp [sig.evaluate_source_trust, sig.check_source_allowed, hq, sig.check_optional_sig_alg,
+        sig.admit_sig_algorithm, try_branch_ok, try_branch_err, from_residual_err]
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · cases p <;> simp [sig.admit_sig_algorithm]
   · cases p <;> simp [sig.admit_sig_algorithm]
   · simp [sig.admit_sig_algorithm]
-  · intro hreq
-    refine ⟨fun h => ?_, fun h => ?_⟩ <;>
-    · have := ((source_trust_ok h).2.2 hreq).2.1
-      cases p <;> simp [sig.admit_sig_algorithm] at this
   · intro h
-    have := ((source_trust_ok h).2.2 (Or.inl rfl)).2.1
+    have := (source_trust_ok h).2.2.2
+    cases p <;> simp [sig.admit_sig_algorithm] at this
+  · intro h
+    have := (source_trust_ok h).2.2.2
+    cases p <;> simp [sig.admit_sig_algorithm] at this
+  · intro hq
+    exact ⟨unsupported p rs hq _ (Or.inl rfl), unsupported p rs hq _ (Or.inr rfl)⟩
+  · exact unsupported .Permissive false (by simp [sig.signers_required]) _ (Or.inl rfl)
+  · intro hreq h
+    have := ((source_trust_ok h).2.2.1 hreq).2.1
+    cases p <;> simp [sig.admit_sig_algorithm] at this
+  · intro h
+    have := ((source_trust_ok h).2.2.1 (Or.inl rfl)).2.1
     simp [sig.admit_sig_algorithm] at this
   · cases p <;> simp [sig.admit_sig_algorithm]
   · cases p <;> simp [sig.admit_sig_algorithm]
   · simp [sig.admit_sig_algorithm]
+  · simp [sig.evaluate_source_trust, sig.check_source_allowed, sig.signers_required,
+      sig.check_optional_sig_alg, sig.check_unsigned_tag_target, try_branch_ok]
 
 /-! ## Closure helpers (`resolve.rs`) -/
 
@@ -773,44 +878,31 @@ private theorem cmp_i64_eq (a b : Std.I64) :
   simp only [gt_iff_lt, IScalar.lt_equiv, decide_eq_true_eq]
   split_ifs <;> rfl
 
-private theorem ascending_exists (w : types.WinnerRule) (p : types.PlacementRule) :
-    ∃ asc, order.emitted_ascending w p = ok asc := by
-  cases w <;> cases p <;> simp [order.emitted_ascending]
-
 /-! ## 23. `emitted_order_weight_correct` -/
 
-/-- When the weights differ, `compare_emitted_members` orders strictly by weight in the
-    direction given by `emitted_ascending winner placement`, never returns `Equal`, and ignores
-    the topological indices. Witnesses cover both directions for the same pair. -/
-theorem emitted_order_weight_correct (wa wb : Std.I64) (ta tb ta' tb' : Std.U32)
-    (w : types.WinnerRule) (p : types.PlacementRule) :
-    (∃ asc, order.emitted_ascending w p = ok asc) ∧
-    (wa ≠ wb → ∀ asc, order.emitted_ascending w p = ok asc →
-      order.compare_emitted_members wa ta wb tb w p =
-        ok (if (asc = true ∧ wa.val < wb.val) ∨ (asc = false ∧ wb.val < wa.val)
-          then types.OrderCmp.Less else types.OrderCmp.Greater)) ∧
-    (wa ≠ wb → order.compare_emitted_members wa ta wb tb w p =
-      order.compare_emitted_members wa ta' wb tb' w p) ∧
+/-- Independent direction specification (`HW-CORE-006`): for weights `wa < wb` the four
+    `(WinnerRule, PlacementRule)` combinations are pinned explicitly. The winner is the heavier
+    member under `HigherWeight` and the lighter one under `LowerWeight`; `WinnerLast` emits the
+    winner after the loser and `WinnerFirst` before it. So `(HigherWeight, WinnerLast)` and
+    `(LowerWeight, WinnerFirst)` emit ascending, the other two descending, in both argument
+    orders and for every topological index; `emitted_ascending` equals the same table. -/
+theorem emitted_order_weight_correct (wa wb : Std.I64) (ta tb : Std.U32) (hlt : wa.val < wb.val) :
     order.emitted_ascending .HigherWeight .WinnerLast = ok true ∧
-    order.compare_emitted_members 5#i64 0#u32 3#i64 9#u32 .HigherWeight .WinnerLast =
-      ok types.OrderCmp.Greater ∧
-    order.compare_emitted_members 5#i64 0#u32 3#i64 9#u32 .HigherWeight .WinnerFirst =
-      ok types.OrderCmp.Less := by
-  refine ⟨ascending_exists w p, ?_, ?_, ?_, ?_, ?_⟩
-  · intro hne asc hasc
-    have hv : wa.val ≠ wb.val := fun hh => hne (IScalar.eq_of_val_eq hh)
-    unfold order.compare_emitted_members
-    simp only [hne, ↓reduceIte, hasc, bind_ok]
-    cases asc <;>
-      simp only [Bool.true_eq_false, Bool.false_eq_true, true_and, false_and, or_false,
-        false_or, ↓reduceIte, cmp_i64_eq] <;>
-      split_ifs <;> first | rfl | omega
-  · intro hne
-    unfold order.compare_emitted_members
-    simp only [hne, ↓reduceIte]
-  · simp [order.emitted_ascending]
-  · simp +decide [order.compare_emitted_members, order.emitted_ascending, cmp_i64_eq]
-  · simp +decide [order.compare_emitted_members, order.emitted_ascending, cmp_i64_eq]
+    order.emitted_ascending .HigherWeight .WinnerFirst = ok false ∧
+    order.emitted_ascending .LowerWeight .WinnerLast = ok false ∧
+    order.emitted_ascending .LowerWeight .WinnerFirst = ok true ∧
+    order.compare_emitted_members wa ta wb tb .HigherWeight .WinnerLast = ok .Less ∧
+    order.compare_emitted_members wb tb wa ta .HigherWeight .WinnerLast = ok .Greater ∧
+    order.compare_emitted_members wa ta wb tb .HigherWeight .WinnerFirst = ok .Greater ∧
+    order.compare_emitted_members wb tb wa ta .HigherWeight .WinnerFirst = ok .Less ∧
+    order.compare_emitted_members wa ta wb tb .LowerWeight .WinnerLast = ok .Greater ∧
+    order.compare_emitted_members wb tb wa ta .LowerWeight .WinnerLast = ok .Less ∧
+    order.compare_emitted_members wa ta wb tb .LowerWeight .WinnerFirst = ok .Less ∧
+    order.compare_emitted_members wb tb wa ta .LowerWeight .WinnerFirst = ok .Greater := by
+  have hne : wa ≠ wb := fun h => by subst h; omega
+  have hne' : wb ≠ wa := fun h => hne h.symm
+  have hgt : ¬ wb.val < wa.val := by omega
+  simp [order.compare_emitted_members, order.emitted_ascending, hne, hne', cmp_i64_eq, hlt, hgt]
 
 /-! ## 24. `emitted_order_equal_weight_topo_stable` -/
 
@@ -1079,6 +1171,106 @@ theorem skill_guards_and_inert_sound (cmd bd hx req pi pe ci ce : Bool) :
   all_goals simp [skills.decide_skill_file_admission, skills.producer_selects,
     skills.consumer_selects]
 
+/-! ## 27b. `component_byte_rejects_forbidden` -/
+
+/-- A byte admitted by `is_valid_component_byte` is never `/`, `\\`, `:` or NUL, so a
+    component containing a separator or a drive prefix such as `C:` carries a forbidden byte
+    (`SPEC-021 §3`). Controls: `a`, `Z`, `0`, `-`, `_` and `.` are admitted. -/
+theorem component_byte_rejects_forbidden (b : Std.U8) :
+    (ident.is_valid_component_byte b = ok true →
+      b ≠ 47#u8 ∧ b ≠ 92#u8 ∧ b ≠ 58#u8 ∧ b ≠ 0#u8) ∧
+    ident.is_valid_component_byte 47#u8 = ok false ∧
+    ident.is_valid_component_byte 92#u8 = ok false ∧
+    ident.is_valid_component_byte 58#u8 = ok false ∧
+    ident.is_valid_component_byte 0#u8 = ok false ∧
+    ident.is_valid_component_byte 97#u8 = ok true ∧
+    ident.is_valid_component_byte 90#u8 = ok true ∧
+    ident.is_valid_component_byte 48#u8 = ok true ∧
+    ident.is_valid_component_byte 45#u8 = ok true ∧
+    ident.is_valid_component_byte 95#u8 = ok true ∧
+    ident.is_valid_component_byte 46#u8 = ok true := by
+  have h47 : ident.is_valid_component_byte 47#u8 = ok false := by rfl
+  have h92 : ident.is_valid_component_byte 92#u8 = ok false := by rfl
+  have h58 : ident.is_valid_component_byte 58#u8 = ok false := by rfl
+  have h0 : ident.is_valid_component_byte 0#u8 = ok false := by rfl
+  refine ⟨?_, h47, h92, h58, h0, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  intro h
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> rintro rfl <;> simp_all
+
+/-! ## 27c. `repo_rel_component_sound` -/
+
+/-- `validate_repo_rel_component` admits a component iff it has no forbidden byte, is
+    non-empty and is neither `.` nor `..`; it always terminates. Witnesses pin each refusal
+    code and the admitted control. -/
+theorem repo_rel_component_sound (len : Std.U32) (dot dd bad : Bool) :
+    (ident.validate_repo_rel_component len dot dd bad = ok (core.result.Result.Ok ()) ↔
+      bad = false ∧ len ≠ 0#u32 ∧ dot = false ∧ dd = false) ∧
+    (∃ r, ident.validate_repo_rel_component len dot dd bad = ok r) ∧
+    ident.validate_repo_rel_component 0#u32 false false false =
+      ok (core.result.Result.Err types.CoreError.PathInvalidComponent) ∧
+    ident.validate_repo_rel_component 1#u32 true false false =
+      ok (core.result.Result.Err types.CoreError.PathInvalidComponent) ∧
+    ident.validate_repo_rel_component 2#u32 false true false =
+      ok (core.result.Result.Err types.CoreError.PathEscapeRefused) ∧
+    ident.validate_repo_rel_component 2#u32 false false true =
+      ok (core.result.Result.Err types.CoreError.PathInvalidComponent) ∧
+    ident.validate_repo_rel_component 3#u32 false false false = ok (core.result.Result.Ok ()) := by
+  have heq : ident.validate_repo_rel_component len dot dd bad =
+      ok (if bad = true then core.result.Result.Err types.CoreError.PathInvalidComponent
+        else if len = 0#u32 then core.result.Result.Err types.CoreError.PathInvalidComponent
+        else if dot = true then core.result.Result.Err types.CoreError.PathInvalidComponent
+        else if dd = true then core.result.Result.Err types.CoreError.PathEscapeRefused
+        else core.result.Result.Ok ()) := by
+    cases bad <;>
+      simp only [ident.validate_repo_rel_component, ident.check_component_bytes,
+        Bool.false_eq_true, ↓reduceIte, bind_ok, try_branch_ok, try_branch_err,
+        from_residual_err]
+    split_ifs <;> rfl
+  refine ⟨?_, ⟨_, heq⟩, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [heq]
+    by_cases hl : len = 0#u32 <;> cases bad <;> cases dot <;> cases dd <;> simp [hl]
+  all_goals simp [ident.validate_repo_rel_component, ident.check_component_bytes,
+    try_branch_ok, try_branch_err, from_residual_err]
+
+/-! ## 27d. `provider_timeout_bounds` -/
+
+/-- `validate_provider_timeout s` succeeds iff `1 ≤ s ≤ 300` seconds; every other value fails
+    exactly `ProviderTimeoutOutOfBounds`. Witnesses pin both boundaries and both overflows. -/
+theorem provider_timeout_bounds (s : Std.U32) :
+    (homes_txn.validate_provider_timeout s = ok (core.result.Result.Ok ()) ↔
+      1#u32 ≤ s ∧ s ≤ 300#u32) ∧
+    (homes_txn.validate_provider_timeout s = ok (core.result.Result.Ok ()) ∨
+      homes_txn.validate_provider_timeout s =
+        ok (core.result.Result.Err types.CoreError.ProviderTimeoutOutOfBounds)) ∧
+    homes_txn.validate_provider_timeout 1#u32 = ok (core.result.Result.Ok ()) ∧
+    homes_txn.validate_provider_timeout 300#u32 = ok (core.result.Result.Ok ()) ∧
+    homes_txn.validate_provider_timeout 0#u32 =
+      ok (core.result.Result.Err types.CoreError.ProviderTimeoutOutOfBounds) ∧
+    homes_txn.validate_provider_timeout 301#u32 =
+      ok (core.result.Result.Err types.CoreError.ProviderTimeoutOutOfBounds) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · by_cases h1 : 1#u32 ≤ s <;> by_cases h2 : s ≤ 300#u32 <;>
+      simp [homes_txn.validate_provider_timeout, h1, h2]
+  · by_cases h1 : 1#u32 ≤ s <;> by_cases h2 : s ≤ 300#u32 <;>
+      simp [homes_txn.validate_provider_timeout, h1, h2]
+  all_goals simp +decide [homes_txn.validate_provider_timeout]
+
+/-! ## 27e. `locked_override_sound` -/
+
+/-- A user override of a system-locked knob is accepted iff the knob is unlocked or the override
+    equals the system value; a differing locked override fails exactly `LockedBySystem`; the
+    evaluation always terminates. -/
+theorem locked_override_sound (locked same : Bool) :
+    (policy.evaluate_locked_override locked same = ok (core.result.Result.Ok ()) ↔
+      locked = false ∨ same = true) ∧
+    (∃ r, policy.evaluate_locked_override locked same = ok r) ∧
+    policy.evaluate_locked_override true false =
+      ok (core.result.Result.Err types.CoreError.LockedBySystem) ∧
+    policy.evaluate_locked_override true true = ok (core.result.Result.Ok ()) ∧
+    policy.evaluate_locked_override false same = ok (core.result.Result.Ok ()) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> cases locked <;> cases same <;>
+    simp [policy.evaluate_locked_override]
+
 /-! ## Harness helpers (`homes_txn.rs`) -/
 
 /-- Catalog bit of each harness, mirroring `harness_bit`. -/
@@ -1145,7 +1337,72 @@ theorem disabled_harness_no_effect (m : Std.U32) (h : types.Harness) :
   · rw [harness_eq]; simp +decide
   · rw [harness_eq]; simp +decide
 
-/-! ## 29. `publication_requires_admission_and_recovery_idempotent` -/
+/-! ## Publication helpers (`homes_txn.rs`) -/
+
+private theorem begin_eq (adm pm : Bool) :
+    homes_txn.begin_publication adm pm =
+      ok (if adm = true
+        then (if pm = true then core.result.Result.Ok types.PublicationPhase.Staged
+          else core.result.Result.Err types.CoreError.PublicationPreimageMismatch)
+        else core.result.Result.Err types.CoreError.PublicationNotAdmitted) := by
+  cases adm <;> cases pm <;>
+    simp [homes_txn.begin_publication, homes_txn.begin_staged_publication, try_branch_ok,
+      try_branch_err, from_residual_err]
+
+/-! ## 29. `begin_staged_publication_requires_admission` -/
+
+/-- A `StagedPublication` token is minted only from an admitted plan with a matching preimage,
+    and every minted token records both facts (`HW-CORE-009`); minting always terminates.
+    Witnesses: admitted+matching mints `{admitted, preimage_verified}`, a preimage mismatch
+    fails `PublicationPreimageMismatch`, an unadmitted plan fails `PublicationNotAdmitted`. -/
+theorem begin_staged_publication_requires_admission (a p : Bool)
+    (tok : homes_txn.StagedPublication) :
+    (homes_txn.begin_staged_publication a p = ok (core.result.Result.Ok tok) →
+      a = true ∧ p = true ∧ tok.admitted = true ∧ tok.preimage_verified = true) ∧
+    (∃ r, homes_txn.begin_staged_publication a p = ok r) ∧
+    homes_txn.begin_staged_publication true true =
+      ok (core.result.Result.Ok { admitted := true, preimage_verified := true }) ∧
+    homes_txn.begin_staged_publication true false =
+      ok (core.result.Result.Err types.CoreError.PublicationPreimageMismatch) ∧
+    homes_txn.begin_staged_publication false p =
+      ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro h
+    cases a <;> cases p <;> simp [homes_txn.begin_staged_publication] at h
+    subst h
+    simp
+  · cases a <;> cases p <;> simp [homes_txn.begin_staged_publication]
+  all_goals simp [homes_txn.begin_staged_publication]
+
+/-! ## 30. `commit_staged_requires_verified_token` -/
+
+/-- `commit_staged_publication` commits only a token that records admission and a verified
+    preimage, and only when the preimage still matches; it always terminates. Witnesses: the
+    minted token commits, a stale preimage fails `PublicationPreimageMismatch`, and a forged
+    unadmitted token fails `PublicationNotAdmitted`. -/
+theorem commit_staged_requires_verified_token (tok : homes_txn.StagedPublication) (p : Bool) :
+    (homes_txn.commit_staged_publication tok p =
+        ok (core.result.Result.Ok types.PublicationPhase.Committed) →
+      tok.admitted = true ∧ tok.preimage_verified = true ∧ p = true) ∧
+    (∃ r, homes_txn.commit_staged_publication tok p = ok r) ∧
+    (do let r ← homes_txn.begin_staged_publication true true
+        match r with
+        | core.result.Result.Ok t => homes_txn.commit_staged_publication t true
+        | core.result.Result.Err e => ok (core.result.Result.Err e)) =
+      ok (core.result.Result.Ok types.PublicationPhase.Committed) ∧
+    homes_txn.commit_staged_publication { admitted := true, preimage_verified := true } false =
+      ok (core.result.Result.Err types.CoreError.PublicationPreimageMismatch) ∧
+    homes_txn.commit_staged_publication { admitted := false, preimage_verified := true } p =
+      ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted) ∧
+    homes_txn.commit_staged_publication { admitted := true, preimage_verified := false } true =
+      ok (core.result.Result.Err types.CoreError.PublicationPreimageMismatch) := by
+  rcases tok with ⟨ad, pv⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · cases ad <;> cases pv <;> cases p <;> simp [homes_txn.commit_staged_publication]
+  · cases ad <;> cases pv <;> cases p <;> simp [homes_txn.commit_staged_publication]
+  all_goals simp [homes_txn.begin_staged_publication, homes_txn.commit_staged_publication]
+
+/-! ## 31. `publication_requires_admission_and_recovery_idempotent` -/
 
 /-- Publication begins only when admitted with a matching preimage; `commit_publication` never
     commits from `Planned` or `Recovered`; `recover_publication` is idempotent and maps every
@@ -1176,9 +1433,9 @@ theorem publication_requires_admission_and_recovery_idempotent (adm pm : Bool)
       ok (core.result.Result.Err types.CoreError.PublicationPreimageMismatch) ∧
     homes_txn.recover_publication .Committed = ok .Committed := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · cases adm <;> cases pm <;> simp [homes_txn.begin_publication, eq_comm]
-  · cases adm <;> cases pm <;> simp [homes_txn.begin_publication]
-  · cases adm <;> cases pm <;> simp [homes_txn.begin_publication]
+  · cases adm <;> cases pm <;> simp [begin_eq, eq_comm]
+  · cases adm <;> cases pm <;> simp [begin_eq]
+  · cases adm <;> cases pm <;> simp [begin_eq]
   · simp [homes_txn.commit_publication]
   · simp [homes_txn.commit_publication]
   · cases p <;> cases pm <;> simp [homes_txn.commit_publication]
@@ -1186,7 +1443,6 @@ theorem publication_requires_admission_and_recovery_idempotent (adm pm : Bool)
   · cases p <;> simp [homes_txn.recover_publication]
   · cases p <;> simp [homes_txn.recover_publication]
   · cases p <;> simp [homes_txn.recover_publication]
-  all_goals simp [homes_txn.begin_publication, homes_txn.commit_publication,
-    homes_txn.recover_publication]
+  all_goals simp [begin_eq, homes_txn.commit_publication, homes_txn.recover_publication]
 
 end HaligwardCore.Proofs
