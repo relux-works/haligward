@@ -1,5 +1,5 @@
 {
-  "board_seq": 989,
+  "board_seq": 996,
   "edges": [
     {
       "kind": "supports",
@@ -631,8 +631,8 @@
       "entity_id": "ent_hrdhvfqphywq2rbwkuox3xbjg4",
       "file": "specs/SPEC-024.md",
       "key": "SPEC-024",
-      "rev_id": "rev_yvx2cahq7zq5cu2jwjcylxhbyu",
-      "rev_no": 1,
+      "rev_id": "rev_jlyy5anudbq4zhuejp3lelqvca",
+      "rev_no": 3,
       "state": "accepted",
       "support_state": "supported",
       "title": "SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)",
@@ -814,7 +814,7 @@
       "rev_id": "rev_rpbhg5udbo5tgidh4e6vl2ic6i",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)",
       "type": "conformance"
     }

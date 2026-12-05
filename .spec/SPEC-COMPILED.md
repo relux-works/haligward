@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `989`
+- **Board Sequence (`board_seq`):** `996`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1094,7 +1094,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)
 
-- **Key:** `SPEC-024` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r1` (`rev_yvx2cahq7zq5cu2jwjcylxhbyu`)
+- **Key:** `SPEC-024` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_jlyy5anudbq4zhuejp3lelqvca`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-021`, `SPEC-023`
 - **Supports:** `CONF-015`
 
@@ -1129,7 +1129,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
   - Non-empty skill `dependencies.skills` MUST be refused explicitly with a clear diagnostic (never silently ignored).
 - `HW-PARITY-007` (`decided`): **Marker `v3`/`v7`, Provider-Free `env resolve`, Exit Codes, `--check` & Empty `commands: []` (`P1-7`, `P1-9`, `P2`):**
   - Managed-home markers MUST be written strictly as `version: 3` (or `version: 7` for Codex homes carrying `codex_seed_record`), NEVER `version: 4` (retaining read compat for `1..=4 | 7`).
-  - `haligward env resolve` MUST resolve harness env-var names from the built-in 4-harness table (`ANTIGRAVITY_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `KIMI_HOME`, plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` for `antigravity`) without requiring an external `runtime_provider`, and MUST support `--format shell|env|json|compact`.
+  - `haligward env resolve` MUST resolve harness env-var names from the built-in 4-harness table (`ANTIGRAVITY_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `KIMI_CODE_HOME`, plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` for `antigravity`) without requiring an external `runtime_provider`, and MUST support `--format shell|env|json|compact`.
   - Git/publication/runtime failures MUST exit `3` (`Close`) or `4` (`Refuse`), NEVER exit `2` (usage), and Git failures MUST include sanitized stderr context (secret-free, bounded).
   - `haligward env status --check` and `haligward profile status --check` MUST return non-zero exit code on drift and include `"ok": bool` in JSON.
   - Legacy skill manifests containing empty `"commands": []` MUST NOT trigger false `unsupported_executable_skill` refusal.
@@ -1140,11 +1140,11 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 - **New/Updated Wire Codes:** `unsupported_signature_format` (`Close`, `CoreError::SignerAlgUnsupported`), `package_revoked` (`Refuse`, `CoreError::HardenedFloorViolation`), `weights_duplicate` / `weight_unknown` / `weight_conflict` (`Refuse`, `CoreError::InvalidKnobValue`), `unsupported_skill_dependency` (`Refuse`, `CoreError::InvalidKnobValue`).
 
 ## 4. Wire / CLI / Config Contract
-- `haligward env resolve <harness> [--profile <p>] [--format compact|json|shell|env]`
+- `haligward env resolve <harness> [--profile <p>] [--workspace <dir>] [--format compact|json|shell|env]`
 - `haligward env status [--profile <p>] [--check]` & `haligward profile status [<p>] [--check]`
 - `haligward profile install <source> [--range <semver>|latest] ...`
 - `haligward profile mcp status|install|repair <profile> [--env <harnesses>] [--dry-run]`
-- Exit codes: `0` success, `1` check/drift failure, `2` CLI usage / invalid knob / unknown field, `3` `Close` (missing/unreadable evidence, git transport failure, publication busy/preimage), `4` `Refuse` (policy, trust, revocation, weights conflict, S4 MCP refusal).
+- Exit codes: `0` success, `1` check/drift failure, `2` CLI usage / invalid knob / unknown field, `3` `Close` (missing/unreadable evidence, git transport failure, publication busy/preimage), `4` `Refuse` (policy, trust, revocation, weights conflict, S4 MCP refusal, `path_escape_refused`).
 
 ## 5. Honest Threat Model & Security Invariants
 - Credential passthrough strictly uses symlinks (validated via `symlink_metadata`, never copying token bytes into managed homes or backups).
@@ -1511,7 +1511,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)
 
-- **Key:** `CONF-015` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`)
+- **Key:** `CONF-015` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`)
 - **Grounded On:** `REG-001`, `SPEC-021`, `SPEC-023`, `SPEC-024`
 
 # CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)

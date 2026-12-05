@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-015 type=conformance state=accepted rev_no=1 rev_id=rev_rpbhg5udbo5tgidh4e6vl2ic6i -->
 
-> **Key:** `CONF-015` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`)
+> **Key:** `CONF-015` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-021](./SPEC-021.md), [SPEC-023](./SPEC-023.md), [SPEC-024](./SPEC-024.md)
 
 # CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)
