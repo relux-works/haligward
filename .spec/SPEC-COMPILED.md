@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1009`
+- **Board Sequence (`board_seq`):** `1011`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1168,7 +1168,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry
 
-- **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `4` · **Revision:** `r3` (`rev_hjq6avfpouqvtl6ef774lgopwa`)
+- **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r4` (`rev_hkb5c5g3qmm5o6p4qdre2csxwa`)
 - **Grounded On:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `SPEC-007`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
 - **Supports:** `CONF-001`, `CONF-009`, `CONF-010`, `CONF-011`, `CONF-012`, `CONF-013`, `CONF-014`, `CONF-015`
 
