@@ -1,5 +1,5 @@
 {
-  "board_seq": 997,
+  "board_seq": 999,
   "edges": [
     {
       "kind": "supports",
@@ -463,10 +463,10 @@
       "entity_id": "ent_3ol5i223elfnige6mud7wf5bla",
       "file": "specs/SPEC-009.md",
       "key": "SPEC-009",
-      "rev_id": "rev_jhl267lwoe7qaniqpp6quz3ruu",
-      "rev_no": 3,
+      "rev_id": "rev_da6n53rilaqc7xsenq44ach5lu",
+      "rev_no": 4,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)",
       "type": "spec"
     },

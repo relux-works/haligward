@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `997`
+- **Board Sequence (`board_seq`):** `999`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -286,7 +286,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)
 
-- **Key:** `SPEC-009` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r3` (`rev_jhl267lwoe7qaniqpp6quz3ruu`)
+- **Key:** `SPEC-009` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r4` (`rev_da6n53rilaqc7xsenq44ach5lu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`
 - **Supports:** `CONF-002`
 

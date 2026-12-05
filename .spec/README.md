@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `997`
+- **Board Sequence (`board_seq`):** `999`
 - **Published Nodes:** `35` (`79` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -16,7 +16,7 @@
 | [SPEC-005](./specs/SPEC-005.md) | `spec` | `accepted` | `supported` | r3 (`rev_wbtstbzwawk7zr3ttzrp4ehhke`) | SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010) |
 | [SPEC-006](./specs/SPEC-006.md) | `spec` | `accepted` | `supported` | r5 (`rev_owx7ubojojulzfwkbwukr2m3dy`) | SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough, Snapshot Launch & Explicit Workspace Pre-Trust (HW-ENV-001..010) |
 | [SPEC-007](./specs/SPEC-007.md) | `spec` | `accepted` | `supported` | r3 (`rev_xuuqlb5jcqgqc36cpju7u4f6sq`) | SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009) |
-| [SPEC-009](./specs/SPEC-009.md) | `spec` | `accepted` | `unsupported` | r3 (`rev_jhl267lwoe7qaniqpp6quz3ruu`) | SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010) |
+| [SPEC-009](./specs/SPEC-009.md) | `spec` | `accepted` | `supported` | r4 (`rev_da6n53rilaqc7xsenq44ach5lu`) | SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010) |
 | [SPEC-010](./specs/SPEC-010.md) | `spec` | `accepted` | `supported` | r5 (`rev_mjzhr3c2ebzrrsegtgompyz4qa`) | SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009) |
 | [SPEC-011](./specs/SPEC-011.md) | `spec` | `accepted` | `supported` | r3 (`rev_awrvvrj3vgfuacb7cvtvjhl2dq`) | SPEC-011: Separate Self-Describing haligward-configurator CLI, Shared Machine Config Engine & Provider Registry Admin (HW-CFG-001..009) |
 | [SPEC-012](./specs/SPEC-012.md) | `spec` | `accepted` | `supported` | r3 (`rev_7vlkamukzkdghbqvonezfboiia`) | SPEC-012: Standard Agent-Facing API (agentquery guide/schema/q/m) for haligward & haligward-configurator (HW-API-001..008) |
