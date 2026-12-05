@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1013`
+- **Board Sequence (`board_seq`):** `1015`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1342,7 +1342,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)
 
-- **Key:** `CONF-009` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_tlyvgjxp6hcolaujddkktkg5mq`)
+- **Key:** `CONF-009` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_yc6a3x63z5ytkbf26zvg2h73qq`)
 - **Grounded On:** `REG-001`, `SPEC-007`
 
 # CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)

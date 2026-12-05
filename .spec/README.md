@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1013`
+- **Board Sequence (`board_seq`):** `1015`
 - **Published Nodes:** `35` (`79` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -39,7 +39,7 @@
 | [CONF-006](./specs/CONF-006.md) | `conformance` | `accepted` | `supported` | r3 (`rev_sca33eui2u7kjrgvzg3lu4f5c4`) | CONF-006: Agent-Facing API (agentquery) Conformance Suite for haligward & haligward-configurator (SPEC-012) |
 | [CONF-007](./specs/CONF-007.md) | `conformance` | `accepted` | `supported` | r3 (`rev_pj5xnfjf6ru3ffkvgvyd3buvxm`) | CONF-007: Haligward Zero-Downtime Legacy Compatibility & 3-Tier Fallback Conformance Suite (SPEC-013) |
 | [CONF-008](./specs/CONF-008.md) | `conformance` | `accepted` | `supported` | r3 (`rev_redyjwwteancftqlzqrwh5a7we`) | CONF-008: Declarative LaunchSpec, Fleet Up & Provider Integration Conformance Suite (SPEC-015, SPEC-016) |
-| [CONF-009](./specs/CONF-009.md) | `conformance` | `accepted` | `unsupported` | r2 (`rev_tlyvgjxp6hcolaujddkktkg5mq`) | CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007) |
+| [CONF-009](./specs/CONF-009.md) | `conformance` | `accepted` | `supported` | r3 (`rev_yc6a3x63z5ytkbf26zvg2h73qq`) | CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007) |
 | [CONF-010](./specs/CONF-010.md) | `conformance` | `accepted` | `unsupported` | r2 (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`) | CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017) |
 | [CONF-011](./specs/CONF-011.md) | `conformance` | `accepted` | `unsupported` | r2 (`rev_h7xw2jknuq3atdgl7xp2oon3gy`) | CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019) |
 | [CONF-012](./specs/CONF-012.md) | `conformance` | `accepted` | `unsupported` | r2 (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`) | CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020) |
