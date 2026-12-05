@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1015`
+- **Board Sequence (`board_seq`):** `1017`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1360,7 +1360,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)
 
-- **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
+- **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_lw55cytavys45h242s7f6fztyu`)
 - **Grounded On:** `REG-001`, `SPEC-017`
 
 # CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)

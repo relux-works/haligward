@@ -1,5 +1,5 @@
 {
-  "board_seq": 1015,
+  "board_seq": 1017,
   "edges": [
     {
       "kind": "supports",
@@ -751,10 +751,10 @@
       "entity_id": "ent_df63wzu6gnnos57ckngj6oammu",
       "file": "specs/CONF-010.md",
       "key": "CONF-010",
-      "rev_id": "rev_lffbhpaiv5xrrvdxfu2tr7wkye",
-      "rev_no": 2,
+      "rev_id": "rev_lw55cytavys45h242s7f6fztyu",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)",
       "type": "conformance"
     },
