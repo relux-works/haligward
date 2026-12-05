@@ -2,6 +2,7 @@
 
 > **Key:** `SPEC-024` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_yvx2cahq7zq5cu2jwjcylxhbyu`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-007](./SPEC-007.md), [SPEC-021](./SPEC-021.md), [SPEC-023](./SPEC-023.md)
+> **Supports:** [CONF-015](./CONF-015.md)
 
 # SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)
 

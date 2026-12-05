@@ -1,8 +1,8 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `955`
-- **Published Nodes:** `34` (`75` support edges)
+- **Board Sequence (`board_seq`):** `957`
+- **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
 
@@ -44,6 +44,7 @@
   - [`CONF-012` — CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)](./specs/CONF-012.md) (`accepted`)
   - [`CONF-013` — CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)](./specs/CONF-013.md) (`accepted`)
   - [`CONF-014` — CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)](./specs/CONF-014.md) (`accepted`)
+  - [`CONF-015` — CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)](./specs/CONF-015.md) (`accepted`)
 
 ---
 
@@ -850,7 +851,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-021` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r2` (`rev_unocmod22m76u3cvjst47xmzqy`)
 - **Grounded On:** `AXIOM-261126-39atr4`
-- **Supports:** `CONF-013`, `CONF-014`, `SPEC-022`, `SPEC-023`, `SPEC-024`
+- **Supports:** `CONF-013`, `CONF-014`, `CONF-015`, `SPEC-022`, `SPEC-023`, `SPEC-024`
 
 # SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010)
 
@@ -1009,7 +1010,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-023` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r1` (`rev_luh6e756qkuotpbamywxsv7ury`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-021`
-- **Supports:** `CONF-014`, `SPEC-024`
+- **Supports:** `CONF-014`, `CONF-015`, `SPEC-024`
 
 # SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (`0o600`), and Unified `providers.skill_runtime` (`skill-runtime/v1`) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012)
 
@@ -1095,6 +1096,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-024` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r1` (`rev_yvx2cahq7zq5cu2jwjcylxhbyu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-021`, `SPEC-023`
+- **Supports:** `CONF-015`
 
 # SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)
 
@@ -1161,7 +1163,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r3` (`rev_hjq6avfpouqvtl6ef774lgopwa`)
 - **Grounded On:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `SPEC-007`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
-- **Supports:** `CONF-001`, `CONF-009`, `CONF-010`, `CONF-011`, `CONF-012`, `CONF-013`, `CONF-014`
+- **Supports:** `CONF-001`, `CONF-009`, `CONF-010`, `CONF-011`, `CONF-012`, `CONF-013`, `CONF-014`, `CONF-015`
 
 # REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry
 
@@ -1504,6 +1506,55 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 | `HW-PROV-012` | `T3` | `dir050-skill-runtime.json`, `e2e_cli.rs` (`go-v1`/`cargo-v1` refused Phase-1, admitted via mock; `npm-v1` rejected) |
 | `HW-CORE-011` | `T1`, `T2`, `T3` | `skills_tests.rs`, `dir050-skill-runtime.json` |
 | `HW-CORE-012` | `T4`, `T5`, `T6` | `skills_tests.rs`, `dir050-skill-runtime.json` |
+
+---
+
+### CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)
+
+- **Key:** `CONF-015` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`)
+- **Grounded On:** `REG-001`, `SPEC-021`, `SPEC-023`, `SPEC-024`
+
+# CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)
+
+## 1. Abstract, Scope & Non-Goals
+This executable conformance suite verifies every rule in `SPEC-024` (`HW-PARITY-001..008`) across `haligward-core`, `haligward-wire`, `haligward-shell`, `haligward-cli`, `haligward-configurator`, `haligward-conformance`, and `lean/HaligwardCore`:
+1. **`P0-1` Seeds & Credential Passthrough:** Real symlink verification (never copied), `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`, Kimi credential links, Codex Seed C stripping `[mcp_servers]`/`trust` + marker `v7`, Claude `.claude.json` trust seed + `claude-seed-repair`, marker `passthrough`/`seeds` populated, and `managed_spec` provider override.
+2. **`P0-2` Compose E2 & `d617` Byte-Identity:** `validate_module_bytes` (UTF-8, CR, trailing LF), per-harness `environments` filtering, transitive `class: "system"` blocking vs `transitive_system_modules` opt-in, `"---\n\n## Context: <name> <version>\n"` chapter parts, and pinned byte-identical render vectors in `conformance/vectors/d617-meta-keeper.json`.
+3. **`P0-3` Signature Format Parity:** Permissive mode with `!require_signers && signers.is_empty()` admits PGP-signed commits cleanly; hardened/signers-configured mode refuses non-SSH signatures with `unsupported_signature_format` (`Close`).
+4. **`P0-4` Config Honesty & `audit.revocations`:** Unsupported active knobs fail closed in `validate_config`; `audit.revocations` blocks matching content-hash/commit packages across context/skill/MCP installs.
+5. **`P1-1`..`P1-10` & `P2`:** Built-in 4-harness MCP writers + `mcp_package_allowlist` + S4 `FORBIDDEN_MCP_ENV_NAMES`; semver `range`/`latest` resolution pinned to commit; permissive `KindPath` `state_sha256` (refused hardened); permissive empty `allowed_sources` (refused hardened); all 4 weights diagnostics; marker `v3`/`v7` (never writing `v4`); provider-free `env resolve --format shell|env`; `dependencies.skills` explicit refusal; exit-code classification + sanitized git stderr; `status --check` non-zero on drift; `"commands": []` accepted; Gate 4 `prod <= 20,930`, `tests <= 14,000`, `grand_total <= 34,930`, `strip-boundary == 0`, Lean 4 `0 sorry`.
+
+The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
+
+## 2. Terminology & Numbered Rule Inventory
+- `CONF-015-01` (`decided`): `P0-1` managed-home seeds & symlink-only credential passthrough pass positive + negative E2E across all 4 harnesses (proving symlinks, never copied files, Seed C stripping, Claude trust + repair, and populated marker fields).
+- `CONF-015-02` (`decided`): `P0-2` compose E2 security (blocking transitive `class: "system"` by default) and `d617` byte-identical per-harness render vectors pass 100%.
+- `CONF-015-03` (`decided`): `P0-3` permissive PGP/x509 commit install passes while active-signer/hardened non-SSH fails closed with `unsupported_signature_format`.
+- `CONF-015-04` (`decided`): `P0-4` active no-op config knobs fail closed and `audit.revocations` blocks revoked contexts/skills/MCP packages before publication.
+- `CONF-015-05` (`decided`): `P1-1`..`P1-10` & `P2` black-box CLI E2E and `dir053-parity.json` conformance vectors pass 100% on `work-mac` alongside all 4 `rust-test` lanes (`lint`, `test`, `security`, `proof`).
+
+## 3. State Machine & Test Layout
+- `conformance/vectors/d617-meta-keeper.json`: adds pinned byte-identical `compose_render` vectors (`HW-PARITY-002`).
+- `conformance/vectors/dir053-parity.json` & `crates/haligward-conformance/tests/conf015.rs`: executable vectors for `SPEC-024`.
+- `crates/haligward-shell/tests/e2e_cli.rs` & `profile_homes.rs` & `crates/haligward-cli/tests/cli_contracts.rs`: real binary black-box E2E covering every P0/P1/P2 fix.
+
+## 4. Runner Contract & Pass Criteria
+- Executed by `TOOL-006` (`rust-test --remote work-mac --ssh-forward-agent --format compact lint|test|security|proof`): all 4 lanes EXIT 0, Lean 4 `0 sorry` & standard axioms only, `CONF-013` Gate 4 `prod <= 20,930`, `tests <= 14,000`, `grand_total <= 34,930`, `strip-boundary == 0`.
+
+## 5. Honest Threat Model & Negative Controls
+- Every security invariant (symlink-only creds, transitive `system` module isolation, S4 forbidden MCP env names, revocation blocking, hardened empty allowlist & unsigned local refusal, non-SSH refusal under active signers) MUST have paired positive and negative regression tests.
+
+## 6. Conformance Traceability Matrix
+| Rule | Verification Suite |
+|---|---|
+| `HW-PARITY-001` | `homes.rs` tests, `profile_homes.rs`, `e2e_cli.rs` |
+| `HW-PARITY-002` | `d617-meta-keeper.json` (`compose_render`), `contracts.rs`, `e2e_cli.rs` |
+| `HW-PARITY-003` | `profile_homes.rs`, `e2e_cli.rs` (PGP commit permissive vs hardened) |
+| `HW-PARITY-004` | `contracts.rs`, `profile_homes.rs`, `e2e_cli.rs`, `dir053-parity.json` |
+| `HW-PARITY-005` | `profile_homes.rs`, `e2e_cli.rs`, `dir053-parity.json` (4-harness MCP + S4) |
+| `HW-PARITY-006` | `profile_homes.rs`, `e2e_cli.rs`, `dir053-parity.json` (semver, KindPath, empty allowlist, 4 weights diags, dependencies.skills) |
+| `HW-PARITY-007` | `cli_contracts.rs`, `e2e_cli.rs`, `dir053-parity.json` (v3/v7, env resolve, exit codes, --check, commands:[]) |
+| `HW-PARITY-008` | `conf013.rs` Gate 4 (`prod <= 20,930`, `tests <= 14,000`, `grand_total <= 34,930`, `strip-boundary == 0`) |
 
 ---
 

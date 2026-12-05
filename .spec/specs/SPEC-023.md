@@ -2,7 +2,7 @@
 
 > **Key:** `SPEC-023` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_luh6e756qkuotpbamywxsv7ury`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-007](./SPEC-007.md), [SPEC-021](./SPEC-021.md)
-> **Supports:** [CONF-014](./CONF-014.md), [SPEC-024](./SPEC-024.md)
+> **Supports:** [CONF-014](./CONF-014.md), [CONF-015](./CONF-015.md), [SPEC-024](./SPEC-024.md)
 
 # SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (`0o600`), and Unified `providers.skill_runtime` (`skill-runtime/v1`) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012)
 

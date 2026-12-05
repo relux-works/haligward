@@ -1,5 +1,5 @@
 {
-  "board_seq": 955,
+  "board_seq": 957,
   "edges": [
     {
       "kind": "supports",
@@ -130,6 +130,11 @@
       "kind": "supports",
       "source": "REG-001",
       "target": "CONF-014"
+    },
+    {
+      "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-015"
     },
     {
       "kind": "supports",
@@ -349,6 +354,11 @@
     {
       "kind": "supports",
       "source": "SPEC-021",
+      "target": "CONF-015"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-021",
       "target": "SPEC-022"
     },
     {
@@ -374,7 +384,17 @@
     {
       "kind": "supports",
       "source": "SPEC-023",
+      "target": "CONF-015"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-023",
       "target": "SPEC-024"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-024",
+      "target": "CONF-015"
     }
   ],
   "nodes": [
@@ -785,6 +805,18 @@
       "support_state": "supported",
       "title": "CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)",
       "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_xn5pvualherplnwtcnxqz57iku",
+      "file": "specs/CONF-015.md",
+      "key": "CONF-015",
+      "rev_id": "rev_rpbhg5udbo5tgidh4e6vl2ic6i",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)",
+      "type": "conformance"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -793,15 +825,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 34
+      "accepted": 35
     },
     "by_type": {
       "axiom": 1,
-      "conformance": 13,
+      "conformance": 14,
       "registry": 1,
       "spec": 19
     },
-    "support_edges": 75,
-    "total_nodes": 34
+    "support_edges": 79,
+    "total_nodes": 35
   }
 }
