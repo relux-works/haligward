@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-001 type=conformance state=accepted rev_no=3 rev_id=rev_ty726qrtn7coi4idr7uro4mriu -->
 
-> **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
+> **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-004](./SPEC-004.md), [SPEC-005](./SPEC-005.md), [SPEC-006](./SPEC-006.md)
 
 # CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)

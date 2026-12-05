@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-014 type=conformance state=accepted rev_no=1 rev_id=rev_nxoagmpck7yes2h6caesz34sja -->
 
-> **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_nxoagmpck7yes2h6caesz34sja`)
+> **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_nxoagmpck7yes2h6caesz34sja`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-007](./SPEC-007.md), [SPEC-021](./SPEC-021.md), [SPEC-023](./SPEC-023.md)
 
 # CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (`0o600`), `providers.skill_runtime` (`script-worker-v1`) & Real `haligward-shell` Black-Box E2E Suite (SPEC-023)

@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-011 type=conformance state=accepted rev_no=2 rev_id=rev_h7xw2jknuq3atdgl7xp2oon3gy -->
 
-> **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
+> **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-018](./SPEC-018.md), [SPEC-019](./SPEC-019.md)
 
 # CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)

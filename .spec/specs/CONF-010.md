@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-010 type=conformance state=accepted rev_no=2 rev_id=rev_lffbhpaiv5xrrvdxfu2tr7wkye -->
 
-> **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
+> **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-017](./SPEC-017.md)
 
 # CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)

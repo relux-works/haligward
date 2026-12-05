@@ -1,5 +1,5 @@
 {
-  "board_seq": 996,
+  "board_seq": 997,
   "edges": [
     {
       "kind": "supports",
@@ -439,11 +439,11 @@
       "entity_id": "ent_syxuxwbhi6fjwiung5uxn77r7q",
       "file": "specs/SPEC-006.md",
       "key": "SPEC-006",
-      "rev_id": "rev_5skxyqhatszfeguen4qjh463hu",
-      "rev_no": 3,
+      "rev_id": "rev_owx7ubojojulzfwkbwukr2m3dy",
+      "rev_no": 5,
       "state": "accepted",
       "support_state": "supported",
-      "title": "SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)",
+      "title": "SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough, Snapshot Launch & Explicit Workspace Pre-Trust (HW-ENV-001..010)",
       "type": "spec"
     },
     {
@@ -466,7 +466,7 @@
       "rev_id": "rev_jhl267lwoe7qaniqpp6quz3ruu",
       "rev_no": 3,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)",
       "type": "spec"
     },
@@ -550,7 +550,7 @@
       "rev_id": "rev_q5vqq72j3idkyxuwemipmoobfy",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)",
       "type": "spec"
     },
@@ -562,7 +562,7 @@
       "rev_id": "rev_volruf4pwxcr7dt7i66uq3tcnu",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)",
       "type": "spec"
     },
@@ -574,7 +574,7 @@
       "rev_id": "rev_4ei3cla3f6orqx4wpugwnvga24",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)",
       "type": "spec"
     },
@@ -586,7 +586,7 @@
       "rev_id": "rev_isokyhezzyzd64hffruqzqaeom",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)",
       "type": "spec"
     },
@@ -646,7 +646,7 @@
       "rev_id": "rev_hjq6avfpouqvtl6ef774lgopwa",
       "rev_no": 3,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry",
       "type": "registry"
     },
@@ -658,7 +658,7 @@
       "rev_id": "rev_ty726qrtn7coi4idr7uro4mriu",
       "rev_no": 3,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)",
       "type": "conformance"
     },
@@ -670,7 +670,7 @@
       "rev_id": "rev_yuh4udbtcfgayc7qzzwf2qswlq",
       "rev_no": 3,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)",
       "type": "conformance"
     },
@@ -742,7 +742,7 @@
       "rev_id": "rev_tlyvgjxp6hcolaujddkktkg5mq",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)",
       "type": "conformance"
     },
@@ -754,7 +754,7 @@
       "rev_id": "rev_lffbhpaiv5xrrvdxfu2tr7wkye",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)",
       "type": "conformance"
     },
@@ -766,7 +766,7 @@
       "rev_id": "rev_h7xw2jknuq3atdgl7xp2oon3gy",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)",
       "type": "conformance"
     },
@@ -778,7 +778,7 @@
       "rev_id": "rev_kyvqpxdtdfjb37kvrcaz76eh3q",
       "rev_no": 2,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)",
       "type": "conformance"
     },
@@ -790,7 +790,7 @@
       "rev_id": "rev_o7dc3o6uftnrt745epat2yckfm",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)",
       "type": "conformance"
     },
@@ -802,7 +802,7 @@
       "rev_id": "rev_nxoagmpck7yes2h6caesz34sja",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)",
       "type": "conformance"
     },

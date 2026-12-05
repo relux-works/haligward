@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `996`
+- **Board Sequence (`board_seq`):** `997`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -11,7 +11,7 @@
 - **3. Normative Specifications (RFC 2119 / RFC 8174)**
   - [`SPEC-004` — SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)](./specs/SPEC-004.md) (`accepted`)
   - [`SPEC-005` — SPEC-005: Skill Packaging, Two-Level Include/Exclude Filtering, 4 Security Guards, codex-quick-validate-v1 & CCJ-1 (HW-SKIL-001..010)](./specs/SPEC-005.md) (`accepted`)
-  - [`SPEC-006` — SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)](./specs/SPEC-006.md) (`accepted`)
+  - [`SPEC-006` — SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough, Snapshot Launch & Explicit Workspace Pre-Trust (HW-ENV-001..010)](./specs/SPEC-006.md) (`accepted`)
   - [`SPEC-007` — SPEC-007: Config-Driven Provider Registry (providers.*) & Closed Subprocess Boundaries (HW-PROV-001..009)](./specs/SPEC-007.md) (`accepted`)
   - [`SPEC-009` — SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)](./specs/SPEC-009.md) (`accepted`)
   - [`SPEC-010` — SPEC-010: Dynamic Global Host Harness & Model Availability Registry (haligward runtime guide) (HW-RUN-001..009)](./specs/SPEC-010.md) (`accepted`)
@@ -163,50 +163,57 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ---
 
-### SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)
+### SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough, Snapshot Launch & Explicit Workspace Pre-Trust (HW-ENV-001..010)
 
-- **Key:** `SPEC-006` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_5skxyqhatszfeguen4qjh463hu`)
+- **Key:** `SPEC-006` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r5` (`rev_owx7ubojojulzfwkbwukr2m3dy`)
 - **Grounded On:** `AXIOM-261126-39atr4`
 - **Supports:** `CONF-001`, `REG-001`, `SPEC-009`, `SPEC-017`
 
-# SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough & Snapshot Launch (HW-ENV-001..009)
+# SPEC-006: Managed-Home Isolation, .agent-environment Markers, Credential Passthrough, Snapshot Launch & Explicit Workspace Pre-Trust (HW-ENV-001..010)
 
 ## 1. Abstract, Scope & Non-Goals
-This specification defines Haligward's managed-home environment isolation layer (`internal/envmarker`, `internal/envprofile`, `internal/envseed`, `internal/snapshot`, `internal/launcher`): `.agent-environment.json` markers (`schema_version` in `{1, 2, 3, 7}` including Codex Seed C), env-var and flag-home transport bindings, credential passthrough policy enforcement, and immutable managed-home snapshots (`v1`, `snapshot-launch-v1/v2`).
+This specification defines Haligward's managed-home environment isolation layer: `.agent-environment.json` markers (`schema_version` in `{1, 2, 3, 7}` including Codex Seed C), env-var and flag-home transport bindings, credential passthrough policy enforcement, explicit path-scoped workspace pre-trust (`HW-ENV-010`), and legacy snapshot launch contracts.
 
 The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are to be interpreted as described in RFC 2119 and RFC 8174.
 
-**Non-Goals & Out-of-Scope Boundaries:** Per-harness home directory conventions and seed file paths are queried from an out-of-scope `runtime_provider` (`SPEC-007`). Credential storage backends (`keychain`/`file`/`native`) are governed by `SPEC-009`, and zero-secret OS seats are governed by `SPEC-017`/`SPEC-018`.
+**Non-Goals & Out-of-Scope Boundaries:** Optional per-harness home metadata overrides are queried from an out-of-scope `runtime_provider` (`SPEC-007`). Credential storage backends (`keychain`/`file`/`native`) are governed by `SPEC-009`, zero-secret OS seats by `SPEC-017`/`SPEC-018`, and superseded legacy surfaces (`envsnapshot`, native-home takeover) by `SPEC-021`/`SPEC-024`.
 
 ## 2. Terminology & Numbered Rule Inventory
-- `HW-ENV-001` (`decided`): **Closed Environment Marker Schemas:** `.agent-environment.json` MUST accept strictly `schema_version` in `{1, 2, 3, 7}` (v7 adds Codex Seed C structured auth/config metadata; v4..6 and v8+ MUST fail closed).
+- `HW-ENV-001` (`decided`): **Closed Environment Marker Schemas:** `.agent-environment.json` MUST write strictly `schema_version` `3` (or `7` for Codex Seed C homes) and read strictly `{1, 2, 3, 4, 7}` (`v5..6` and `v8+` MUST fail closed).
 - `HW-ENV-002` (`decided`): **Dedicated Isolated Managed Home:** Each Haligward environment MUST materialize an isolated home directory tree (root context, skills, MCP settings, environment marker) distinct from the operator's default `$HOME` so concurrent sessions never collide on shared state or locks.
-- `HW-ENV-003` (`decided`): **Transport Modes (Env-Var & Flag-Home):** Launch fragments MUST support closed versions `v2`, `v4` (Muse), and `v7` (flag-home transport, e.g. `--app-data-dir` / `--config-dir` where the target harness supports CLI home flags rather than `HOME` override).
-- `HW-ENV-004` (`decided`): **Preflight & Seed Verification:** Before first launch or sync, Haligward MUST request home layout and seed planning from the configured `runtime_provider` (`home-plan`) and enforce seed ownership/permission checks without copying arbitrary unapproved dotfiles.
-- `HW-ENV-005` (`decided`): **Explicit Credential Passthrough Policy:** Environment variables and auth files copied or linked into a managed home MUST be explicitly allowlisted by environment configuration and `SPEC-009` credential-store policy; ambient host secrets MUST NOT leak implicitly.
+- `HW-ENV-003` (`decided`): **Transport Modes (Env-Var & Flag-Home):** Launch fragments MUST support closed versions `v2`, `v4`, and `v7` (flag-home transport where the target harness supports CLI home flags rather than `HOME` override).
+- `HW-ENV-004` (`decided`): **Preflight & Seed Verification:** Before first launch or sync, Haligward MUST enforce seed ownership/permission checks without copying arbitrary unapproved dotfiles.
+- `HW-ENV-005` (`decided`): **Explicit Credential Passthrough Policy:** Environment variables and auth files linked into a managed home MUST be explicitly allowlisted by environment configuration and `SPEC-009` credential-store policy; ambient host secrets MUST NOT leak implicitly, and credential files MUST be linked via symlink rather than copied.
 - `HW-ENV-006` (`decided`): **Zero-Secret Mode Compatibility:** When launched inside an OS-isolated seat with a capability proxy (`SPEC-017`/`SPEC-018`), managed-home seeding MUST inject ONLY non-secret dummy/macro placeholders and proxy CA/URL bindings while keeping real bearer tokens and private keys completely absent from the seat home.
-- `HW-ENV-007` (`decided`): **Immutable Managed-Home Snapshots:** Managed-home snapshots (`v1`) and snapshot launch descriptors (`snapshot-launch-v1`, `snapshot-launch-v2`) MUST bind exact content digests and fail closed if snapshot files are mutated or missing.
-- `HW-ENV-008` (`decided`): **Environment Resolution Precedence:** Active environment resolution MUST follow deterministic precedence: explicit `--env` flag > workspace binding > machine config default environment; ambiguous or missing environments MUST fail closed.
-- `HW-ENV-009` (`decided`): **Atomic Sync & Drift Detection:** `haligward env sync` MUST write updated markers and materialized files atomically and report exact drift diffs rather than silently overwriting user-modified untracked files.
+- `HW-ENV-007` (`decided`): **Immutable Managed-Home Snapshots (Legacy/Superseded by `SPEC-021`):** Where legacy snapshot descriptors are validated, they MUST bind exact content digests and fail closed if snapshot files are mutated or missing.
+- `HW-ENV-008` (`decided`): **Environment Resolution Precedence:** Active environment resolution MUST follow deterministic precedence: explicit `--profile`/`--env` flag > machine config current profile; ambiguous or missing environments MUST fail closed.
+- `HW-ENV-009` (`decided`): **Atomic Sync & Drift Detection:** `haligward profile sync` / `status --check` MUST write updated markers and materialized files atomically and report exact drift diffs (non-zero exit under `--check`) rather than silently overwriting user-modified untracked files.
+- `HW-ENV-010` (`decided`): **Explicit Path-Scoped Managed-Home Workspace Pre-Trust:** When an operator or launcher explicitly passes or approves `--workspace <dir>` (via `haligward run ... --workspace <dir>`, `haligward env resolve ... --workspace <dir>`, or a saved seat `cwd` in `haligward up`), Haligward MUST validate and canonicalize `<dir>` via `realpath` (`fs::canonicalize`) and pre-register **strictly that single canonical directory** in the managed harness config:
+  - **Fail-Closed Path Refusals (`path_escape_refused`, exit `4`):** Haligward MUST refuse BEFORE writing any file if `<dir>` is empty, non-UTF-8, contains control characters (`< 0x20` or `0x7f`) or `..` traversal components, does not exist, is not a directory, is itself a symlink, traverses any symlink component (except strict non-leaf OS platform root aliases `/tmp -> private/tmp` and `/var -> private/var` on macOS), or resolves to `/` (filesystem root), `$HOME` (either configured `--home` or ambient `HOME`), any ancestor of `$HOME` (e.g., `/Users`, `/home`), a Haligward/Archon/Curator state root (`.haligward`, `.archon`, `.curator`), the managed home itself or any of its ancestors/descendants, or an OS broad top-level root (`/tmp`, `/private/tmp`, `/var`, `/private/var`, `/etc`, `/private/etc`, `/usr`, `/bin`, `/sbin`, `/dev`, `/proc`, `/sys`, `/root`, `/opt`, `/System`, `/Library`, `/Volumes`, `/Applications`, or `$TMPDIR`).
+  - **Harness Config Writes (Atomic `0o600`, Transactional Preservation, Zero Wildcards):**
+    - `claude_code`: update `<CLAUDE_CONFIG_DIR>/.claude.json` atomically (`0o600`), preserving all existing top-level keys, other `projects` entries, and unrelated fields inside the target project entry, setting `hasCompletedOnboarding = true` and `projects["<canonical_cwd>"].hasTrustDialogAccepted = true`. Fail closed on symlinks or corrupt JSON; idempotent no-op if already satisfied.
+    - `codex_cli`: update `<CODEX_HOME>/config.toml` atomically (`0o600`), preserving all existing keys, comments, and unrelated tables byte-for-byte, ensuring `[projects."<canonical_cwd>"]` carries `trust_level = "trusted"` (updating an existing non-`trusted` value in-place, inserting into an existing table lacking `trust_level`, or appending the table when absent). Fail closed on symlinks, malformed TOML, duplicate `[projects."<cwd>"]`/`trust_level`, `[[projects...]]`, or inline/dotted-sealed `projects`; idempotent no-op if already `trust_level = "trusted"`.
+    - `antigravity` / `kimi_code`: enforce the identical fail-closed canonicalization gate; no harness trust file mutation required.
+  - Haligward MUST NEVER grant wildcard or disk-wide trust, MUST NEVER pre-trust unapproved sibling/parent/child directories, and MUST NOT mutate disk under `--dry-run` (while still running the full fail-closed path validation under `--dry-run`).
 
 ## 3. State Machine, Verdict Semantics & Data Model
-- **Environment Lifecycle:** `Uninitialized -> Seeded -> Synced (marker v1|2|3|7) -> Launched | Drifted -> ReSynced | Removed`.
-- **Verdicts:** `Admit` (valid marker schema, clean preflight, digests match); `Refuse` (`unsupported_env_marker`, `home_escape`, `preflight_failed`, `snapshot_digest_mismatch`, `credential_policy_denied`).
+- **Environment Lifecycle:** `Uninitialized -> Seeded -> Synced (marker v3|v7) -> [WorkspacePreTrusted(canonical_cwd)] -> Launched | Drifted -> ReSynced | Removed`.
+- **Verdicts:** `Admit` (valid marker schema, clean preflight, canonical workspace approved); `Refuse` (`unsupported_env_marker`, `path_escape_refused`, `preflight_failed`, `credential_authority_unsupported`, `invalid_knob_value`).
 
 ## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
-- **CLI Surfaces:** `haligward env create|install|sync|status|list|remove|snapshot|launch`.
-- **Refusal Codes:** `unsupported_env_marker`, `env_not_found`, `env_drift_detected`, `preflight_failed`, `snapshot_corrupt`, `credential_passthrough_denied`.
+- **CLI Surfaces:** `haligward profile install|sync|status|list|remove|mcp`, `haligward env resolve [--profile NAME] [--harness ID] [--workspace DIR] [--format compact|json|shell|env]`, `haligward env status [--profile NAME] [--check]`, `haligward run <HARNESS> [--workspace DIR] ...`, `haligward up [SEAT|--all]`.
+- **Refusal Codes:** `unsupported_marker_schema`, `path_escape_refused`, `evidence_unavailable`, `credential_authority_unsupported`, `invalid_knob_value`.
 
 ## 5. Honest Threat Model & Security Invariants
 - **Cross-Environment Lock & Token Leakage:** Isolating each environment's app-data/config directories prevents concurrent leads/workers from corrupting shared caches or exposing one environment's tokens to another.
-- **Symlink Traversal in Seeding:** Seed source and destination paths MUST reject symlinks escaping allowed source/target roots.
+- **Symlink Traversal & Pre-Prompt Trust Spoofing (`HW-ENV-010`):** Eliminating raw PTY regex auto-`y\n` trust prompts requires explicit path-scoped pre-trust at launch/resolve time. Walking every component via `symlink_metadata`, refusing broad roots (`/`, `$HOME`, `/tmp`, `/Users`, managed homes), rejecting symlinks on both workspace and harness config files, and scoping writes strictly to one canonical `cwd` prevents pre-prompt RCE, disk-wide trust escalation, and symlink write redirection.
 
 ## 6. Conformance Matrix & Verification Gates
 | Rule IDs | Verification Target | Conformance Suite |
 |---|---|---|
-| `HW-ENV-001..005, 008..009` | `internal/envmarker/*_test.go`, `internal/envprofile/*_test.go`, `internal/envseed/*_test.go` | `CONF-001` |
-| `HW-ENV-006..007` | `internal/snapshot/*_test.go`, `internal/launcher/*_test.go` | `CONF-001` |
-- Gate: `go vet ./... && go test -race -count=1 ./internal/envmarker/... ./internal/envprofile/... ./internal/envseed/... ./internal/snapshot/... ./internal/launcher/...`.
+| `HW-ENV-001..005, 008..009` | `crates/haligward-shell/src/homes.rs`, `tests/homes_mcp_seeds.rs`, `tests/profile_homes.rs` | `CONF-001`, `CONF-015` |
+| `HW-ENV-010` | `homes::canonicalize_trusted_workspace`, `homes::pre_trust_workspace`, `mcp_native::upsert_codex_project_trust`, `tests/homes_mcp_seeds.rs`, `tests/e2e_cli.rs`, `conformance/vectors/dir053-parity.json` (`workspace_pre_trust`) | `CONF-015` |
+- Gate: `rust-test --remote work-mac --ssh-forward-agent lint|test|security|proof` (all 4 lanes EXIT 0, Lean 4 `0 sorry`).
 
 ---
 
@@ -279,7 +286,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-009: Configurable Per-Harness Credential Store Policy (Keychain vs File vs Native) (HW-CRED-001..010)
 
-- **Key:** `SPEC-009` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_jhl267lwoe7qaniqpp6quz3ruu`)
+- **Key:** `SPEC-009` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r3` (`rev_jhl267lwoe7qaniqpp6quz3ruu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`
 - **Supports:** `CONF-002`
 
@@ -665,7 +672,7 @@ Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, MAY follow RFC 2119 / RFC 8174
 
 ### SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)
 
-- **Key:** `SPEC-017` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r2` (`rev_q5vqq72j3idkyxuwemipmoobfy`)
+- **Key:** `SPEC-017` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r2` (`rev_q5vqq72j3idkyxuwemipmoobfy`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`, `SPEC-007`
 - **Supports:** `CONF-010`, `REG-001`, `SPEC-018`, `SPEC-019`, `SPEC-020`
 
@@ -712,7 +719,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)
 
-- **Key:** `SPEC-018` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_volruf4pwxcr7dt7i66uq3tcnu`)
+- **Key:** `SPEC-018` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_volruf4pwxcr7dt7i66uq3tcnu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-011`, `REG-001`
 
@@ -760,7 +767,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)
 
-- **Key:** `SPEC-019` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_4ei3cla3f6orqx4wpugwnvga24`)
+- **Key:** `SPEC-019` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_4ei3cla3f6orqx4wpugwnvga24`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-011`, `REG-001`
 
@@ -805,7 +812,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)
 
-- **Key:** `SPEC-020` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_isokyhezzyzd64hffruqzqaeom`)
+- **Key:** `SPEC-020` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_isokyhezzyzd64hffruqzqaeom`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-012`, `REG-001`
 
@@ -1161,7 +1168,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry
 
-- **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r3` (`rev_hjq6avfpouqvtl6ef774lgopwa`)
+- **Key:** `REG-001` · **Type:** `registry` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `4` · **Revision:** `r3` (`rev_hjq6avfpouqvtl6ef774lgopwa`)
 - **Grounded On:** `SPEC-004`, `SPEC-005`, `SPEC-006`, `SPEC-007`, `SPEC-017`, `SPEC-018`, `SPEC-019`, `SPEC-020`
 - **Supports:** `CONF-001`, `CONF-009`, `CONF-010`, `CONF-011`, `CONF-012`, `CONF-013`, `CONF-014`, `CONF-015`
 
@@ -1200,7 +1207,7 @@ This closed registry is the authoritative SSOT for all admitted manifest schema 
 
 ### CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)
 
-- **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
+- **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
 - **Grounded On:** `REG-001`, `SPEC-004`, `SPEC-005`, `SPEC-006`
 
 # CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)
@@ -1218,7 +1225,7 @@ This closed registry is the authoritative SSOT for all admitted manifest schema 
 
 ### CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
 
-- **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
+- **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
 - **Grounded On:** `SPEC-009`
 
 # CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
@@ -1335,7 +1342,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)
 
-- **Key:** `CONF-009` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_tlyvgjxp6hcolaujddkktkg5mq`)
+- **Key:** `CONF-009` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_tlyvgjxp6hcolaujddkktkg5mq`)
 - **Grounded On:** `REG-001`, `SPEC-007`
 
 # CONF-009: Config-Driven Provider Registry (providers.*) & Drop-In Mock Replaceability Suite (SPEC-007)
@@ -1353,7 +1360,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)
 
-- **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
+- **Key:** `CONF-010` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_lffbhpaiv5xrrvdxfu2tr7wkye`)
 - **Grounded On:** `REG-001`, `SPEC-017`
 
 # CONF-010: OS Seat Provider (haligward-seat) & Zero-Secret Provisioning Conformance Suite (SPEC-017)
@@ -1370,7 +1377,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)
 
-- **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
+- **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
 - **Grounded On:** `REG-001`, `SPEC-018`, `SPEC-019`
 
 # CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)
@@ -1388,7 +1395,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)
 
-- **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`)
+- **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`)
 - **Grounded On:** `REG-001`, `SPEC-020`
 
 # CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)
@@ -1405,7 +1412,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)
 
-- **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_o7dc3o6uftnrt745epat2yckfm`)
+- **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_o7dc3o6uftnrt745epat2yckfm`)
 - **Grounded On:** `REG-001`, `SPEC-021`, `SPEC-022`
 
 # CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)
@@ -1438,7 +1445,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)
 
-- **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_nxoagmpck7yes2h6caesz34sja`)
+- **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_nxoagmpck7yes2h6caesz34sja`)
 - **Grounded On:** `REG-001`, `SPEC-007`, `SPEC-021`, `SPEC-023`
 
 # CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (`0o600`), `providers.skill_runtime` (`script-worker-v1`) & Real `haligward-shell` Black-Box E2E Suite (SPEC-023)

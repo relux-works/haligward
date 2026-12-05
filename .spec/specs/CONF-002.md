@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-002 type=conformance state=accepted rev_no=3 rev_id=rev_yuh4udbtcfgayc7qzzwf2qswlq -->
 
-> **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
+> **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
 > **Grounded On:** [SPEC-009](./SPEC-009.md)
 
 # CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
