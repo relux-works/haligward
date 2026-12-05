@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1003`
+- **Board Sequence (`board_seq`):** `1005`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -719,7 +719,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)
 
-- **Key:** `SPEC-018` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_volruf4pwxcr7dt7i66uq3tcnu`)
+- **Key:** `SPEC-018` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_hyjykk7wxmrcxvp2ykuc6nlhmu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-011`, `REG-001`
 

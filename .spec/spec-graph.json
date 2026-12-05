@@ -1,5 +1,5 @@
 {
-  "board_seq": 1003,
+  "board_seq": 1005,
   "edges": [
     {
       "kind": "supports",
@@ -559,10 +559,10 @@
       "entity_id": "ent_zo7j5tsmzi7522ie6m47lq6vgy",
       "file": "specs/SPEC-018.md",
       "key": "SPEC-018",
-      "rev_id": "rev_volruf4pwxcr7dt7i66uq3tcnu",
-      "rev_no": 2,
+      "rev_id": "rev_hyjykk7wxmrcxvp2ykuc6nlhmu",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010)",
       "type": "spec"
     },
