@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1007`
+- **Board Sequence (`board_seq`):** `1009`
 - **Published Nodes:** `35` (`79` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -26,7 +26,7 @@
 | [SPEC-017](./specs/SPEC-017.md) | `spec` | `accepted` | `supported` | r3 (`rev_nsc7ylklh6m2m6cvonpp23otcq`) | SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009) |
 | [SPEC-018](./specs/SPEC-018.md) | `spec` | `accepted` | `supported` | r3 (`rev_hyjykk7wxmrcxvp2ykuc6nlhmu`) | SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010) |
 | [SPEC-019](./specs/SPEC-019.md) | `spec` | `accepted` | `supported` | r3 (`rev_5h6wjux4vkgrbmqebmwqkagsri`) | SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008) |
-| [SPEC-020](./specs/SPEC-020.md) | `spec` | `accepted` | `unsupported` | r2 (`rev_isokyhezzyzd64hffruqzqaeom`) | SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008) |
+| [SPEC-020](./specs/SPEC-020.md) | `spec` | `accepted` | `supported` | r3 (`rev_juw4uxmmumyz2yqxpyn4qln2pu`) | SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008) |
 | [SPEC-021](./specs/SPEC-021.md) | `spec` | `accepted` | `supported` | r2 (`rev_unocmod22m76u3cvjst47xmzqy`) | SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010) |
 | [SPEC-022](./specs/SPEC-022.md) | `spec` | `accepted` | `supported` | r1 (`rev_5e3njxoymgmapayci6gyw5ok7i`) | SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening & Bounded AgentQuery Subset (HW-KNOB-001..010) |
 | [SPEC-023](./specs/SPEC-023.md) | `spec` | `accepted` | `supported` | r1 (`rev_luh6e756qkuotpbamywxsv7ury`) | SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (0o600), and Unified providers.skill_runtime (skill-runtime/v1) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012) |

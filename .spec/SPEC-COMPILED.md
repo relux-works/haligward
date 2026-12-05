@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1007`
+- **Board Sequence (`board_seq`):** `1009`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -812,7 +812,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)
 
-- **Key:** `SPEC-020` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_isokyhezzyzd64hffruqzqaeom`)
+- **Key:** `SPEC-020` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_juw4uxmmumyz2yqxpyn4qln2pu`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-012`, `REG-001`
 

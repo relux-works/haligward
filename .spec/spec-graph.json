@@ -1,5 +1,5 @@
 {
-  "board_seq": 1007,
+  "board_seq": 1009,
   "edges": [
     {
       "kind": "supports",
@@ -583,10 +583,10 @@
       "entity_id": "ent_ozelfj2xzthtd5bkpxzvbsoree",
       "file": "specs/SPEC-020.md",
       "key": "SPEC-020",
-      "rev_id": "rev_isokyhezzyzd64hffruqzqaeom",
-      "rev_no": 2,
+      "rev_id": "rev_juw4uxmmumyz2yqxpyn4qln2pu",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008)",
       "type": "spec"
     },
