@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1001`
+- **Board Sequence (`board_seq`):** `1003`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1225,7 +1225,7 @@ This closed registry is the authoritative SSOT for all admitted manifest schema 
 
 ### CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)
 
-- **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r3` (`rev_yuh4udbtcfgayc7qzzwf2qswlq`)
+- **Key:** `CONF-002` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r4` (`rev_knxujr2jb34lkm4iklqeqme6wy`)
 - **Grounded On:** `SPEC-009`
 
 # CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)

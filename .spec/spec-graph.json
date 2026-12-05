@@ -1,5 +1,5 @@
 {
-  "board_seq": 1001,
+  "board_seq": 1003,
   "edges": [
     {
       "kind": "supports",
@@ -667,10 +667,10 @@
       "entity_id": "ent_dz3jme4poduiez4cefka32nzoi",
       "file": "specs/CONF-002.md",
       "key": "CONF-002",
-      "rev_id": "rev_yuh4udbtcfgayc7qzzwf2qswlq",
-      "rev_no": 3,
+      "rev_id": "rev_knxujr2jb34lkm4iklqeqme6wy",
+      "rev_no": 4,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009)",
       "type": "conformance"
     },
