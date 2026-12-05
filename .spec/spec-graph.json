@@ -1,5 +1,5 @@
 {
-  "board_seq": 1011,
+  "board_seq": 1013,
   "edges": [
     {
       "kind": "supports",
@@ -655,10 +655,10 @@
       "entity_id": "ent_fzaoh3rl5l56nykwksneilwdpu",
       "file": "specs/CONF-001.md",
       "key": "CONF-001",
-      "rev_id": "rev_ty726qrtn7coi4idr7uro4mriu",
-      "rev_no": 3,
+      "rev_id": "rev_trsxyjwh4vi2cbxin5hcjgyg6q",
+      "rev_no": 4,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)",
       "type": "conformance"
     },

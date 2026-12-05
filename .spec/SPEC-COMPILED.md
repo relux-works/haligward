@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1011`
+- **Board Sequence (`board_seq`):** `1013`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1207,7 +1207,7 @@ This closed registry is the authoritative SSOT for all admitted manifest schema 
 
 ### CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)
 
-- **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r3` (`rev_ty726qrtn7coi4idr7uro4mriu`)
+- **Key:** `CONF-001` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r4` (`rev_trsxyjwh4vi2cbxin5hcjgyg6q`)
 - **Grounded On:** `REG-001`, `SPEC-004`, `SPEC-005`, `SPEC-006`
 
 # CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006)

@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1011`
+- **Board Sequence (`board_seq`):** `1013`
 - **Published Nodes:** `35` (`79` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -32,7 +32,7 @@
 | [SPEC-023](./specs/SPEC-023.md) | `spec` | `accepted` | `supported` | r1 (`rev_luh6e756qkuotpbamywxsv7ury`) | SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (0o600), and Unified providers.skill_runtime (skill-runtime/v1) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012) |
 | [SPEC-024](./specs/SPEC-024.md) | `spec` | `accepted` | `supported` | r3 (`rev_jlyy5anudbq4zhuejp3lelqvca`) | SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008) |
 | [REG-001](./specs/REG-001.md) | `registry` | `accepted` | `supported` | r4 (`rev_hkb5c5g3qmm5o6p4qdre2csxwa`) | REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry |
-| [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `unsupported` | r3 (`rev_ty726qrtn7coi4idr7uro4mriu`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
+| [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `supported` | r4 (`rev_trsxyjwh4vi2cbxin5hcjgyg6q`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
 | [CONF-002](./specs/CONF-002.md) | `conformance` | `accepted` | `supported` | r4 (`rev_knxujr2jb34lkm4iklqeqme6wy`) | CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009) |
 | [CONF-004](./specs/CONF-004.md) | `conformance` | `accepted` | `supported` | r4 (`rev_kondnlh7pedbxhy37kqmuwwiei`) | CONF-004: Host Harness & Model Availability Registry Conformance Suite (SPEC-010) |
 | [CONF-005](./specs/CONF-005.md) | `conformance` | `accepted` | `supported` | r3 (`rev_sqtowy33vtld3gwcp5uycerqoq`) | CONF-005: haligward-configurator & Shared Machine Config Engine Conformance Suite (SPEC-011) |
