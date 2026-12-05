@@ -8,5 +8,6 @@ pub mod ident;
 pub mod json_ccj;
 pub mod knob;
 pub mod providers_wire;
+pub mod skill;
 pub mod sshsig;
 pub use error::{Result, WireError};

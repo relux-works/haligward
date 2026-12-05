@@ -102,6 +102,8 @@ pub fn core_error_code(e: CoreError) -> u16 {
         CoreError::RequiredSkillFileMissing => 0x0506,
         CoreError::SkillBoundsExceeded => 0x0507,
         CoreError::CcjNumberOutOfBounds => 0x0508,
+        CoreError::SkillCapabilityDenied => 0x0509,
+        CoreError::SkillExecBoundsExceeded => 0x050A,
         CoreError::UnsupportedHarness => 0x0601,
         CoreError::HarnessDisabled => 0x0602,
         CoreError::ProviderDisabled => 0x0603,

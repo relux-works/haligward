@@ -420,22 +420,92 @@ fn loc_inline_test_splitter() {
     assert_eq!(loc::split_inline_tests(prod), (4, 0));
 }
 
-// Proves: a scoped compatibility word is excepted only in its own file; the same word elsewhere is a hit.
+// Proves: a scoped compatibility word is excepted only in its own file; the same word elsewhere is a hit,
+// and `HW-SKILL-006` removed the `script_worker` exception from every file, its former wire file included.
 #[test]
 fn loc_scoped_exceptions_apply_only_in_their_file() {
-    assert!(loc::is_excepted(
+    for file in [
         "crates/haligward-wire/src/context.rs",
-        "script_worker"
-    ));
-    assert!(!loc::is_excepted(
+        "crates/haligward-wire/src/skill.rs",
         "crates/haligward-cli/src/main.rs",
-        "script_worker"
-    ));
+    ] {
+        assert!(!loc::is_excepted(file, "script_worker"), "{file}");
+        assert!(!loc::is_excepted(file, "ScriptWorker"), "{file}");
+    }
+    assert!(
+        !loc::COMPAT_EXCEPTIONS
+            .iter()
+            .any(|(_, word)| loc::family_hit(word, &["scriptworker"])),
+        "no exception may shield the script worker family"
+    );
+    // Positive controls: the two remaining scoped words are still excepted where they belong.
     assert!(loc::is_excepted("anywhere.rs", "mcp_package_allowlist"));
+    assert!(loc::is_excepted(
+        "crates/haligward-shell/src/config_store.rs",
+        "runtime_store_written"
+    ));
     assert!(!loc::is_excepted(
         "crates/haligward-wire/src/context.rs",
         "runtime_store_written"
     ));
+}
+
+// Proves (`CONF-014` `M10`): a planted `ScriptWorkerV1` (or `script_worker_v1`) in an owned source trips
+// `strip-boundary`, while the closed mode spellings `ScriptV1`, `"script-worker-v1"`, `BuildGoV1`,
+// `BuildCargoV1` and `skill_runtime` stay green. Limit: control plants, not the real workspace.
+#[test]
+fn loc_script_worker_v1_trips_while_script_v1_passes() -> TestResult {
+    for hit in ["ScriptWorkerV1", "script_worker_v1", "ScriptWorker"] {
+        assert!(loc::family_hit(hit, &loc::STRIPPED_NAMES), "{hit} must hit");
+    }
+    for miss in [
+        "ScriptV1",
+        "script",
+        "worker",
+        "v1",
+        "BuildGoV1",
+        "BuildCargoV1",
+        "skill_runtime",
+        "SkillRuntime",
+    ] {
+        assert!(
+            !loc::family_hit(miss, &loc::STRIPPED_NAMES),
+            "{miss} must not hit"
+        );
+    }
+    let big = loc::Ceilings {
+        total: 10_000,
+        core: 10_000,
+        shell: 10_000,
+        lean: 10_000,
+        tests: 10_000,
+        grand_total: 10_000,
+    };
+    let small = Plant {
+        core: 3,
+        shell: 3,
+        wire: 3,
+        lean: 3,
+        ..Plant::default()
+    };
+    for (text, red) in [
+        ("pub enum SkillMode { ScriptWorkerV1 }\n", true),
+        ("let mode = SkillMode::script_worker_v1;\n", true),
+        (
+            "pub enum SkillMode {\n    #[serde(rename = \"script-worker-v1\")]\n    ScriptV1,\n    BuildGoV1,\n    BuildCargoV1,\n}\n",
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        plant_tree(dir.path(), small)?;
+        fs::write(
+            dir.path().join("crates/haligward-wire/src/context.rs"),
+            text,
+        )?;
+        let expect: &[&str] = if red { &["strip-boundary"] } else { &[] };
+        assert_eq!(failing(loc::gate(dir.path(), big)), expect, "{text}");
+    }
+    Ok(())
 }
 
 // Proves: forbidden subsystem families match as families (`swiftpm_builder`, `NpmRegistry`, `buildcache_dir`)

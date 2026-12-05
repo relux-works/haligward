@@ -4169,7 +4169,8 @@
   {
    "id": "skill-compiled-commands-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4183,13 +4184,14 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "invalid_knob_value"
    }
   },
   {
    "id": "skill-build-driver-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4199,13 +4201,14 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "unknown_field"
    }
   },
   {
    "id": "skill-nested-script-worker-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4219,13 +4222,14 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "unknown_field"
    }
   },
   {
    "id": "skill-execution-policy-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4237,13 +4241,14 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "unknown_field"
    }
   },
   {
    "id": "skill-build-roots-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4255,13 +4260,14 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "unknown_field"
    }
   },
   {
    "id": "skill-build-repositories-refused",
    "refs": [
-    "HW-CORE-003"
+    "HW-CORE-003",
+    "HW-SKILL-001"
    ],
    "kind": "skill_manifest",
    "manifest": {
@@ -4275,7 +4281,7 @@
    },
    "expect": {
     "verdict": "Refuse",
-    "code": "unsupported_executable_skill"
+    "code": "unknown_field"
    }
   },
   {

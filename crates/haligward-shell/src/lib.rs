@@ -12,5 +12,6 @@ pub mod homes;
 pub mod launch;
 pub mod profiles;
 pub mod providers;
+pub mod skill_runtime;
 
 pub use error::{Result, ShellError};

@@ -9,6 +9,7 @@ use haligward_wire::{
     json_ccj,
     knob::*,
     providers_wire::*,
+    skill::*,
     sshsig::*,
 };
 use serde_json::{Value, json};
@@ -793,19 +794,89 @@ fn manifest_relative_requirements_and_nonroot_weights() -> TestResult {
     assert!(ContextManifest::parse(&bytes(&escaped)?).is_err());
     Ok(())
 }
+// Claim: valid legacy v1/v6/v7/v8 and agents/runtime.json manifests normalize without a parse-time
+// 1284, withholding roots and script paths and reporting typed command diagnostics; bind needs the
+// declared roots in the tree. Limit: build_repositories git grammar is exercised for one HTTPS URL.
 #[test]
-fn inert_skills_refuse_build_commands_and_script_workers() -> TestResult {
-    for v in [
-        json!({"schema_version":6,"capabilities":{},"commands":{"x":{"type":"build","driver":"go-v1"}}}),
-        json!({"schema_version":8,"capabilities":{},"commands":{"x":{"type":"script","execution_policy":"script-worker-v1"}}}),
+fn legacy_skill_manifests_normalize_inert_with_withheld_roots() -> TestResult {
+    let v6 = json!({"schema_version":6,"capabilities":{"network":["crates.io"],"env_read":["HOME"]},"build_roots":["src"],"commands":{"cli":{"type":"build","driver":"go-v1","source_dir":"src/cmd/cli"},"fmt":{"type":"system","command":"gofmt","hint":"install Go"}}});
+    let spec = SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&v6)?)?;
+    assert_eq!(spec.withheld, vec![RepoRelPath::parse("src")?]);
+    let row = |d: &CommandDiag| (d.command.clone(), d.kind, d.driver, d.binary.clone(), d.status);
+    let diags: Vec<_> = spec.command_diags("tool", SkillInstallMode::Full).iter().map(row).collect();
+    assert_eq!(diags, vec![("cli".into(), "compiled", Some("go-v1"), None, "external_path_expected"), ("fmt".into(), "system", None, Some("gofmt".into()), "external_path_expected")]);
+    assert!(spec.command_diags("tool", SkillInstallMode::Context).iter().all(|d| d.status == "not_requested"));
+    let tree = |paths: &[&str]| paths.iter().map(|p| (p.to_string(), skill_file("x"))).collect::<BTreeMap<_, _>>();
+    assert_eq!(spec.bind(&tree(&["SKILL.md"])), Err(WireError::InvalidKnobValue));
+    spec.bind(&tree(&["SKILL.md", "src/cmd/cli/main.go"]))?;
+    let v8 = json!({"schema_version":8,"capabilities":{},"runtime_roots":["bin"],"commands":{"run":{"type":"script","unix_path":"bin/run.py","execution_policy":"script-worker-v1","interpreter":"python3-v1"}}});
+    let spec = SkillRuntimeSpec::parse(ManifestSource::LegacyCsk, &bytes(&v8)?)?;
+    assert_eq!(spec.withheld, vec![RepoRelPath::parse("bin")?, RepoRelPath::parse("bin/run.py")?]);
+    let diag = spec.command_diags("tool", SkillInstallMode::Runtime);
+    assert_eq!(diag.first().map(|d| (d.driver, d.interpreter)), Some((Some("script-worker-v1"), Some("python3-v1"))));
+    let lock = json!({"object_format":"sha1","hex":"a".repeat(40)});
+    let v7 = json!({"schema_version":7,"capabilities":{},"build_repositories":{"tools":{"git":"https://example.com/team/tools.git","locked_commit":lock}},"commands":{"t":{"type":"build","driver":"go-repository-v1","repository":"tools","target":"t"}}});
+    SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&v7)?)?;
+    let runtime = SkillRuntimeSpec::parse(ManifestSource::RuntimeJson, br#"{"commands":{"run":"scripts/run.sh","win":"scripts/run.cmd"}}"#)?;
+    assert_eq!((runtime.withheld.len(), runtime.commands.len()), (2, 2));
+    let open = SkillRuntimeSpec::parse(ManifestSource::AgentSkill, br#"{"schema_version":1,"legacy":true,"build_roots":["x"]}"#)?;
+    assert!(open.withheld.is_empty() && open.commands.is_empty());
+    Ok(())
+}
+// Claim: Go-invalid or out-of-band manifests are refused with the grammar code, never 1284;
+// the positive controls are the valid rows of the test above.
+#[test]
+fn legacy_skill_manifests_refuse_out_of_band_fields_by_schema() {
+    let repo = json!({"git":"https://example.com/team/tools.git","locked_commit":{"object_format":"sha1","hex":"a".repeat(40)}});
+    for (v, code) in [
+        (json!({"schema_version":6,"capabilities":{},"commands":{"x":{"type":"build","driver":"go-v1"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":8,"capabilities":{},"commands":{"x":{"type":"script","execution_policy":"script-worker-v1"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":8,"capabilities":{},"commands":{"x":{"type":"script","unix_path":"a.sh","execution_policy":"script-worker-v1","interpreter":"bash-v1"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":7,"capabilities":{},"commands":{"x":{"type":"script","unix_path":"a.sh","execution_policy":"script-worker-v1","interpreter":"sh-v1"}}}), WireError::UnknownField),
+        (json!({"schema_version":5,"capabilities":{},"commands":{"x":{"type":"build","driver":"go-v1","source_dir":"src"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":6,"capabilities":{},"commands":{"x":{"type":"build","driver":"go-repository-v1","repository":"r","target":"t"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":7,"capabilities":{},"build_repositories":{"unused":repo}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":6,"capabilities":{},"build_roots":["src"]}), WireError::InvalidKnobValue),
+        (json!({"schema_version":2,"runtime_roots":["bin"],"commands":{"x":{"type":"script","unix_path":"lib/x.sh"}}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":2,"build_roots":["src"]}), WireError::UnknownField),
+        (json!({"schema_version":2,"build_repositories":{}}), WireError::UnknownField),
+        (json!({"schema_version":2,"execution_policy":"script-worker-v1"}), WireError::UnknownField),
+        (json!({"schema_version":1,"dependencies":{}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":3,"capabilities":{},"dependencies":{"skills":{}}}), WireError::UnknownField),
+        (json!({"schema_version":3}), WireError::InvalidKnobValue),
+        (json!({"schema_version":3,"capabilities":{"sandbox":true}}), WireError::UnknownField),
+        (json!({"schema_version":3,"capabilities":{"env_read":["1BAD"]}}), WireError::InvalidKnobValue),
+        (json!({"schema_version":2,"files":{"include":["a"]},"include":["b"]}), WireError::InvalidKnobValue),
+        (json!({"schema_version":10}), WireError::UnsupportedSchemaVersion),
     ] {
-        assert_eq!(
-            SkillManifest::parse(&bytes(&v)?),
-            Err(WireError::UnsupportedExecutableSkill)
-        );
+        assert_eq!(bytes(&v).and_then(|b| SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &b)).err(), Some(code), "{v}");
     }
-    SkillManifest::parse(br#"{"schema_version":3,"commands":{},"capabilities":{}}"#)?;
-    assert!(SkillManifest::parse(br#"{"schema_version":10}"#).is_err());
+}
+// Claim: agent-context `codex_settings` is `{}`-only from v2 (v1 presence is unknown_field), weights
+// keys are identifiers, and skill requirements enforce mode/commands coupling, files XOR include
+// and the capability grammar; each refusal has an adjacent accepted row.
+#[test]
+fn context_manifest_codex_settings_weights_and_skill_requirements() -> TestResult {
+    let skill = |r: Value| json!({"requires":{"skills":{"helper":r}}});
+    for (extra, expected) in [
+        (json!({"codex_settings":{}}), Ok(())),
+        (json!({"codex_settings":{"model":"x"}}), Err(WireError::InvalidKnobValue)),
+        (json!({"schema_version":1,"codex_settings":{}}), Err(WireError::UnknownField)),
+        (json!({"weights":{"helper":1}}), Ok(())),
+        (json!({"weights":{"bad key":1}}), Err(WireError::InvalidKnobValue)),
+        (skill(json!({"directory":"d","mode":"runtime","commands":["run"]})), Ok(())),
+        (skill(json!({"directory":"d","commands":["run"]})), Err(WireError::InvalidKnobValue)),
+        (skill(json!({"directory":"d","mode":"runtime","commands":[]})), Err(WireError::InvalidKnobValue)),
+        (skill(json!({"directory":"d","files":{"include":["a"]},"include":["b"]})), Err(WireError::InvalidKnobValue)),
+        (skill(json!({"directory":"d","capabilities":{"exec":["git"]}})), Ok(())),
+        (skill(json!({"directory":"d","capabilities":{"exec":["/bin/git"]}})), Err(WireError::InvalidKnobValue)),
+    ] {
+        let mut v = json!({"schema_version":4,"name":"example","version":"1.0.0"});
+        if let (Some(base), Some(extra)) = (v.as_object_mut(), extra.as_object()) {
+            base.extend(extra.clone());
+        }
+        assert_eq!(ContextManifest::parse(&bytes(&v)?).map(drop), expected, "{v}");
+    }
     Ok(())
 }
 fn marker_value(version: u16) -> Value {
@@ -891,8 +962,21 @@ fn two_level_skill_filters_preserve_producer_exclusions() -> TestResult {
             include: vec!["references/**".into()],
             exclude: vec![],
         },
+        withheld: vec![],
     };
     assert_eq!(f.select(&files)?, vec!["SKILL.md", "references/a.md"]);
+    Ok(())
+}
+// Claim: withheld roots and their descendants stay out even when producer and consumer include
+// them; a sibling sharing the prefix and the unwithheld filter (positive control) are selected.
+#[test]
+fn withheld_roots_cannot_be_resurrected_by_includes() -> TestResult {
+    let files = BTreeMap::from([("SKILL.md".into(), skill_file("guide")), ("scripts/run.sh".into(), skill_file("#!/bin/sh\n")), ("scriptsx/a.md".into(), skill_file("a"))]);
+    let include = FileSelection { include: vec!["scripts/**".into(), "scriptsx".into()], exclude: vec![] };
+    let mut f = SkillFilter { producer: include.clone(), consumer: include, withheld: vec![] };
+    assert_eq!(f.select(&files)?, vec!["SKILL.md", "scripts/run.sh", "scriptsx/a.md"]);
+    f.withheld = vec!["scripts".into()];
+    assert_eq!(f.select(&files)?, vec!["SKILL.md", "scriptsx/a.md"]);
     Ok(())
 }
 #[test]
@@ -944,6 +1028,8 @@ fn all_four_skill_guards_emit_stable_diagnostics() -> TestResult {
     ] {
         assert!(issues.iter().any(|i| i.code == code), "{code}");
     }
+    // Inert authors are never coerced into committing `+x`: both script guards only warn.
+    assert!(issues.iter().filter(|i| i.code.starts_with("skill.script_")).all(|i| i.severity == "warn"));
     Ok(())
 }
 #[test]
@@ -1137,6 +1223,14 @@ fn v6_skill_evidence_hash_identity_and_declaration_are_bound() -> TestResult {
     lock.get_mut("members").and_then(Value::as_array_mut).ok_or(WireError::InvalidKnobValue)?.push(json!({"kind":"skill","name":"guide","source":"github.com/example-org/guide","commit":"b".repeat(40),"directory":"skills/guide","weight":0,"required_by":["root"],"overlay":false}));
     set(&mut lock, "/skill_integrity", json!([evidence]))?;
     ContextLock::parse(&bytes(&lock)?)?;
+    // Claim: the optional `allow_exec` provenance bool keeps v6 locks readable; a non-bool is refused.
+    for (flag, readable) in [(json!(true), true), (json!("yes"), false)] {
+        let mut m = manifest.clone();
+        m.as_object_mut().ok_or(WireError::InvalidKnobValue)?.insert("allow_exec".into(), flag);
+        let mut l = lock.clone();
+        set(&mut l, "/skill_integrity", json!([{"manifest":m,"manifest_sha256":format!("sha256:{}",json_ccj::sha256_hex(&bytes(&m)?))}]))?;
+        assert_eq!(ContextLock::parse(&bytes(&l)?).is_ok(), readable);
+    }
     set(
         &mut lock,
         "/skill_integrity/0/manifest/files/0/size",

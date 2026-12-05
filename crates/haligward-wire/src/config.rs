@@ -545,8 +545,9 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
                 }
             }
             "script_interpreters" => {
+                // `node-v1` stays readable so existing v12 configs load; nothing ever runs it.
                 for (k, v) in object(value)? {
-                    if !["node-v1", "python3-v1"].contains(&k.as_str()) {
+                    if !["python3-v1", "sh-v1", "node-v1"].contains(&k.as_str()) {
                         return Err(WireError::UnknownField);
                     }
                     string(v)?;

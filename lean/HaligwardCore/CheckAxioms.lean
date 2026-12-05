@@ -76,6 +76,12 @@ def requiredTheorems : List Name :=
   , ``HaligwardCore.Proofs.begin_staged_publication_requires_admission
   , ``HaligwardCore.Proofs.commit_staged_requires_verified_token
   , ``HaligwardCore.Proofs.publication_requires_admission_and_recovery_idempotent
+  , ``HaligwardCore.Proofs.skill_default_refuses_exec
+  , ``HaligwardCore.Proofs.skill_admission_sound
+  , ``HaligwardCore.Proofs.skill_build_requires_advertisement
+  , ``HaligwardCore.Proofs.skill_capability_undeclared_enforced
+  , ``HaligwardCore.Proofs.skill_exec_bounds
+  , ``HaligwardCore.Proofs.inert_file_mode_sound
   ]
 
 /-- Whether `declName` is owned: its user-facing root is an owned namespace (this also covers

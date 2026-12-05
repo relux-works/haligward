@@ -3,11 +3,7 @@ use anyhow::Context;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::{
-        ffi::OsStringExt,
-        fs::{PermissionsExt, symlink},
-        process::CommandExt,
-    },
+    os::unix::{ffi::OsStringExt, fs::{PermissionsExt, symlink}, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -16,9 +12,7 @@ type Result<T = ()> = anyhow::Result<T>;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 // HAR-02: Cargo supplies the actual artifact path; no target-directory assumptions.
 const BINARY: &str = env!("CARGO_BIN_EXE_haligward");
-struct Fixture {
-    root: PathBuf,
-}
+struct Fixture { root: PathBuf }
 impl Fixture {
     fn new() -> Result<Self> {
         let root = fs::canonicalize(std::env::temp_dir())?.join(format!(
@@ -30,15 +24,9 @@ impl Fixture {
         fs::create_dir(root.join("home"))?;
         Ok(Self { root })
     }
-    fn home(&self) -> PathBuf {
-        self.root.join("home")
-    }
-    fn state(&self) -> PathBuf {
-        self.home().join(".haligward")
-    }
-    fn config(&self) -> PathBuf {
-        self.state().join("config.json")
-    }
+    fn home(&self) -> PathBuf { self.root.join("home") }
+    fn state(&self) -> PathBuf { self.home().join(".haligward") }
+    fn config(&self) -> PathBuf { self.state().join("config.json") }
     fn command(&self) -> Command {
         let mut command = Command::new(BINARY);
         command
@@ -52,16 +40,10 @@ impl Fixture {
             .args(["--format", "json"]);
         command
     }
-    fn run(&self, args: &[&str]) -> Result<Output> {
-        Ok(self.command().args(args).output()?)
-    }
+    fn run(&self, args: &[&str]) -> Result<Output> { Ok(self.command().args(args).output()?) }
     fn ok(&self, args: &[&str]) -> Result<Value> {
         let out = self.run(args)?;
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         Ok(serde_json::from_slice(&out.stdout)?)
     }
     fn refused(&self, args: &[&str], code: &str) -> Result {
@@ -89,11 +71,7 @@ impl Fixture {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env_remove("GIT_CONFIG_COUNT")
             .output()?;
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         Ok(String::from_utf8(out.stdout)?.trim().into())
     }
     fn signed(&self, enabled: &[&str]) -> Result {
@@ -111,12 +89,7 @@ impl Fixture {
         self.git(&["config", "gpg.format", "ssh"])?;
         self.git(&["config", "user.signingkey", utf8(&key)?])?;
         self.git(&["config", "commit.gpgsign", "true"])?;
-        self.git(&[
-            "remote",
-            "add",
-            "origin",
-            "https://example.invalid/team/profile.git",
-        ])?;
+        self.git(&["remote", "add", "origin", "https://example.invalid/team/profile.git"])?;
         fs::write(
             repo.join("agent-context.json"),
             serde_json::to_vec(
@@ -164,10 +137,7 @@ impl Fixture {
             .context("compile JSON")?;
         let mut value: Value = serde_json::from_str(encoded)?;
         change(&mut value)?;
-        script(
-            &path,
-            &script_text.replace(line, &format!("{prefix}{value}' ;;")),
-        )
+        script(&path, &script_text.replace(line, &format!("{prefix}{value}' ;;")))
     }
     fn providers(&self) -> Result {
         let log = self.root.join("provider-log");
@@ -212,9 +182,7 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
-fn utf8(path: &Path) -> Result<&str> {
-    path.to_str().context("non-UTF8 fixture path")
-}
+fn utf8(path: &Path) -> Result<&str> { path.to_str().context("non-UTF8 fixture path") }
 fn set(value: &mut Value, pointer: &str, replacement: Value) -> Result {
     let (parent, key) = pointer.rsplit_once('/').context("JSON pointer")?;
     value
@@ -247,30 +215,15 @@ fn discovery_version_help_alias_and_zero_config_are_read_only() -> Result {
     for flag in ["--version", "-V"] {
         let out = f.run(&[flag])?;
         assert!(out.status.success());
-        assert_eq!(
-            String::from_utf8(out.stdout)?,
-            format!("haligward {}\n", env!("CARGO_PKG_VERSION"))
-        );
+        assert_eq!(String::from_utf8(out.stdout)?, format!("haligward {}\n", env!("CARGO_PKG_VERSION")));
     }
     for flag in ["--help", "-h"] {
         assert!(String::from_utf8(f.run(&[flag])?.stdout)?.contains("profile install"));
     }
-    assert_eq!(
-        f.ok(&["guide"])?.pointer("/config/exists"),
-        Some(&json!(false))
-    );
-    assert!(
-        f.ok(&["schema"])?
-            .get("operations")
-            .and_then(Value::as_array)
-            .is_some_and(|ops| ops.len() > 20)
-    );
+    assert_eq!(f.ok(&["guide"])?.pointer("/config/exists"), Some(&json!(false)));
+    assert!(f.ok(&["schema"])?.get("operations").and_then(Value::as_array).is_some_and(|ops| ops.len() > 20));
     assert_eq!(f.ok(&["q", "status()"])?.get("exists"), Some(&json!(false)));
-    assert!(
-        f.ok(&["runtime", "guide"])?
-            .as_str()
-            .is_some_and(|s| s.contains("Tier routing"))
-    );
+    assert!(f.ok(&["runtime", "guide"])?.as_str().is_some_and(|s| s.contains("Tier routing")));
     let status = f.ok(&["env", "status"])?;
     assert_eq!(status.get("security_posture"), Some(&json!("permissive")));
     assert_eq!(status.get("require_source_signers"), Some(&json!(false)));
@@ -280,15 +233,7 @@ fn discovery_version_help_alias_and_zero_config_are_read_only() -> Result {
     assert!(alias.output()?.status.success());
     let alias_path = f.root.join("curator");
     symlink(BINARY, &alias_path)?;
-    assert!(
-        Command::new(alias_path)
-            .arg("--home")
-            .arg(f.home())
-            .arg("-V")
-            .output()?
-            .status
-            .success()
-    );
+    assert!(Command::new(alias_path).arg("--home").arg(f.home()).arg("-V").output()?.status.success());
     assert!(!f.state().exists());
     Ok(())
 }
@@ -297,59 +242,30 @@ fn discovery_version_help_alias_and_zero_config_are_read_only() -> Result {
 fn agent_mutation_dry_run_apply_and_transactional_refusal() -> Result {
     let f = Fixture::new()?;
     let dsl = "set_env(knob=overlays_allowed,value=true)";
-    assert_eq!(
-        f.ok(&["--dry-run", "m", dsl])?.get("dry_run"),
-        Some(&json!(true))
-    );
+    assert_eq!(f.ok(&["--dry-run", "m", dsl])?.get("dry_run"), Some(&json!(true)));
     assert!(!f.state().exists());
     f.ok(&["m", dsl])?;
-    assert_eq!(
-        f.ok(&["q", "env(knob=overlays_allowed)"])?.get("value"),
-        Some(&json!(true))
-    );
+    assert_eq!(f.ok(&["q", "env(knob=overlays_allowed)"])?.get("value"), Some(&json!(true)));
     let before = fs::read(f.config())?;
     for dry in [
-        vec![
-            "--dry-run",
-            "m",
-            "set_env(knob=overlays_allowed,value=\"banana\")",
-        ],
+        vec!["--dry-run", "m", "set_env(knob=overlays_allowed,value=\"banana\")"],
         vec!["m", "set_env(knob=overlays_allowed,value=\"banana\")"],
     ] {
         f.refused(&dry, "invalid_knob_value")?;
     }
-    f.refused(
-        &["m", "unset_env(knob=overlays_allowed)"],
-        "confirmation_required",
-    )?;
+    f.refused(&["m", "unset_env(knob=overlays_allowed)"], "confirmation_required")?;
     assert_eq!(fs::read(f.config())?, before);
     f.ok(&["--confirm", "m", "unset_env(knob=overlays_allowed)"])?;
-    assert_eq!(
-        f.ok(&["q", "env_configured(knob=overlays_allowed)"])?
-            .get("observation"),
-        Some(&json!("absent"))
-    );
+    assert_eq!(f.ok(&["q", "env_configured(knob=overlays_allowed)"])?.get("observation"), Some(&json!("absent")));
     Ok(())
 }
 // Claim: registry and environment config share typed engine.
 #[test]
 fn registry_and_environment_config_share_typed_engine() -> Result {
     let f = Fixture::new()?;
-    f.ok(&[
-        "--confirm",
-        "env",
-        "config",
-        "set",
-        "source_signers.example.invalid/team/profile",
-        "[]",
-    ])?;
+    f.ok(&["--confirm", "env", "config", "set", "source_signers.example.invalid/team/profile", "[]"])?;
     assert_eq!(
-        f.ok(&[
-            "env",
-            "config",
-            "get",
-            "source_signers.example.invalid/team/profile"
-        ])?
+        f.ok(&["env", "config", "get", "source_signers.example.invalid/team/profile"])?
         .get("value"),
         Some(&json!([]))
     );
@@ -359,43 +275,18 @@ fn registry_and_environment_config_share_typed_engine() -> Result {
         ("codex", "codex_cli"),
         ("kimi", "kimi_code"),
     ] {
-        f.ok(&[
-            "runtime",
-            "set",
-            alias,
-            "--enabled",
-            "true",
-            "--binary",
-            "example-runtime",
-            "--notes",
-            "2024",
-        ])?;
-        assert_eq!(
-            f.ok(&["runtime", "list"])?
-                .get(canonical)
-                .and_then(|v| v.get("notes")),
-            Some(&json!("2024"))
-        );
+        f.ok(&["runtime", "set", alias, "--enabled", "true", "--binary", "example-runtime", "--notes", "2024"])?;
+        assert_eq!(f.ok(&["runtime", "list"])?.get(canonical).and_then(|v| v.get("notes")), Some(&json!("2024")));
         f.ok(&["runtime", "disable", alias])?;
         f.ok(&["runtime", "enable", alias])?;
         f.refused(&["runtime", "unset", alias], "confirmation_required")?;
         f.ok(&["--confirm", "runtime", "unset", alias])?;
     }
     f.providers()?;
-    assert_eq!(
-        f.ok(&["provider", "check", "runtime_provider"])?
-            .get("provider"),
-        Some(&json!("figantheon"))
-    );
+    assert_eq!(f.ok(&["provider", "check", "runtime_provider"])?.get("provider"), Some(&json!("figantheon")));
     assert!(f.ok(&["provider", "list"])?.get("session_host").is_some());
     f.ok(&["--confirm", "provider", "unset", "runtime_provider"])?;
-    f.ok(&[
-        "--confirm",
-        "env",
-        "config",
-        "unset",
-        "source_signers.example.invalid/team/profile",
-    ])?;
+    f.ok(&["--confirm", "env", "config", "unset", "source_signers.example.invalid/team/profile"])?;
     Ok(())
 }
 // Claim: signed profile install list use compose graph status and drift.
@@ -407,30 +298,14 @@ fn signed_profile_install_list_use_compose_graph_status_and_drift() -> Result {
     f.install()?;
     assert_eq!(f.ok(&["profile", "list"])?, json!(["starter"]));
     for harness in ALL {
-        assert!(
-            f.state()
-                .join("environments/starter")
-                .join(harness)
-                .join(".agent-environment.json")
-                .is_file()
-        );
+        assert!(f.state().join("environments/starter").join(harness).join(".agent-environment.json").is_file());
     }
     f.ok(&["profile", "use", "starter"])?;
     let composed = f.ok(&["profile", "compose"])?;
-    assert!(
-        composed
-            .as_str()
-            .is_some_and(|s| s.contains("Trusted root chapter."))
-    );
-    assert_eq!(
-        f.ok(&["profile", "graph"])?.pointer("/scope/profile"),
-        Some(&json!("starter"))
-    );
+    assert!(composed.as_str().is_some_and(|s| s.contains("Trusted root chapter.")));
+    assert_eq!(f.ok(&["profile", "graph"])?.pointer("/scope/profile"), Some(&json!("starter")));
     let status = f.ok(&["profile", "status"])?;
-    assert_eq!(
-        status.get("homes").and_then(Value::as_array).map(Vec::len),
-        Some(4)
-    );
+    assert_eq!(status.get("homes").and_then(Value::as_array).map(Vec::len), Some(4));
     assert!(
         status
             .get("homes")
@@ -442,10 +317,7 @@ fn signed_profile_install_list_use_compose_graph_status_and_drift() -> Result {
     assert_eq!(status.get("security_posture"), Some(&json!("hardened")));
     let resolved = f.ok(&["env", "resolve", "--harness", "codex"])?;
     assert_eq!(resolved.get("home"), resolved.pointer("/env/CODEX_HOME"));
-    fs::write(
-        f.state().join("environments/starter/codex_cli/AGENTS.md"),
-        "tampered",
-    )?;
+    fs::write(f.state().join("environments/starter/codex_cli/AGENTS.md"), "tampered")?;
     assert!(
         f.ok(&["env", "status"])?
             .get("homes")
@@ -458,11 +330,7 @@ fn signed_profile_install_list_use_compose_graph_status_and_drift() -> Result {
                 })
             })
     );
-    assert!(
-        !f.run(&["env", "resolve", "--harness", "codex"])?
-            .status
-            .success()
-    );
+    assert!(!f.run(&["env", "resolve", "--harness", "codex"])?.status.success());
     Ok(())
 }
 // Claim: disabled homes are never touched and unknown harnesses refuse.
@@ -483,21 +351,8 @@ fn disabled_homes_are_never_touched_and_unknown_harnesses_refuse() -> Result {
             .map(Vec::len),
         Some(1)
     );
-    f.refused(
-        &[
-            "env",
-            "resolve",
-            "--profile",
-            "starter",
-            "--harness",
-            "claude",
-        ],
-        "harness_disabled",
-    )?;
-    f.refused(
-        &["run", "pi", "--profile", "starter"],
-        "unsupported_harness",
-    )?;
+    f.refused(&["env", "resolve", "--profile", "starter", "--harness", "claude"], "harness_disabled")?;
+    f.refused(&["run", "pi", "--profile", "starter"], "unsupported_harness")?;
     Ok(())
 }
 // Claim: signed profile sync revision replace subdir and preview.
@@ -506,37 +361,20 @@ fn signed_profile_sync_revision_replace_subdir_and_preview() -> Result {
     let f = Fixture::new()?;
     f.signed(&["codex_cli"])?;
     let repo = f.root.join("repo");
-    let args = [
-        "--dry-run",
-        "profile",
-        "install",
-        utf8(&repo)?,
-        "--name",
-        "starter",
-        "--ref",
-        "refs/heads/main",
-    ];
+    let args = ["--dry-run", "profile", "install", utf8(&repo)?, "--name", "starter", "--ref", "refs/heads/main"];
     let before = fs::read(f.config())?;
     assert_eq!(f.ok(&args)?.get("dry_run"), Some(&json!(true)));
     assert!(!f.state().join("profiles").exists());
     assert!(!f.state().join("repos").exists());
     assert_eq!(fs::read(f.config())?, before);
     f.install()?;
-    assert!(
-        !f.run(&["profile", "install", utf8(&repo)?, "--name", "starter"])?
-            .status
-            .success()
-    );
+    assert!(!f.run(&["profile", "install", utf8(&repo)?, "--name", "starter"])?.status.success());
     fs::write(repo.join("ROOT.md"), "Second chapter.\n")?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "update"])?;
     let rev = f.git(&["rev-parse", "HEAD"])?;
     f.ok(&["profile", "sync", "starter", "--ref", &rev])?;
-    assert!(
-        f.ok(&["profile", "compose", "starter"])?
-            .as_str()
-            .is_some_and(|s| s.contains("Second chapter."))
-    );
+    assert!(f.ok(&["profile", "compose", "starter"])?.as_str().is_some_and(|s| s.contains("Second chapter.")));
     f.ok(&[
         "profile",
         "install",
@@ -556,17 +394,7 @@ fn signed_profile_sync_revision_replace_subdir_and_preview() -> Result {
     )?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "nested"])?;
-    f.ok(&[
-        "profile",
-        "install",
-        utf8(&repo)?,
-        "--name",
-        "nested",
-        "--subdir",
-        "nested",
-        "--ref",
-        "refs/heads/main",
-    ])?;
+    f.ok(&["profile", "install", utf8(&repo)?, "--name", "nested", "--subdir", "nested", "--ref", "refs/heads/main"])?;
     f.refused(&["profile", "remove", "nested"], "confirmation_required")?;
     f.ok(&["--confirm", "--dry-run", "profile", "remove", "nested"])?;
     assert!(f.state().join("profiles/nested").exists());
@@ -585,16 +413,7 @@ fn source_policy_and_signature_fail_closed_before_publication() -> Result {
         .context("config object")?
         .insert("allowed_sources".into(), json!([]));
     f.write_config(config.clone())?;
-    f.refused(
-        &[
-            "profile",
-            "install",
-            utf8(&f.root.join("repo"))?,
-            "--name",
-            "starter",
-        ],
-        "source_not_allowed",
-    )?;
+    f.refused(&["profile", "install", utf8(&f.root.join("repo"))?, "--name", "starter"], "source_not_allowed")?;
     assert!(!f.state().join("repos").exists());
     config
         .as_object_mut()
@@ -606,54 +425,22 @@ fn source_policy_and_signature_fail_closed_before_publication() -> Result {
         .context("signers")?
         .clear();
     f.write_config(config)?;
-    f.refused(
-        &[
-            "profile",
-            "install",
-            utf8(&f.root.join("repo"))?,
-            "--name",
-            "starter",
-        ],
-        "source_signers_missing",
-    )?;
+    f.refused(&["profile", "install", utf8(&f.root.join("repo"))?, "--name", "starter"], "source_signers_missing")?;
     assert!(!f.state().join("profiles").exists());
     f.refused(
-        &[
-            "--dry-run",
-            "profile",
-            "install",
-            utf8(&f.root.join("repo"))?,
-            "--name",
-            "starter",
-        ],
+        &["--dry-run", "profile", "install", utf8(&f.root.join("repo"))?, "--name", "starter"],
         "source_signers_missing",
     )?;
     let g = Fixture::new()?;
     g.signed(&["codex_cli"])?;
-    g.git(&[
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--allow-empty",
-        "-q",
-        "-m",
-        "unsigned",
-    ])?;
-    assert!(
-        !g.run(&[
-            "profile",
-            "install",
-            utf8(&g.root.join("repo"))?,
-            "--name",
-            "starter"
-        ])?
-        .status
-        .success()
-    );
+    g.git(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", "unsigned"])?;
+    assert!(!g.run(&["profile", "install", utf8(&g.root.join("repo"))?, "--name", "starter"])?.status.success());
     assert!(!g.state().join("profiles").exists());
     Ok(())
 }
-// Claim: skill inert quick validate and all four security guards.
+// Claim: skill check runs quick-validate and all four guards; inert scripts without shebang or +x are
+// warnings (HW-SKILL-003); a declared script command is reported in `commands` and withheld from the
+// guards (HW-SKILL-002/004); a malformed command or a missing declared script is refused.
 #[test]
 fn skill_inert_quick_validate_and_all_four_security_guards() -> Result {
     let f = Fixture::new()?;
@@ -668,19 +455,11 @@ fn skill_inert_quick_validate_and_all_four_security_guards() -> Result {
         result
             .get("issues")
             .and_then(Value::as_array)
-            .is_some_and(|a| a
-                .iter()
-                .any(|v| v.get("code") == Some(&json!("skill.broken_relative_reference"))))
+            .is_some_and(|a| a.iter().any(|v| v.get("code") == Some(&json!("skill.broken_relative_reference"))))
     );
     for (text, code) in [
-        (
-            format!("{markdown}{}", "x".repeat(24577)),
-            "skill.skill_md_size_exceeded",
-        ),
-        (
-            format!("{markdown}\u{202e}"),
-            "skill.hidden_unicode_injection",
-        ),
+        (format!("{markdown}{}", "x".repeat(24577)), "skill.skill_md_size_exceeded"),
+        (format!("{markdown}\u{202e}"), "skill.hidden_unicode_injection"),
     ] {
         fs::write(skill.join("SKILL.md"), text)?;
         let out = f.run(&["skill", "check", utf8(&skill)?])?;
@@ -692,47 +471,39 @@ fn skill_inert_quick_validate_and_all_four_security_guards() -> Result {
                 .is_some_and(|a| a.iter().any(|v| v.get("code") == Some(&json!(code))))
         );
     }
-    fs::write(
-        skill.join("SKILL.md"),
-        format!("{markdown}sk-proj-{}", "a".repeat(32)),
-    )?;
+    fs::write(skill.join("SKILL.md"), format!("{markdown}sk-proj-{}", "a".repeat(32)))?;
     let out = f.run(&["skill", "check", utf8(&skill)?])?;
     assert!(!out.status.success());
     assert!(
         serde_json::from_slice::<Value>(&out.stdout)?
             .get("issues")
             .and_then(Value::as_array)
-            .is_some_and(|a| a
-                .iter()
-                .any(|v| v.get("code") == Some(&json!("skill.secret_detected"))))
+            .is_some_and(|a| a.iter().any(|v| v.get("code") == Some(&json!("skill.secret_detected"))))
     );
     fs::write(skill.join("SKILL.md"), markdown)?;
     fs::create_dir(skill.join("scripts"))?;
     fs::write(skill.join("scripts/helper.sh"), "echo inert")?;
-    let out = f.run(&["skill", "check", utf8(&skill)?])?;
-    assert!(!out.status.success());
-    let result: Value = serde_json::from_slice(&out.stdout)?;
-    for code in [
-        "skill.script_missing_shebang",
-        "skill.script_not_executable",
-    ] {
-        assert!(
-            result
-                .get("issues")
-                .and_then(Value::as_array)
-                .is_some_and(|a| a.iter().any(|v| v.get("code") == Some(&json!(code))))
-        );
+    let issues = |r: &Value| r.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
+    let result = f.ok(&["skill", "check", utf8(&skill)?])?;
+    for code in ["skill.script_missing_shebang", "skill.script_not_executable"] {
+        assert!(issues(&result).iter().any(|v| v.get("code") == Some(&json!(code)) && v.get("severity") == Some(&json!("warn"))));
     }
+    fs::write(
+        skill.join("agent-skill.json"),
+        r#"{"schema_version":8,"name":"helper","capabilities":{},"commands":{"run":{"type":"script","unix_path":"scripts/helper.sh","execution_policy":"script-worker-v1","interpreter":"sh-v1"}}}"#,
+    )?;
+    let result = f.ok(&["skill", "check", utf8(&skill)?])?;
+    let diag = json!([{"skill":"helper","command":"run","kind":"script","driver":"script-worker-v1","interpreter":"sh-v1","status":"external_path_expected"}]);
+    assert_eq!(result.get("commands"), Some(&diag));
+    assert!(issues(&result).iter().all(|v| v.get("path") != Some(&json!("scripts/helper.sh"))));
+    fs::remove_dir_all(skill.join("scripts"))?;
+    f.refused(&["skill", "check", utf8(&skill)?], "invalid_knob_value")?;
     fs::write(
         skill.join("agent-skill.json"),
         r#"{"schema_version":1,"name":"helper","commands":{"bad":{"run":"echo refused"}}}"#,
     )?;
-    f.refused(
-        &["skill", "check", utf8(&skill)?],
-        "unsupported_executable_skill",
-    )?;
+    f.refused(&["skill", "check", utf8(&skill)?], "invalid_knob_value")?;
     fs::remove_file(skill.join("agent-skill.json"))?;
-    fs::remove_dir_all(skill.join("scripts"))?;
     fs::write(skill.join("SKILL.md"), "missing frontmatter")?;
     assert!(!f.run(&["skill", "check", utf8(&skill)?])?.status.success());
     symlink(f.root.join("absent"), skill.join("link"))?;
@@ -767,40 +538,22 @@ fn provider_run_compiles_and_executes_with_secret_free_environment() -> Result {
     ])?;
     assert_eq!(plan.get("system"), Some(&json!("codex_cli")));
     assert!(!f.root.join("child-log").exists());
-    let request: Value = serde_json::from_slice(&fs::read(
-        f.root.join("provider-log/request-launch-compile"),
-    )?)?;
-    assert_eq!(
-        request.pointer("/spec/model"),
-        Some(&json!("fixture-model"))
-    );
+    let request: Value = serde_json::from_slice(&fs::read(f.root.join("provider-log/request-launch-compile"))?)?;
+    assert_eq!(request.pointer("/spec/model"), Some(&json!("fixture-model")));
     assert_eq!(request.pointer("/spec/effort"), Some(&json!("high")));
-    assert_eq!(
-        request.get("native_args"),
-        Some(&json!(["--format", "native", "--dry-run", "--help"]))
-    );
+    assert_eq!(request.get("native_args"), Some(&json!(["--format", "native", "--dry-run", "--help"])));
     assert_eq!(request.get("work_dir"), Some(&json!(workspace)));
     assert_eq!(
         request.get("env"),
-        Some(&json!([format!(
-            "CODEX_HOME={}",
-            f.state().join("environments/starter/codex_cli").display()
-        )]))
+        Some(&json!([format!("CODEX_HOME={}", f.state().join("environments/starter/codex_cli").display())]))
     );
     let out = f
         .command()
         .env("AMBIENT_SECRET", "must-not-propagate")
         .args(["run", "codex", "--seat", "desk"])
         .output()?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        fs::read_to_string(f.root.join("child-log"))?,
-        "admitted:compiled\n"
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(fs::read_to_string(f.root.join("child-log"))?, "admitted:compiled\n");
     let launch = f.state().join("sanctuary/sessions/desk/launch.json");
     assert_eq!(fs::metadata(&launch)?.permissions().mode() & 0o777, 0o600);
     let spec: Value = serde_json::from_slice(&fs::read(launch)?)?;
@@ -824,22 +577,10 @@ fn up_uses_seat_store_launch_specs_and_doctor_checks_both_providers() -> Result 
     assert_eq!(input.pointer("/launch_specs/0/seat"), Some(&json!("desk")));
     f.ok(&["--dry-run", "up", "--all"])?;
     let input: Value = serde_json::from_slice(&fs::read(f.root.join("provider-log/session-up"))?)?;
-    assert_eq!(
-        input
-            .get("launch_specs")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(2)
-    );
+    assert_eq!(input.get("launch_specs").and_then(Value::as_array).map(Vec::len), Some(2));
     let report = f.ok(&["doctor", "--harness", "codex", "--strict"])?;
-    assert_eq!(
-        report.pointer("/runtime_provider/healthy"),
-        Some(&json!(true))
-    );
-    assert_eq!(
-        report.pointer("/session_host/provider"),
-        Some(&json!("figantuary"))
-    );
+    assert_eq!(report.pointer("/runtime_provider/healthy"), Some(&json!(true)));
+    assert_eq!(report.pointer("/session_host/provider"), Some(&json!("figantuary")));
     let args = fs::read_to_string(f.root.join("provider-log/runtime-args"))?;
     assert!(args.contains("drift\n--harness\ncodex_cli\n--strict"));
     let session_args = fs::read_to_string(f.root.join("provider-log/session-args"))?;
@@ -887,15 +628,7 @@ fn malformed_arguments_config_and_unsupported_harnesses_never_mutate() -> Result
     let f = Fixture::new()?;
     for args in [
         vec!["--format", "yaml", "guide"],
-        vec![
-            "runtime",
-            "set",
-            "codex",
-            "--enabled",
-            "true",
-            "--enabled",
-            "false",
-        ],
+        vec!["runtime", "set", "codex", "--enabled", "true", "--enabled", "false"],
         vec!["run", "codex", "--profile"],
         vec!["schema", "extra"],
     ] {
@@ -905,37 +638,17 @@ fn malformed_arguments_config_and_unsupported_harnesses_never_mutate() -> Result
     f.refused(&["runtime", "enable", "pi"], "unsupported_harness")?;
     assert!(!f.config().exists());
     let custom = f.root.join("custom.json");
-    f.ok(&[
-        "--config",
-        utf8(&custom)?,
-        "env",
-        "config",
-        "set",
-        "overlays_allowed",
-        "true",
-    ])?;
+    f.ok(&["--config", utf8(&custom)?, "env", "config", "set", "overlays_allowed", "true"])?;
     assert!(custom.exists());
     assert!(!f.config().exists());
     let before = fs::read(&custom)?;
     f.refused(
-        &[
-            "--config",
-            utf8(&custom)?,
-            "--dry-run",
-            "env",
-            "config",
-            "set",
-            "overlays_allowed",
-            "banana",
-        ],
+        &["--config", utf8(&custom)?, "--dry-run", "env", "config", "set", "overlays_allowed", "banana"],
         "invalid_json",
     )?;
     assert_eq!(fs::read(&custom)?, before);
     fs::write(&custom, "{malformed")?;
-    f.refused(
-        &["--config", utf8(&custom)?, "q", "status()"],
-        "invalid_json",
-    )?;
+    f.refused(&["--config", utf8(&custom)?, "q", "status()"], "invalid_json")?;
     Ok(())
 }
 
@@ -960,25 +673,16 @@ fn doctor_reports_provider_failure_strict_warnings_and_human_output() -> Result 
     assert!(String::from_utf8(out.stdout)?.contains("Runtime drift: healthy"));
     let runtime = f.root.join("figantheon");
     let original = fs::read_to_string(&runtime)?;
-    script(
-        &runtime,
-        &original.replace("\"warn_count\":0", "\"warn_count\":1"),
-    )?;
+    script(&runtime, &original.replace("\"warn_count\":0", "\"warn_count\":1"))?;
     f.ok(&["doctor"])?;
     let out = f.run(&["doctor", "--strict"])?;
     assert!(!out.status.success());
-    assert_eq!(
-        serde_json::from_slice::<Value>(&out.stdout)?.pointer("/runtime_provider/warn_count"),
-        Some(&json!(1))
-    );
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?.pointer("/runtime_provider/warn_count"), Some(&json!(1)));
     script(&runtime, "#!/bin/sh\nexit 9\n")?;
     let out = f.run(&["doctor"])?;
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(
-        report.pointer("/runtime_provider/error/code"),
-        Some(&json!("provider_exec_failed"))
-    );
+    assert_eq!(report.pointer("/runtime_provider/error/code"), Some(&json!("provider_exec_failed")));
     assert_eq!(report.pointer("/session_host/ok"), Some(&json!(true)));
     Ok(())
 }
@@ -997,10 +701,7 @@ fn disabled_providers_and_invalid_launch_selectors_refuse_without_execution() ->
         "--enabled",
         "false",
     ])?;
-    f.refused(
-        &["provider", "check", "runtime_provider"],
-        "provider_disabled",
-    )?;
+    f.refused(&["provider", "check", "runtime_provider"], "provider_disabled")?;
     assert!(!f.root.join("provider-log/runtime-args").exists());
     f.ok(&["runtime", "enable", "codex"])?;
     for flags in [
@@ -1034,39 +735,20 @@ fn legacy_environment_only_fallback_and_tier_precedence() -> Result {
     fs::remove_dir_all(legacy.join("profiles"))?;
     let before = tree_snapshot(&legacy)?;
     assert_eq!(f.ok(&["profile", "list"])?, json!(["starter"]));
-    assert_eq!(
-        f.ok(&["env", "status"])?.get("current_profile"),
-        Some(&json!("starter"))
-    );
-    assert_eq!(
-        f.ok(&["profile", "status", "starter"])?
-            .get("homes")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(1)
-    );
-    assert_eq!(
-        f.ok(&["env", "resolve"])?.get("home"),
-        Some(&json!(legacy.join("environments/starter/codex_cli")))
-    );
+    assert_eq!(f.ok(&["env", "status"])?.get("current_profile"), Some(&json!("starter")));
+    assert_eq!(f.ok(&["profile", "status", "starter"])?.get("homes").and_then(Value::as_array).map(Vec::len), Some(1));
+    assert_eq!(f.ok(&["env", "resolve"])?.get("home"), Some(&json!(legacy.join("environments/starter/codex_cli"))));
     assert_eq!(tree_snapshot(&legacy)?, before);
     assert!(!f.state().exists());
     fs::create_dir_all(f.state().join("environments/starter"))?;
     fs::create_dir_all(f.home().join(".curator/environments/older"))?;
     assert_eq!(f.ok(&["profile", "list"])?, json!(["older", "starter"]));
-    assert!(
-        !f.run(&["env", "resolve", "--harness", "codex"])?
-            .status
-            .success()
-    );
+    assert!(!f.run(&["env", "resolve", "--harness", "codex"])?.status.success());
     let before_envs = tree_snapshot(&legacy.join("environments"))?;
     f.ok(&["runtime", "set", "codex", "--notes", "write-primary"])?;
     assert!(!f.config().exists());
     let updated: Value = serde_json::from_slice(&fs::read(legacy.join("config.json"))?)?;
-    assert_eq!(
-        updated.pointer("/runtimes/codex_cli/notes"),
-        Some(&json!("write-primary"))
-    );
+    assert_eq!(updated.pointer("/runtimes/codex_cli/notes"), Some(&json!("write-primary")));
     assert_eq!(tree_snapshot(&legacy.join("environments"))?, before_envs);
     Ok(())
 }
@@ -1089,19 +771,9 @@ fn curator_profiles_are_readable_and_mutations_stay_primary() -> Result {
     fs::rename(f.state(), &legacy)?;
     let before = tree_snapshot(&legacy)?;
     assert_eq!(f.ok(&["profile", "list"])?, json!(["starter"]));
-    assert_eq!(
-        f.ok(&["profile", "status"])?.get("name"),
-        Some(&json!("starter"))
-    );
-    assert!(
-        f.ok(&["profile", "compose"])?
-            .as_str()
-            .is_some_and(|s| s.contains("Trusted root chapter."))
-    );
-    assert_eq!(
-        f.ok(&["profile", "graph"])?.pointer("/scope/profile"),
-        Some(&json!("starter"))
-    );
+    assert_eq!(f.ok(&["profile", "status"])?.get("name"), Some(&json!("starter")));
+    assert!(f.ok(&["profile", "compose"])?.as_str().is_some_and(|s| s.contains("Trusted root chapter.")));
+    assert_eq!(f.ok(&["profile", "graph"])?.pointer("/scope/profile"), Some(&json!("starter")));
     assert!(!f.state().exists());
     f.ok(&["profile", "sync"])?;
     assert_eq!(tree_snapshot(&legacy)?, before);
@@ -1112,10 +784,7 @@ fn curator_profiles_are_readable_and_mutations_stay_primary() -> Result {
     f.ok(&["profile", "use", "starter"])?;
     assert!(!f.config().exists());
     let updated: Value = serde_json::from_slice(&fs::read(legacy.join("config.json"))?)?;
-    assert_eq!(
-        updated.pointer("/environments/current_profile"),
-        Some(&json!("starter"))
-    );
+    assert_eq!(updated.pointer("/environments/current_profile"), Some(&json!("starter")));
     assert_eq!(fs::read(f.state().join("current"))?, b"starter\n");
     let repo = f.root.join("repo");
     fs::create_dir(repo.join("side"))?;
@@ -1125,17 +794,7 @@ fn curator_profiles_are_readable_and_mutations_stay_primary() -> Result {
     )?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "side profile"])?;
-    f.ok(&[
-        "profile",
-        "install",
-        utf8(&repo)?,
-        "--name",
-        "side",
-        "--subdir",
-        "side",
-        "--ref",
-        "refs/heads/main",
-    ])?;
+    f.ok(&["profile", "install", utf8(&repo)?, "--name", "side", "--subdir", "side", "--ref", "refs/heads/main"])?;
     f.ok(&["profile", "remove", "side", "--confirm"])?;
     assert!(!f.state().join("profiles/side").exists());
     assert!(!f.home().join(".archon").exists());
@@ -1171,11 +830,7 @@ fn local_origin_spoof_is_refused_and_relative_sync_is_stable() -> Result {
     let f = Fixture::new()?;
     f.signed(&["codex_cli"])?;
     let mut config: Value = serde_json::from_slice(&fs::read(f.config())?)?;
-    set(
-        &mut config,
-        "/allowed_sources",
-        json!(["example.invalid/team"]),
-    )?;
+    set(&mut config, "/allowed_sources", json!(["example.invalid/team"]))?;
     f.write_config(config.clone())?;
     let out = f
         .command()
@@ -1183,13 +838,7 @@ fn local_origin_spoof_is_refused_and_relative_sync_is_stable() -> Result {
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "remote.origin.url")
         .env("GIT_CONFIG_VALUE_0", "https://example.invalid/team/profile")
-        .args([
-            "profile",
-            "install",
-            utf8(&f.root.join("repo"))?,
-            "--name",
-            "starter",
-        ])
+        .args(["profile", "install", utf8(&f.root.join("repo"))?, "--name", "starter"])
         .output()?;
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stderr)?.pointer("/error/code"),
@@ -1203,77 +852,36 @@ fn local_origin_spoof_is_refused_and_relative_sync_is_stable() -> Result {
         .current_dir(&f.root)
         .env("GIT_DIR", f.root.join("absent"))
         .env("GIT_CONFIG_PARAMETERS", "invalid")
-        .args([
-            "profile",
-            "install",
-            "./repo",
-            "--name",
-            "starter",
-            "--ref",
-            "refs/heads/main",
-        ])
+        .args(["profile", "install", "./repo", "--name", "starter", "--ref", "refs/heads/main"])
         .output()?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let metadata: Value =
         serde_json::from_slice(&fs::read(f.state().join("profiles/starter/metadata.json"))?)?;
-    assert_eq!(
-        metadata.get("source"),
-        Some(&json!(fs::canonicalize(f.root.join("repo"))?))
-    );
-    assert_eq!(
-        metadata.get("source_id"),
-        Some(&json!(local_id(&f.root.join("repo"))?))
-    );
+    assert_eq!(metadata.get("source"), Some(&json!(fs::canonicalize(f.root.join("repo"))?)));
+    assert_eq!(metadata.get("source_id"), Some(&json!(local_id(&f.root.join("repo"))?)));
     let network = haligward_wire::ident::SourceId::parse("example.invalid/team/profile")?;
-    assert!(
-        !f.state()
-            .join("repos")
-            .join(haligward_wire::ident::repo_cache_key(&network))
-            .exists()
-    );
+    assert!(!f.state().join("repos").join(haligward_wire::ident::repo_cache_key(&network)).exists());
     let out = f
         .command()
         .current_dir("/")
         .args(["profile", "sync", "starter"])
         .output()?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     Ok(())
 }
 
-// Claim: every present manifest is checked, including an executable legacy manifest beside a benign one.
+// Claim: every present declaration is parsed (a malformed csk-skill.json beside a valid agent-skill.json
+// is refused with its own code), two valid declarations are ambiguous, and package symlinks are refused.
 #[test]
 fn dual_manifests_and_package_symlinks_are_refused() -> Result {
     let f = Fixture::new()?;
     let skill = f.root.join("skill");
     fs::create_dir(&skill)?;
-    fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: helper\ndescription: Inert helper\n---\n",
-    )?;
-    fs::write(
-        skill.join("agent-skill.json"),
-        r#"{"schema_version":1,"name":"helper"}"#,
-    )?;
-    fs::write(
-        skill.join("csk-skill.json"),
-        r#"{"schema_version":1,"name":"helper","commands":{"b":{"run":"x"}}}"#,
-    )?;
-    f.refused(
-        &["skill", "check", utf8(&skill)?],
-        "unsupported_executable_skill",
-    )?;
-    fs::write(
-        skill.join("csk-skill.json"),
-        r#"{"schema_version":1,"name":"helper"}"#,
-    )?;
+    fs::write(skill.join("SKILL.md"), "---\nname: helper\ndescription: Inert helper\n---\n")?;
+    fs::write(skill.join("agent-skill.json"), r#"{"schema_version":1,"name":"helper"}"#)?;
+    fs::write(skill.join("csk-skill.json"), r#"{"schema_version":2,"name":"helper","bogus":true}"#)?;
+    f.refused(&["skill", "check", utf8(&skill)?], "unknown_field")?;
+    fs::write(skill.join("csk-skill.json"), r#"{"schema_version":1,"name":"helper"}"#)?;
     f.refused(&["skill", "check", utf8(&skill)?], "invalid_knob_value")?;
     fs::remove_file(skill.join("csk-skill.json"))?;
     f.ok(&["skill", "check", utf8(&skill)?])?;
@@ -1289,30 +897,19 @@ fn dual_manifests_and_package_symlinks_are_refused() -> Result {
 #[test]
 fn skill_check_accepts_noncanonical_tmp_ancestors() -> Result {
     let f = Fixture::new()?;
-    let name = format!(
-        "haligward-skill-alias-{}-{}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    );
+    let name = format!("haligward-skill-alias-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
     let root = Path::new("/tmp").join(name);
     fs::create_dir(&root)?;
     // Fixture owns this path for cleanup even when a later assertion fails.
     let cleanup = Fixture { root: root.clone() };
-    fs::write(
-        root.join("SKILL.md"),
-        "---\nname: helper\ndescription: Inert helper\n---\n",
-    )?;
+    fs::write(root.join("SKILL.md"), "---\nname: helper\ndescription: Inert helper\n---\n")?;
     f.ok(&["skill", "check", utf8(&root)?])?;
     let out = f
         .command()
         .current_dir(&root)
         .args(["skill", "check", "."])
         .output()?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     drop(cleanup);
     Ok(())
 }
@@ -1325,18 +922,10 @@ fn launch_environment_is_allowlisted_and_managed_home_wins() -> Result {
     f.providers()?;
     f.install()?;
     let mut config: Value = serde_json::from_slice(&fs::read(f.config())?)?;
-    set(
-        &mut config,
-        "/environments/passable_env_names",
-        json!(["EXPLICIT_VALUE"]),
-    )?;
+    set(&mut config, "/environments/passable_env_names", json!(["EXPLICIT_VALUE"]))?;
     f.write_config(config)?;
     f.compile_response(|result| {
-        set(
-            result,
-            "/env",
-            json!(["MANAGED_FLAG=admitted", "CODEX_HOME=/untrusted"]),
-        )?;
+        set(result, "/env", json!(["MANAGED_FLAG=admitted", "CODEX_HOME=/untrusted"]))?;
         set(result, "/env_overlay/CODEX_HOME", json!("/also-untrusted"))?;
         Ok(())
     })?;
@@ -1349,11 +938,7 @@ fn launch_environment_is_allowlisted_and_managed_home_wins() -> Result {
         .env("TMPDIR", &f.root)
         .args(["run", "codex", "--profile", "starter"])
         .output()?;
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let env = fs::read_to_string(f.root.join("child-log.env"))?;
     for binding in [
         format!("HOME={}", f.home().display()),
@@ -1361,10 +946,7 @@ fn launch_environment_is_allowlisted_and_managed_home_wins() -> Result {
         "USER=fixture".into(),
         "LOGNAME=fixture".into(),
         format!("TMPDIR={}", f.root.display()),
-        format!(
-            "CODEX_HOME={}",
-            f.state().join("environments/starter/codex_cli").display()
-        ),
+        format!("CODEX_HOME={}", f.state().join("environments/starter/codex_cli").display()),
     ] {
         assert!(env.lines().any(|line| line == binding), "missing {binding}");
     }
@@ -1406,27 +988,14 @@ fn unsafe_provider_environments_and_relative_binaries_are_refused() -> Result {
             set(result, "/env_overlay", json!({key:"bad"}))?;
             Ok(())
         })?;
-        f.refused(
-            &["run", "codex", "--profile", "starter", "--seat", "desk"],
-            "provider_invalid_response",
-        )?;
-        f.refused(
-            &["--dry-run", "run", "codex", "--profile", "starter"],
-            "provider_invalid_response",
-        )?;
+        f.refused(&["run", "codex", "--profile", "starter", "--seat", "desk"], "provider_invalid_response")?;
+        f.refused(&["--dry-run", "run", "codex", "--profile", "starter"], "provider_invalid_response")?;
         f.compile_response(|result| {
-            set(
-                result,
-                "/env_overlay",
-                json!({"CHILD_LOG":f.root.join("child-log")}),
-            )?;
+            set(result, "/env_overlay", json!({"CHILD_LOG":f.root.join("child-log")}))?;
             set(result, "/env", json!([format!("{key}=bad")]))?;
             Ok(())
         })?;
-        f.refused(
-            &["run", "codex", "--profile", "starter"],
-            "provider_invalid_response",
-        )?;
+        f.refused(&["run", "codex", "--profile", "starter"], "provider_invalid_response")?;
         f.compile_response(|result| {
             set(result, "/env", json!([]))?;
             Ok(())
@@ -1440,14 +1009,7 @@ fn unsafe_provider_environments_and_relative_binaries_are_refused() -> Result {
     fs::create_dir_all(workspace.join("bin"))?;
     script(&workspace.join("bin/codex"), "#!/bin/sh\nexit 77\n")?;
     f.refused(
-        &[
-            "run",
-            "codex",
-            "--profile",
-            "starter",
-            "--workspace",
-            utf8(&workspace)?,
-        ],
+        &["run", "codex", "--profile", "starter", "--workspace", utf8(&workspace)?],
         "provider_invalid_response",
     )?;
     assert!(!f.root.join("child-log").exists());
@@ -1465,21 +1027,9 @@ fn run_preserves_child_exit_and_signal_status() -> Result {
     for (body, expected) in [("exit 3", 3), ("exit 42", 42), ("kill -TERM $$", 143)] {
         script(&f.root.join("child"), &format!("#!/bin/sh\n{body}\n"))?;
         let out = f.run(&["run", "codex", "--profile", "starter"])?;
-        assert_eq!(
-            out.status.code(),
-            Some(expected),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            out.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&out.stdout)?.get("exit_code"),
-            Some(&json!(expected))
-        );
+        assert_eq!(out.status.code(), Some(expected), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?.get("exit_code"), Some(&json!(expected)));
     }
     Ok(())
 }
@@ -1536,50 +1086,19 @@ fn broken_output_pipes_are_clean_exits() -> Result {
 fn command_values_are_not_hijacked_by_global_flags() -> Result {
     let f = Fixture::new()?;
     f.ok(&["runtime", "set", "codex", "--notes", "--dry-run"])?;
-    assert_eq!(
-        f.ok(&["runtime", "list"])?.pointer("/codex_cli/notes"),
-        Some(&json!("--dry-run"))
-    );
+    assert_eq!(f.ok(&["runtime", "list"])?.pointer("/codex_cli/notes"), Some(&json!("--dry-run")));
     f.signed(&["antigravity", "codex_cli"])?;
     f.providers()?;
     f.install()?;
     let mut config: Value = serde_json::from_slice(&fs::read(f.config())?)?;
-    set(
-        &mut config,
-        "/default_agents",
-        json!(["claude_code", "codex_cli"]),
-    )?;
+    set(&mut config, "/default_agents", json!(["claude_code", "codex_cli"]))?;
     f.write_config(config)?;
-    assert_eq!(
-        f.ok(&["env", "resolve", "--profile", "starter"])?
-            .get("harness"),
-        Some(&json!("codex_cli"))
-    );
-    let plan = f.ok(&[
-        "--dry-run",
-        "run",
-        "codex",
-        "--profile",
-        "starter",
-        "--model",
-        "-h",
-    ])?;
+    assert_eq!(f.ok(&["env", "resolve", "--profile", "starter"])?.get("harness"), Some(&json!("codex_cli")));
+    let plan = f.ok(&["--dry-run", "run", "codex", "--profile", "starter", "--model", "-h"])?;
     assert_eq!(plan.get("system"), Some(&json!("codex_cli")));
-    let request: Value = serde_json::from_slice(&fs::read(
-        f.root.join("provider-log/request-launch-compile"),
-    )?)?;
+    let request: Value = serde_json::from_slice(&fs::read(f.root.join("provider-log/request-launch-compile"))?)?;
     assert_eq!(request.pointer("/spec/model"), Some(&json!("-h")));
-    f.refused(
-        &[
-            "env",
-            "resolve",
-            "--profile",
-            "starter",
-            "--harness",
-            "kimi",
-        ],
-        "harness_disabled",
-    )?;
+    f.refused(&["env", "resolve", "--profile", "starter", "--harness", "kimi"], "harness_disabled")?;
     Ok(())
 }
 
@@ -1590,14 +1109,7 @@ fn publication_preview_and_use_fail_without_partial_mutations() -> Result {
     f.signed(&["codex_cli"])?;
     f.install()?;
     let repo = f.root.join("repo");
-    let args = [
-        "profile",
-        "install",
-        utf8(&repo)?,
-        "--name",
-        "starter",
-        "--replace",
-    ];
+    let args = ["profile", "install", utf8(&repo)?, "--name", "starter", "--replace"];
     f.refused(&args, "confirmation_required")?;
     let before = fs::read(f.config())?;
     let lock = fs::OpenOptions::new()
@@ -1605,31 +1117,18 @@ fn publication_preview_and_use_fail_without_partial_mutations() -> Result {
         .write(true)
         .open(f.state().join(".publication-lock"))?;
     lock.lock()?;
-    f.refused(
-        &["--dry-run", "profile", "sync", "starter"],
-        "invalid_knob_value",
-    )?;
+    f.refused(&["--dry-run", "profile", "sync", "starter"], "invalid_knob_value")?;
     f.refused(&["profile", "use", "starter"], "invalid_knob_value")?;
     assert_eq!(fs::read(f.config())?, before);
     assert!(!f.state().join("current").exists());
     drop(lock);
     fs::write(f.state().join(".publication.json"), "{invalid")?;
     let journal = fs::read(f.state().join(".publication.json"))?;
-    assert!(
-        !f.run(&["--dry-run", "profile", "sync", "starter"])?
-            .status
-            .success()
-    );
+    assert!(!f.run(&["--dry-run", "profile", "sync", "starter"])?.status.success());
     assert_eq!(fs::read(f.state().join(".publication.json"))?, journal);
     fs::remove_file(f.state().join(".publication.json"))?;
-    symlink(
-        f.root.join("absent"),
-        f.state().join("environments/starter/codex_cli/escape"),
-    )?;
-    f.refused(
-        &["--dry-run", "profile", "sync", "starter"],
-        "path_escape_refused",
-    )?;
+    symlink(f.root.join("absent"), f.state().join("environments/starter/codex_cli/escape"))?;
+    f.refused(&["--dry-run", "profile", "sync", "starter"], "path_escape_refused")?;
     assert_eq!(fs::read(f.config())?, before);
     Ok(())
 }
@@ -1643,19 +1142,13 @@ fn doctor_keeps_partial_diagnostics_and_up_skips_non_seats() -> Result {
     let out = f.run(&["doctor"])?;
     assert!(!out.status.success());
     let report: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(
-        report.pointer("/runtime_provider/healthy"),
-        Some(&json!(true))
-    );
+    assert_eq!(report.pointer("/runtime_provider/healthy"), Some(&json!(true)));
     assert!(report.pointer("/session_host/error/code").is_some());
     fs::remove_file(f.state().join("sanctuary"))?;
     fs::write(f.config(), "{invalid")?;
     let out = f.run(&["doctor", "--harness", "codex"])?;
     let report: Value = serde_json::from_slice(&out.stdout)?;
-    assert_eq!(
-        report.pointer("/config/error/code"),
-        Some(&json!("invalid_json"))
-    );
+    assert_eq!(report.pointer("/config/error/code"), Some(&json!("invalid_json")));
     assert!(report.pointer("/runtime_provider/error/code").is_some());
     assert!(report.pointer("/session_host/error/code").is_some());
     let g = Fixture::new()?;
@@ -1705,10 +1198,7 @@ fn doctor_handles_migrated_session_host_symlink_and_refuses_escape() -> Result {
         recorded_args.contains(utf8(&canonical_target)?),
         "expected canonical session-host home in args: {recorded_args}"
     );
-    assert!(
-        recorded_args.contains("--json"),
-        "expected --json in args: {recorded_args}"
-    );
+    assert!(recorded_args.contains("--json"), "expected --json in args: {recorded_args}");
 
     // Negative: symlink escaping to an outside directory MUST fail with path_escape_refused (stable_code=1281).
     let outside = f.root.join("outside");
@@ -1720,18 +1210,9 @@ fn doctor_handles_migrated_session_host_symlink_and_refuses_escape() -> Result {
     assert!(!out.status.success());
     let escaped: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(escaped.get("ok"), Some(&json!(false)));
-    assert_eq!(
-        escaped.pointer("/runtime_provider/healthy"),
-        Some(&json!(true))
-    );
-    assert_eq!(
-        escaped.pointer("/session_host/error/code"),
-        Some(&json!("path_escape_refused"))
-    );
-    assert_eq!(
-        escaped.pointer("/session_host/error/stable_code"),
-        Some(&json!(1281))
-    );
+    assert_eq!(escaped.pointer("/runtime_provider/healthy"), Some(&json!(true)));
+    assert_eq!(escaped.pointer("/session_host/error/code"), Some(&json!("path_escape_refused")));
+    assert_eq!(escaped.pointer("/session_host/error/stable_code"), Some(&json!(1281)));
     Ok(())
 }
 
@@ -1780,10 +1261,7 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
             }
         }))?,
     )?;
-    fs::write(
-        repo.join("roles/writer-tech/context/ROLE.md"),
-        "Tech writer role.\n",
-    )?;
+    fs::write(repo.join("roles/writer-tech/context/ROLE.md"), "Tech writer role.\n")?;
     fs::write(
         repo.join("layers/discipline/agent-context.json"),
         serde_json::to_vec(&json!({
@@ -1794,10 +1272,7 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
             "requires": {}
         }))?,
     )?;
-    fs::write(
-        repo.join("layers/discipline/context/RULES.md"),
-        "Execution rules.\n",
-    )?;
+    fs::write(repo.join("layers/discipline/context/RULES.md"), "Execution rules.\n")?;
     fs::write(
         repo.join("capabilities/writer/agent-context.json"),
         serde_json::to_vec(&json!({
@@ -1807,10 +1282,7 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
             "context": { "modules": [{ "path": "CORE.md" }] }
         }))?,
     )?;
-    fs::write(
-        repo.join("capabilities/writer/context/CORE.md"),
-        "Core writer.\n",
-    )?;
+    fs::write(repo.join("capabilities/writer/context/CORE.md"), "Core writer.\n")?;
     fs::write(
         repo.join("capabilities/voice/agent-context.json"),
         serde_json::to_vec(&json!({
@@ -1820,10 +1292,7 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
             "context": { "modules": [{ "path": "CORE.md" }] }
         }))?,
     )?;
-    fs::write(
-        repo.join("capabilities/voice/context/CORE.md"),
-        "Voice mixin.\n",
-    )?;
+    fs::write(repo.join("capabilities/voice/context/CORE.md"), "Voice mixin.\n")?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "signed writer profiles"])?;
     let rev = f.git(&["rev-parse", "HEAD"])?;
@@ -1838,15 +1307,8 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
         vec!["help", "profile", "install"],
     ] {
         let out = Command::new(BINARY).env_clear().args(&args).output()?;
-        assert!(
-            out.status.success(),
-            "{args:?} stderr={}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            String::from_utf8(out.stdout)?.contains("Usage: haligward"),
-            "{args:?} missing usage"
-        );
+        assert!(out.status.success(), "{args:?} stderr={}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8(out.stdout)?.contains("Usage: haligward"), "{args:?} missing usage");
     }
 
     // Positive 1: exact Go flag sequence (--directory --as --revision --replace --resolve) succeeds.
@@ -1868,19 +1330,9 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     assert_eq!(installed.get("resolved"), Some(&json!(true)));
     assert_eq!(
         installed.get("emitted_order"),
-        Some(&json!([
-            "ap-role-writer",
-            "ap-layer-discipline",
-            "ap-cap-writer"
-        ]))
+        Some(&json!(["ap-role-writer", "ap-layer-discipline", "ap-cap-writer"]))
     );
-    assert_eq!(
-        installed
-            .get("homes")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(3)
-    );
+    assert_eq!(installed.get("homes").and_then(Value::as_array).map(Vec::len), Some(3));
 
     // Positive 2: writer-tech with 4-member same-repo composition + --use activates cleanly.
     let tech = f.ok(&[
@@ -1906,10 +1358,7 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     let legacy_root = f.home().join(".archon");
     let legacy_prof = legacy_root.join("profiles/legacy-writer");
     fs::create_dir_all(&legacy_prof)?;
-    fs::copy(
-        f.state().join("profiles/writer/lock.json"),
-        legacy_prof.join("lock.json"),
-    )?;
+    fs::copy(f.state().join("profiles/writer/lock.json"), legacy_prof.join("lock.json"))?;
     fs::write(
         legacy_prof.join("source.json"),
         serde_json::to_vec(&json!({
@@ -1920,28 +1369,13 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
         }))?,
     )?;
     let before_legacy = tree_snapshot(&legacy_root)?;
-    assert_eq!(
-        f.ok(&["profile", "graph", "legacy-writer"])?
-            .pointer("/scope/profile"),
-        Some(&json!("legacy-writer"))
-    );
-    let synced = f.ok(&[
-        "profile",
-        "sync",
-        "legacy-writer",
-        "--revision",
-        &rev,
-        "--resolve",
-    ])?;
+    assert_eq!(f.ok(&["profile", "graph", "legacy-writer"])?.pointer("/scope/profile"), Some(&json!("legacy-writer")));
+    let synced = f.ok(&["profile", "sync", "legacy-writer", "--revision", &rev, "--resolve"])?;
     assert_eq!(synced.get("name"), Some(&json!("legacy-writer")));
     assert_eq!(synced.get("root"), Some(&json!("ap-role-writer")));
     assert_eq!(synced.get("resolved"), Some(&json!(true)));
     assert_eq!(tree_snapshot(&legacy_root)?, before_legacy);
-    assert!(
-        f.state()
-            .join("profiles/legacy-writer/metadata.json")
-            .is_file()
-    );
+    assert!(f.state().join("profiles/legacy-writer/metadata.json").is_file());
 
     // Negative 1: truly unknown flag still returns unknown_field (516, exit 2) with diagnostic detail.
     let unknown = f.run(&["profile", "install", utf8(&repo)?, "--bogus-flag"])?;
@@ -1949,41 +1383,13 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     let err: Value = serde_json::from_slice(&unknown.stderr)?;
     assert_eq!(err.pointer("/error/code"), Some(&json!("unknown_field")));
     assert_eq!(err.pointer("/error/stable_code"), Some(&json!(516)));
-    assert!(
-        err.pointer("/error/detail")
-            .and_then(Value::as_str)
-            .is_some_and(|d| d.contains("--bogus-flag"))
-    );
+    assert!(err.pointer("/error/detail").and_then(Value::as_str).is_some_and(|d| d.contains("--bogus-flag")));
 
     // Negative 2: conflicting alias flags fail closed with duplicate_argument (exit 2).
     for conflict in [
-        vec![
-            "profile",
-            "install",
-            utf8(&repo)?,
-            "--as",
-            "a",
-            "--name",
-            "b",
-        ],
-        vec![
-            "profile",
-            "install",
-            utf8(&repo)?,
-            "--directory",
-            "roles/writer",
-            "--subdir",
-            "roles/writer",
-        ],
-        vec![
-            "profile",
-            "install",
-            utf8(&repo)?,
-            "--revision",
-            &rev,
-            "--tag",
-            "v1",
-        ],
+        vec!["profile", "install", utf8(&repo)?, "--as", "a", "--name", "b"],
+        vec!["profile", "install", utf8(&repo)?, "--directory", "roles/writer", "--subdir", "roles/writer"],
+        vec!["profile", "install", utf8(&repo)?, "--revision", &rev, "--tag", "v1"],
     ] {
         let out = f.run(&conflict)?;
         assert_eq!(out.status.code(), Some(2), "{conflict:?}");
@@ -1997,27 +1403,12 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     let missing = f.run(&["profile", "sync", "nonexistent"])?;
     assert_eq!(missing.status.code(), Some(3));
     let err: Value = serde_json::from_slice(&missing.stderr)?;
-    assert_eq!(
-        err.pointer("/error/code"),
-        Some(&json!("evidence_unavailable"))
-    );
+    assert_eq!(err.pointer("/error/code"), Some(&json!("evidence_unavailable")));
     assert_eq!(err.pointer("/error/stable_code"), Some(&json!(1547)));
-    assert!(
-        err.pointer("/error/detail")
-            .and_then(Value::as_str)
-            .is_some_and(|d| d.contains("nonexistent"))
-    );
+    assert!(err.pointer("/error/detail").and_then(Value::as_str).is_some_and(|d| d.contains("nonexistent")));
 
     // Negative 4: unsigned commit under hardened posture STILL fails closed before publication.
-    f.git(&[
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "--allow-empty",
-        "-q",
-        "-m",
-        "unsigned",
-    ])?;
+    f.git(&["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", "unsigned"])?;
     let unsigned_rev = f.git(&["rev-parse", "HEAD"])?;
     let denied = f.run(&[
         "profile",
@@ -2037,9 +1428,10 @@ fn bug007_profile_install_flags_legacy_sync_subcommand_help_and_fail_closed_chec
     Ok(())
 }
 
-// Claim (BUG-008): skill-bearing roles with nameless agent-skill.json, SKILL.md triggers, and
-// transitive requires.skills install & resolve cleanly; executable build skills refuse with
-// unsupported_executable_skill (1284) and diagnostic detail naming HW-CORE-003.
+// Claim (BUG-008, SPEC-023): skill-bearing roles with nameless agent-skill.json, SKILL.md triggers, and
+// transitive requires.skills install & resolve cleanly; a default (`full`) consumer of a `go-v1` +
+// `build_roots` skill installs inertly with `skill_commands` and `src/` withheld, while an explicit
+// `mode: "runtime"` without providers.skill_runtime refuses 1284 (SPEC-023 detail), lock untouched.
 #[test]
 fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() -> Result {
     let f = Fixture::new()?;
@@ -2061,10 +1453,7 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
         repo.join("skills/rust-testing-tools/SKILL.md"),
         "---\nname: rust-testing-tools\ndescription: Verify Rust lanes.\ntriggers:\n  - rust testing\n---\n\nGuide.\n",
     )?;
-    script(
-        &repo.join("skills/rust-testing-tools/scripts/check.sh"),
-        "#!/bin/sh\nexit 0\n",
-    )?;
+    script(&repo.join("skills/rust-testing-tools/scripts/check.sh"), "#!/bin/sh\nexit 0\n")?;
     fs::write(
         repo.join("skills/sanctuary/SKILL.md"),
         "---\nname: sanctuary\ndescription: Manage sessions.\n---\n\nGuide.\n",
@@ -2079,10 +1468,7 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
             "requires": { "skills": { "rust-testing-tools": { "directory": "skills/rust-testing-tools" } } }
         }))?,
     )?;
-    fs::write(
-        repo.join("capabilities/stack-rust/context/STACK_RUST.md"),
-        "Rust stack.\n",
-    )?;
+    fs::write(repo.join("capabilities/stack-rust/context/STACK_RUST.md"), "Rust stack.\n")?;
     fs::write(
         repo.join("roles/tech-lead-rust/agent-context.json"),
         serde_json::to_vec(&json!({
@@ -2099,10 +1485,7 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
             }
         }))?,
     )?;
-    fs::write(
-        repo.join("roles/tech-lead-rust/context/ROLE.md"),
-        "Tech lead.\n",
-    )?;
+    fs::write(repo.join("roles/tech-lead-rust/context/ROLE.md"), "Tech lead.\n")?;
     fs::write(
         repo.join("roles/tech-lead-rust-org/agent-context.json"),
         serde_json::to_vec(&json!({
@@ -2115,25 +1498,14 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
             }
         }))?,
     )?;
-    fs::write(
-        repo.join("roles/tech-lead-rust-org/context/ROLE.md"),
-        "Org tech lead.\n",
-    )?;
+    fs::write(repo.join("roles/tech-lead-rust-org/context/ROLE.md"), "Org tech lead.\n")?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "signed skill-bearing roles"])?;
     let rev = f.git(&["rev-parse", "HEAD"])?;
 
     for (dir, alias, root) in [
-        (
-            "roles/tech-lead-rust",
-            "tech-lead-rust",
-            "ap-role-tech-lead-rust",
-        ),
-        (
-            "roles/tech-lead-rust-org",
-            "tech-lead-rust-org",
-            "ap-role-tech-lead-rust-org",
-        ),
+        ("roles/tech-lead-rust", "tech-lead-rust", "ap-role-tech-lead-rust"),
+        ("roles/tech-lead-rust-org", "tech-lead-rust-org", "ap-role-tech-lead-rust-org"),
     ] {
         let installed = f.ok(&[
             "profile",
@@ -2153,58 +1525,54 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
         assert_eq!(installed.get("root"), Some(&json!(root)));
         assert_eq!(installed.get("resolved"), Some(&json!(true)));
     }
-    let check = f.ok(&[
-        "skill",
-        "check",
-        utf8(&repo.join("skills/rust-testing-tools"))?,
-    ])?;
+    let check = f.ok(&["skill", "check", utf8(&repo.join("skills/rust-testing-tools"))?])?;
     assert_eq!(check.get("ok"), Some(&json!(true)));
     assert_eq!(check.get("quick_validate"), Some(&json!(0)));
 
-    // Negative: compiled build commands in skill manifest refuse with HW-CORE-003 detail.
+    fs::create_dir_all(repo.join("skills/rust-testing-tools/src/cmd/cli"))?;
+    fs::write(repo.join("skills/rust-testing-tools/src/cmd/cli/main.go"), "package main\n")?;
     fs::write(
         repo.join("skills/rust-testing-tools/agent-skill.json"),
         serde_json::to_vec(&json!({
-            "schema_version": 6,
-            "build_roots": ["src"],
+            "schema_version": 6, "capabilities": {}, "build_roots": ["src"],
             "commands": { "cli": { "type": "build", "driver": "go-v1", "source_dir": "src/cmd/cli" } }
         }))?,
     )?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "compiled skill"])?;
     let exec_rev = f.git(&["rev-parse", "HEAD"])?;
-    let refused = f.run(&[
-        "profile",
-        "install",
-        utf8(&repo)?,
-        "--directory",
-        "roles/tech-lead-rust",
-        "--as",
-        "tech-lead-exec",
-        "--revision",
-        &exec_rev,
-        "--replace",
-        "--confirm",
-        "--resolve",
-    ])?;
+    let source = utf8(&repo)?;
+    let install = |rev: &str| {
+        ["profile", "install", source, "--directory", "roles/tech-lead-rust", "--as", "tech-lead-exec", "--revision", rev, "--replace", "--confirm", "--resolve"].map(String::from)
+    };
+    let installed = f.ok(&install(&exec_rev).each_ref().map(String::as_str))?;
+    let diag = json!([{"skill":"rust-testing-tools","command":"cli","kind":"compiled","driver":"go-v1","status":"external_path_expected"}]);
+    assert_eq!(installed.get("skill_commands"), Some(&diag));
+    for home in ["antigravity/config", "claude_code", "codex_cli"] {
+        let skill = f.state().join("environments/tech-lead-exec").join(home).join("skills/rust-testing-tools");
+        assert!(skill.join("SKILL.md").is_file() && !skill.join("src").exists(), "{home}");
+    }
+    let role = repo.join("roles/tech-lead-rust/agent-context.json");
+    let original = fs::read(&role)?;
+    let mut manifest: Value = serde_json::from_slice(&original)?;
+    set(&mut manifest, "/requires/skills/rust-testing-tools/mode", json!("runtime"))?;
+    fs::write(&role, serde_json::to_vec(&manifest)?)?;
+    f.git(&["commit", "-qam", "runtime consumer"])?;
+    let refused = f.run(&install(&f.git(&["rev-parse", "HEAD"])?).each_ref().map(String::as_str))?;
     assert_eq!(refused.status.code(), Some(4));
     let err: Value = serde_json::from_slice(&refused.stderr)?;
-    assert_eq!(
-        err.pointer("/error/code"),
-        Some(&json!("unsupported_executable_skill"))
-    );
+    assert_eq!(err.pointer("/error/code"), Some(&json!("unsupported_executable_skill")));
     assert_eq!(err.pointer("/error/stable_code"), Some(&json!(1284)));
-    assert!(
-        err.pointer("/error/detail")
-            .and_then(Value::as_str)
-            .is_some_and(|d| d.contains("HW-CORE-003"))
-    );
+    assert!(err.pointer("/error/detail").and_then(Value::as_str).is_some_and(|d| d.contains("SPEC-023")));
+    let status = f.ok(&["profile", "status", "tech-lead-exec"])?;
+    assert_eq!(status.get("lock_sha256"), installed.get("lock_sha256"));
+    fs::write(&role, original)?;
 
     // Negative: missing context module names the offending context & module path in detail.
     fs::remove_file(repo.join("capabilities/stack-rust/context/STACK_RUST.md"))?;
     fs::write(
         repo.join("skills/rust-testing-tools/agent-skill.json"),
-        serde_json::to_vec(&json!({ "schema_version": 3 }))?,
+        serde_json::to_vec(&json!({ "schema_version": 3, "capabilities": {} }))?,
     )?;
     f.git(&["add", "."])?;
     f.git(&["commit", "-q", "-m", "missing module"])?;

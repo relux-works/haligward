@@ -181,7 +181,8 @@ pub fn gate1(ctx: &Ctx) -> (Report, Vec<Suite>) {
     (report, suites)
 }
 
-/// Gate 2: five mock provider roles, disabled-role refusal, env hardening, overflow.
+/// Gate 2: all six mock provider roles, disabled-role refusal, env hardening, overflow, and the
+/// opt-in `skill-runtime/v1` role with its drop-in `figaruntime` mock.
 pub fn gate2(ctx: &Ctx) -> Report {
     let mut report = Report::default();
     for name in mock::SCENARIOS {
@@ -240,6 +241,26 @@ pub fn gate3_coverage(suites: &[Suite], replayed: &Report) -> Report {
         );
     }
     report
+}
+
+/// `CONF-014` (`SPEC-023`) vector suite. It is replayed by [`conf014`] rather than by
+/// [`gate1`], whose three `CONF-013` suites keep their own fixed file list.
+pub const CONF014_SUITE: &str = "dir050-skill-runtime.json";
+
+/// `CONF-014`: loads and replays [`CONF014_SUITE`]; a load failure is one failing line.
+pub fn conf014(ctx: &Ctx) -> (Report, Option<Suite>) {
+    let mut report = Report::default();
+    match vectors::load_suite(&ctx.vectors_dir.join(CONF014_SUITE)) {
+        Ok(suite) => {
+            report.extend(replay_suite(&suite, ctx));
+            (report, Some(suite))
+        }
+        Err(e) => {
+            let id = format!("load:{CONF014_SUITE}");
+            report.record(Backend::RustCore, "conf014", &id, Err(format!("{e:#}")));
+            (report, None)
+        }
+    }
 }
 
 /// Gate 4: owned-LOC ceilings and strip boundary.

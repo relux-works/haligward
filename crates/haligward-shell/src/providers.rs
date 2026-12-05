@@ -1,13 +1,19 @@
 //! Closed provider registry. Executables are replaceable; policy decisions remain in core.
 use crate::{Result, ShellError, config_store::ConfigStore};
-use haligward_core::{CoreError, Harness, ProviderRole, homes_txn::validate_provider_timeout, policy};
+use haligward_core::{
+    CoreError, Harness, MAX_PROVIDER_RESPONSE_BYTES, ObservationKind, ProviderRole,
+    SkillCapabilitySet, SkillExecRequest, evaluate_skill_admission, evaluate_skill_capability,
+    homes_txn::validate_provider_timeout, policy,
+};
 use haligward_wire::{
     WireError,
     ident::{HarnessExt, provider_name},
     json_ccj,
     providers_wire::{
         DriftReport, HomePlanRequest, HomePlanResult, LaunchCompileRequest, LaunchCompileResult,
-        ProviderEntry, RUNTIME_PROVIDER_PROTOCOL,
+        ProviderEntry, RUNTIME_PROVIDER_PROTOCOL, SKILL_RUNTIME_PROTOCOL,
+        SkillRuntimeCapabilities, SkillRuntimeCheckRequest, SkillRuntimeErrorBody,
+        SkillMode, SkillRuntimeExecRequest, SkillRuntimeExecResponse,
     },
 };
 use nix::{
@@ -17,9 +23,11 @@ use nix::{
 };
 use serde_json::Value;
 use std::{
+    fs,
     io::{self, Read, Write},
-    os::{fd::AsRawFd, unix::process::CommandExt},
-    process::{Child, Command, Stdio},
+    os::{fd::AsRawFd, unix::{fs::PermissionsExt, process::CommandExt}},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -35,6 +43,7 @@ fn role_defaults(role: ProviderRole) -> (&'static str, &'static str) {
         ProviderRole::SeatProvider => ("HALIGWARD_SEAT_PROVIDER", "haligward-seat"),
         ProviderRole::CapabilityProxy => ("HALIGWARD_CAPABILITY_PROXY", "haligward-proxy"),
         ProviderRole::EgressFirewall => ("HALIGWARD_EGRESS_FIREWALL", "haligward-firewall"),
+        ProviderRole::SkillRuntime => ("HALIGWARD_SKILL_RUNTIME", "haligward-skill-runtime"),
     }
 }
 impl ProviderRunner {
@@ -54,6 +63,11 @@ impl ProviderRunner {
             .raw()
             .get("providers")
             .and_then(|v| v.get(provider_name(role)));
+        let zero_config = raw.is_none() && explicit.is_none() && env.is_none();
+        // `HW-PROV-010`: the skill runtime is opt-in and never resolves from `PATH` or home-bin.
+        if zero_config && matches!(role, ProviderRole::SkillRuntime) {
+            return Err(CoreError::UnsupportedExecutableSkill.into());
+        }
         let mut entry: ProviderEntry = match raw {
             Some(v) => serde_json::from_value(v.clone())?,
             None => ProviderEntry {
@@ -94,10 +108,7 @@ impl ProviderRunner {
             .map_err(|_| CoreError::ProviderTimeoutOutOfBounds)?;
         validate_provider_timeout(seconds)?;
         // Only zero-config defaults receive the documented home-bin lookup.
-        if raw.is_none()
-            && explicit.is_none()
-            && env.is_none()
-            && !on_path(&entry.executable, entry.env.as_ref().and_then(|e| e.get("PATH")))
+        if zero_config && !on_path(&entry.executable, entry.env.as_ref().and_then(|e| e.get("PATH")))
         {
             let fallback = self.store.paths.home_dir.join(".local/bin").join(default);
             if fallback.is_file() {
@@ -117,7 +128,7 @@ impl ProviderRunner {
         stdin: &[u8],
     ) -> Result<Value> {
         let entry = self.resolve(role, explicit)?;
-        let bytes = execute(&entry, args, stdin)?;
+        let bytes = execute(&entry, args, stdin, matches!(role, ProviderRole::SkillRuntime))?;
         json_ccj::parse(&bytes).map_err(|_| WireError::ProviderInvalidResponse.into())
     }
     pub fn runtime_capabilities(&self, harness: Option<Harness>) -> Result<Value> {
@@ -126,7 +137,7 @@ impl ProviderRunner {
             &harness_args("capabilities", harness),
             &[],
         )?;
-        envelope(&value)?;
+        envelope(&value, RUNTIME_PROVIDER_PROTOCOL)?;
         Ok(value)
     }
     pub fn runtime_drift(&self, harness: Option<Harness>, strict: bool) -> Result<DriftReport> {
@@ -135,7 +146,7 @@ impl ProviderRunner {
             args.push("--strict".into());
         }
         let value = self.invoke_role(ProviderRole::RuntimeProvider, &args, &[])?;
-        envelope(&value)?;
+        envelope(&value, RUNTIME_PROVIDER_PROTOCOL)?;
         let report = value
             .get("report")
             .ok_or(WireError::ProviderInvalidResponse)?;
@@ -168,9 +179,112 @@ impl ProviderRunner {
         )?;
         Ok(LaunchCompileResult::parse(&json_ccj::canonical(&value)?)?)
     }
+    /// `false` when `providers.skill_runtime` is absent or disabled (inert skills only).
+    pub fn is_skill_runtime_configured(&self) -> Result<bool> {
+        match self.resolve(ProviderRole::SkillRuntime, None) {
+            Ok(_) => Ok(true),
+            Err(e) => match e.core_error() {
+                CoreError::UnsupportedExecutableSkill | CoreError::ProviderDisabled => Ok(false),
+                _ => Err(e),
+            },
+        }
+    }
+    pub fn skill_runtime_capabilities(&self, explicit: Option<&str>) -> Result<SkillRuntimeCapabilities> {
+        skill_capabilities(&self.resolve(ProviderRole::SkillRuntime, explicit)?)
+    }
+    pub fn skill_runtime_check(
+        &self,
+        req: &SkillRuntimeCheckRequest,
+        source_verified: bool,
+        explicit: Option<&str>,
+    ) -> Result<Value> {
+        let (entry, req) = self.skill_gate(req, source_verified, explicit)?;
+        skill_call(&entry, "check", &serde_json::to_vec(&req)?)
+    }
+    pub fn skill_runtime_exec(
+        &self,
+        req: &SkillRuntimeExecRequest,
+        source_verified: bool,
+        explicit: Option<&str>,
+    ) -> Result<SkillRuntimeExecResponse> {
+        let (entry, req) = self.skill_gate(req, source_verified, explicit)?;
+        let value = skill_call(&entry, "exec", &serde_json::to_vec(&req)?)?;
+        let response: SkillRuntimeExecResponse =
+            serde_json::from_value(value).map_err(|_| WireError::ProviderInvalidResponse)?;
+        if response.timed_out {
+            return Err(ShellError::ProviderTimeout);
+        }
+        Ok(response)
+    }
+    /// Handshake + core admission + capability gate + operator interpreter pin, re-run before
+    /// every op (`HW-CORE-011`, `HW-PROV-011`); the request returned carries the canonical pin.
+    fn skill_gate(
+        &self,
+        req: &SkillRuntimeExecRequest,
+        src: bool,
+        exe: Option<&str>,
+    ) -> Result<(ProviderEntry, SkillRuntimeExecRequest)> {
+        let found = match self.resolve(ProviderRole::SkillRuntime, exe) {
+            Ok(entry) => Some((skill_capabilities(&entry)?, entry)),
+            Err(ShellError::Core(CoreError::UnsupportedExecutableSkill)) => None,
+            Err(e) => return Err(e),
+        };
+        let (observation, advertised) = match &found {
+            Some((caps, _)) => (ObservationKind::Present, caps.advertised_mask()?),
+            None => (ObservationKind::Absent, 0),
+        };
+        evaluate_skill_admission(req.mode.to_core(), observation, advertised, src)?;
+        let (caps, entry) = found.ok_or(CoreError::UnsupportedExecutableSkill)?;
+        req.validate()?;
+        if req.mode == SkillMode::ScriptV1 && !caps.interpreters.iter().any(|i| i == req.interpreter.id()) {
+            return Err(CoreError::UnsupportedExecutableSkill.into());
+        }
+        if req.timeout_seconds > caps.limits.max_timeout_seconds || req.max_output_bytes > caps.limits.max_output_bytes {
+            return Err(CoreError::SkillExecBoundsExceeded.into());
+        }
+        let (declared, enforceable) = (req.capabilities.declared_mask(), caps.enforceable_mask());
+        let &SkillRuntimeExecRequest { timeout_seconds, max_output_bytes, .. } = req;
+        // `resolve` already bounded the provider timeout to `1..=300`; `0` would refuse.
+        let provider_timeout_seconds = u32::try_from(entry.effective_timeout_seconds()).unwrap_or(0);
+        let isolated = caps.attests.env_clear && caps.attests.cwd_confined && caps.attests.argv_only;
+        let bounds =
+            SkillExecRequest { timeout_seconds, provider_timeout_seconds, max_output_bytes, isolated };
+        evaluate_skill_capability(SkillCapabilitySet { declared, enforceable }, bounds)?;
+        let mut bound = req.clone();
+        bound.interpreter_path = self.interpreter_pin(req)?;
+        Ok((entry, bound))
+    }
+    /// The operator's `script_interpreters` pin: mandatory, canonical, a regular executable file,
+    /// and equal to any interpreter the caller names; anything else is `invalid_provider_executable`.
+    fn interpreter_pin(&self, req: &SkillRuntimeExecRequest) -> Result<String> {
+        let loaded = self.store.load_effective().map_err(|_| CoreError::ConfigUnavailable)?;
+        let key = format!("/script_interpreters/{}", req.interpreter.id());
+        let pin = loaded.effective.raw().pointer(&key).and_then(Value::as_str).unwrap_or_default();
+        let canonical = fs::canonicalize(pin).ok().filter(|_| Path::new(pin).is_absolute());
+        let exec_file = |p: &Path| fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        let given = req.interpreter_path.as_str();
+        match canonical.as_deref().filter(|p| exec_file(p)).and_then(Path::to_str) {
+            Some(path) if given.is_empty() || given == pin || given == path => Ok(path.to_owned()),
+            _ => Err(WireError::InvalidProviderExecutable.into()),
+        }
+    }
 }
-fn envelope(value: &Value) -> Result<()> {
-    if value.get("protocol").and_then(Value::as_str) != Some(RUNTIME_PROVIDER_PROTOCOL) {
+fn skill_capabilities(entry: &ProviderEntry) -> Result<SkillRuntimeCapabilities> {
+    let value = skill_call(entry, "capabilities", &[])?;
+    serde_json::from_value(value).map_err(|_| WireError::ProviderInvalidResponse.into())
+}
+/// One `skill-runtime/v1` op: a wrong envelope closes; a structured refusal keeps its code.
+fn skill_call(entry: &ProviderEntry, op: &str, input: &[u8]) -> Result<Value> {
+    let value = json_ccj::parse(&execute(entry, &[op.into()], input, true)?)
+        .map_err(|_| WireError::ProviderInvalidResponse)?;
+    envelope(&value, SKILL_RUNTIME_PROTOCOL)?;
+    match value.get("error").cloned().map(serde_json::from_value::<SkillRuntimeErrorBody>) {
+        Some(body) => Err(body.map_or(WireError::ProviderInvalidResponse, |b| b.error()).into()),
+        None => Ok(value),
+    }
+}
+fn envelope(value: &Value, protocol: &str) -> Result<()> {
+    if value.get("protocol").and_then(Value::as_str) != Some(protocol) {
         return Err(WireError::ProviderInvalidResponse.into());
     }
     Ok(())
@@ -193,35 +307,51 @@ fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
         .map_err(|e| io::Error::from_raw_os_error(e as i32))?;
     Ok(())
 }
-struct Running(Child, bool);
+/// Set by the host on every provider it spawns: the provider's process group is reaped by the
+/// host, so the builtin skill runtime keeps its interpreter (and any grandchild) inside it.
+pub const HOST_PGID_OWNED: &str = "HALIGWARD_HOST_PGID_OWNED";
+/// `(child, reaped, owns its process group, killpg on clean exit too)`.
+struct Running(Child, bool, bool, bool);
 impl Drop for Running {
     fn drop(&mut self) {
-        if self.1 {
-            return;
-        }
-        if let Ok(id) = i32::try_from(self.0.id()) {
+        // On early return always killpg; for skill runtimes (`self.3`) killpg after clean exit too
+        // so detached grandchildren cannot outlive the call, while preserving detached daemons on
+        // other provider roles (e.g. session_host).
+        if self.2
+            && (!self.1 || self.3)
+            && let Ok(id) = i32::try_from(self.0.id())
+        {
             let _ = killpg(Pid::from_raw(id), Signal::SIGKILL);
         }
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-fn drain(pipe: &mut impl Read, output: &mut Vec<u8>, total: &mut u64) -> Result<bool> {
-    let mut buffer = [0u8; 8192];
-    // One read per iteration keeps the deadline fair even under continuous output.
-    match pipe.read(&mut buffer) {
-        Ok(0) => Ok(true),
-        Ok(n) => {
-            *total = total.saturating_add(n as u64);
-            policy::evaluate_provider_response_cap(*total, false)?;
-            output.extend_from_slice(buffer.get(..n).ok_or(CoreError::EvidenceUnavailable)?);
-            Ok(false)
+        if !self.1 {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
-        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => Ok(false),
-        Err(e) => Err(e.into()),
     }
 }
-fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u8>> {
+fn drain(pipe: &mut impl Read, output: &mut Vec<u8>, total: &mut u64, cap: u64) -> Result<bool> {
+    let mut buffer = [0u8; 8192];
+    // Empty the pipe each tick; `cap` (at most 1 MiB), not a per-tick quota, bounds this loop.
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => return Ok(true),
+            Ok(n) => {
+                *total = total.saturating_add(n as u64);
+                policy::evaluate_provider_response_cap(*total, *total > cap)?;
+                output.extend_from_slice(buffer.get(..n).ok_or(CoreError::EvidenceUnavailable)?);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+fn execute(
+    entry: &ProviderEntry,
+    args: &[String],
+    input: &[u8],
+    reap_group_on_success: bool,
+) -> Result<Vec<u8>> {
     let mut command = Command::new(&entry.executable);
     command
         .args(entry.args.as_deref().unwrap_or_default())
@@ -235,15 +365,50 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
     if let Some(env) = &entry.env {
         command.envs(env);
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
-    let started = Instant::now();
+    if reap_group_on_success {
+        command.env(HOST_PGID_OWNED, "1");
+    }
     let seconds = u64::try_from(entry.effective_timeout_seconds())
         .map_err(|_| CoreError::ProviderTimeoutOutOfBounds)?;
     let deadline = Duration::from_secs(seconds);
+    let (status, out, _) = run_bounded_inner(
+        command,
+        input,
+        deadline,
+        MAX_PROVIDER_RESPONSE_BYTES,
+        true,
+        reap_group_on_success,
+    )?;
+    if !status.success() {
+        return Err(ShellError::ProviderExecFailed);
+    }
+    Ok(out)
+}
+/// Runs `command`, in its own process group when `group`. Combined stdout+stderr above `cap`
+/// closes `provider_response_overflow` and the deadline `provider_timeout`, discarding all
+/// partial output.
+pub fn run_bounded(
+    command: Command,
+    input: &[u8],
+    deadline: Duration,
+    cap: u64,
+    group: bool,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    run_bounded_inner(command, input, deadline, cap, group, group)
+}
+fn run_bounded_inner(
+    mut command: Command,
+    input: &[u8],
+    deadline: Duration,
+    cap: u64,
+    group: bool,
+    reap_on_success: bool,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if group {
+        command.process_group(0);
+    }
+    let started = Instant::now();
     let child = command.spawn().map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             ShellError::ProviderNotFound
@@ -251,7 +416,7 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
             ShellError::ProviderExecFailed
         }
     })?;
-    let mut child = Running(child, false);
+    let mut child = Running(child, false, group, reap_on_success);
     let mut stdin = child.0.stdin.take();
     let mut stdout = child
         .0
@@ -291,21 +456,18 @@ fn execute(entry: &ProviderEntry, args: &[String], input: &[u8]) -> Result<Vec<u
             }
         }
         if !out_done {
-            out_done = drain(&mut stdout, &mut out, &mut total)?;
+            out_done = drain(&mut stdout, &mut out, &mut total, cap)?;
         }
         if !err_done {
-            err_done = drain(&mut stderr, &mut err, &mut total)?;
+            err_done = drain(&mut stderr, &mut err, &mut total, cap)?;
         }
         if let Some(status) = child.0.try_wait()? {
-            child.1 = true;
             if !out_done || !err_done {
                 thread::sleep(Duration::from_millis(1));
                 continue;
             }
-            if !status.success() {
-                return Err(ShellError::ProviderExecFailed);
-            }
-            return Ok(out);
+            child.1 = true;
+            return Ok((status, out, err));
         }
         thread::sleep(Duration::from_millis(1));
     }

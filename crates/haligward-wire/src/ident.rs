@@ -173,6 +173,7 @@ pub fn provider_role(s: &str) -> Result<ProviderRole> {
         "seat_provider" => Ok(ProviderRole::SeatProvider),
         "capability_proxy" => Ok(ProviderRole::CapabilityProxy),
         "egress_firewall" => Ok(ProviderRole::EgressFirewall),
+        "skill_runtime" => Ok(ProviderRole::SkillRuntime),
         _ => Err(WireError::UnknownProviderRole),
     }
 }
@@ -183,5 +184,6 @@ pub fn provider_name(role: ProviderRole) -> &'static str {
         ProviderRole::SeatProvider => "seat_provider",
         ProviderRole::CapabilityProxy => "capability_proxy",
         ProviderRole::EgressFirewall => "egress_firewall",
+        ProviderRole::SkillRuntime => "skill_runtime",
     }
 }

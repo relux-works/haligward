@@ -88,7 +88,14 @@ pub fn knob_index(k: KnobKind) -> usize {
     }
 }
 
-pub const ALL_ERRORS: [CoreError; 42] = [
+pub const SKILL_MODES: [SkillRuntimeMode; 4] = [
+    SkillRuntimeMode::Inert,
+    SkillRuntimeMode::ScriptV1,
+    SkillRuntimeMode::BuildGoV1,
+    SkillRuntimeMode::BuildCargoV1,
+];
+
+pub const ALL_ERRORS: [CoreError; 44] = [
     CoreError::LockedBySystem,
     CoreError::HardenedFloorViolation,
     CoreError::PolicyPathUntrusted,
@@ -131,6 +138,8 @@ pub const ALL_ERRORS: [CoreError; 42] = [
     CoreError::EvidenceUnavailable,
     CoreError::StartupVerificationFailed,
     CoreError::CredentialAuthorityUnsupported,
+    CoreError::SkillCapabilityDenied,
+    CoreError::SkillExecBoundsExceeded,
 ];
 
 /// Exhaustive match: adding a `CoreError` variant breaks compilation here
@@ -179,6 +188,24 @@ pub fn error_index(e: CoreError) -> usize {
         CoreError::EvidenceUnavailable => 39,
         CoreError::StartupVerificationFailed => 40,
         CoreError::CredentialAuthorityUnsupported => 41,
+        CoreError::SkillCapabilityDenied => 42,
+        CoreError::SkillExecBoundsExceeded => 43,
+    }
+}
+
+pub fn caps(declared: u32, enforceable: u32) -> SkillCapabilitySet {
+    SkillCapabilitySet {
+        declared,
+        enforceable,
+    }
+}
+
+pub fn req(t: u32, provider_t: u32, out: u32, isolated: bool) -> SkillExecRequest {
+    SkillExecRequest {
+        timeout_seconds: t,
+        provider_timeout_seconds: provider_t,
+        max_output_bytes: out,
+        isolated,
     }
 }
 

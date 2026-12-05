@@ -8,19 +8,18 @@ use haligward_shell::{
     fs_safe::{Observation, atomic_write_file, read_state_observation},
     homes::{CATALOG, HomeMaterializeReport, inspect_managed_homes},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
-    profiles::{InstallRequest, ProfileError, ProfileManager},
+    profiles::{InstallRequest, ProfileError, ProfileManager, SkillExecInput, skill_declaration},
     providers::ProviderRunner,
 };
 use haligward_wire::{
     WireError,
     agentquery::OutputFormat,
-    context::{
-        FileSelection, QuickValidateExit, SkillFile, SkillFilter, SkillManifest, quick_validate,
-    },
+    context::{FileSelection, QuickValidateExit, SkillFile, SkillFilter, quick_validate},
     ident::{HarnessExt, ProfileId, SourceId, provider_role},
     json_ccj,
     knob::{KnobAddress, parse_knob_string},
     providers_wire::LaunchSpec,
+    skill::SkillInstallMode,
 };
 use serde_json::{Value, json};
 use std::{
@@ -44,6 +43,7 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
   run HARNESS [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n\
   up [SEAT|--all] | doctor [--harness ID] [--strict] | skill check PATH\n\
+  skill exec --skill NAME --command CMD [--profile NAME] [--project-root DIR] [--cwd DIR] [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\n\
   --version, -V | --help, -h | <command> [subcommand] --help\n\
 Global options precede COMMAND; profile install/remove also accept --confirm. Replacement and removal require confirmation.\n\
 Exit codes: 0 success, 1 validation, 2 usage, 3 unavailable, 4 refused; run preserves child status.";
@@ -114,8 +114,11 @@ Options:\n\
         ("doctor", _) => {
             "Usage: haligward doctor [--harness ID] [--strict]\nCheck config health, runtime provider drift, and session host health."
         }
+        ("skill", Some("exec")) => {
+            "Usage: haligward skill exec --skill <NAME> --command <CMD> [--profile NAME] [--project-root DIR] [--cwd DIR]\n  [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\nRun a command an installed profile grants mode: runtime, through the opt-in providers.skill_runtime.\nThe script, digest and capabilities come from the locked, signature-verified commit; the source is\nre-verified against the live signers, and the interpreter is the operator's script_interpreters pin."
+        }
         ("skill", _) => {
-            "Usage: haligward skill check <PATH>\nValidate an inert skill directory against quick-validate and security guards."
+            "Usage: haligward skill <check PATH | exec --skill NAME --command CMD [OPTIONS] [-- ARGS]>\nValidate an inert skill directory (guards, quick-validate, command diagnostics) or run a granted command."
         }
         ("guide", _) => {
             "Usage: haligward guide\nPrint machine configuration guide and agentquery schema."
@@ -143,12 +146,7 @@ fn sanitize_token(token: &str) -> String {
 }
 fn profile_error(e: ProfileError) -> ShellError {
     match e {
-        ProfileError::Wire(WireError::UnsupportedExecutableSkill)
-        | ProfileError::Core(CoreError::UnsupportedExecutableSkill) => {
-            ShellError::from(WireError::UnsupportedExecutableSkill).with_detail(
-                "skill manifest declares executable build commands or build_roots (refused by HW-CORE-003)",
-            )
-        }
+        ProfileError::Shell(e) => *e,
         ProfileError::Wire(e) => e.into(),
         ProfileError::Core(e) => e.into(),
         ProfileError::Io(e) => e.into(),
@@ -236,7 +234,7 @@ impl Cli {
         })
     }
     fn manager(&self) -> ProfileManager {
-        ProfileManager::new(self.api.store.paths.home_dir.join(".haligward"))
+        ProfileManager::new(self.api.store.paths.home_dir.join(".haligward")).with_store(self.api.store.clone())
     }
     fn read_manager(&self, name: &str) -> Result<ProfileManager> {
         ProfileId::parse(name)?;
@@ -406,6 +404,7 @@ impl Cli {
                 let role = provider_role(args.required(key)?)?;
                 return match role {
                     ProviderRole::RuntimeProvider => self.runner().runtime_capabilities(None),
+                    ProviderRole::SkillRuntime => Ok(serde_json::to_value(self.runner().skill_runtime_capabilities(None)?)?),
                     ProviderRole::SessionHost => {
                         let store = SeatStore::discover_from(&self.api.store.paths.home_dir)
                             .map_err(profile_error)?;
@@ -728,7 +727,7 @@ impl Cli {
             };
             let target = scratch
                 .as_ref()
-                .map(|s| ProfileManager::new(&s.0))
+                .map(|s| ProfileManager::new(&s.0).with_store(self.api.store.clone()))
                 .unwrap_or_else(|| manager.clone());
             let report = match replace_gate {
                 Some((allow_replace, confirmed)) => target
@@ -747,6 +746,7 @@ impl Cli {
                 "root": report.lock.root,
                 "lock_sha256": report.lock_sha256,
                 "emitted_order": report.emitted_order,
+                "skill_commands": report.skill_commands,
             });
             if args.has("resolve") {
                 let status = shared(target.profile_status(&report.name))?;
@@ -1010,7 +1010,14 @@ impl Cli {
             Err(e) => (error_value(&e), format!("Runtime provider: {}", e.code())),
         };
         let session = session.unwrap_or_else(|e| error_value(&e));
+        // HW-PROV-010: an unconfigured skill runtime is the healthy inert default, never a failure.
+        let skill_runtime = (|| match self.runner().is_skill_runtime_configured()? {
+            false => Ok(json!({"configured": false, "mode": "inert"})),
+            true => Ok(json!({"configured": true, "mode": "runtime", "capabilities": self.runner().skill_runtime_capabilities(None)?})),
+        })()
+        .unwrap_or_else(|e: ShellError| error_value(&e));
         let ok = config.get("error").is_none()
+            && skill_runtime.get("error").is_none()
             && runtime.get("healthy").and_then(Value::as_bool) == Some(true)
             && (session.get("ok").and_then(Value::as_bool) == Some(true)
                 || session.get("healthy").and_then(Value::as_bool) == Some(true))
@@ -1048,8 +1055,49 @@ impl Cli {
         };
         let human = format!("{human}\n{session_summary}");
         Ok(
-            json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"human_report":human}),
+            json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"skill_runtime":skill_runtime,"human_report":human}),
         )
+    }
+    /// `skill exec`: one command an installed profile grants `mode: "runtime"` (`HW-CORE-011`). The
+    /// caller names only the command; `ProfileManager::exec_skill_command` derives everything else
+    /// from the lock and re-verifies the source, and `ProviderRunner` re-gates every call.
+    fn skill_exec(&self, rest: &[String]) -> Result<Value> {
+        let mut parts = rest.splitn(2, |a| a == "--");
+        let (head, argv) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let (mut flags, mut env, mut iter) = (Vec::new(), BTreeMap::new(), head.iter());
+        while let Some(arg) = iter.next() {
+            let pair = match arg.strip_prefix("--env") {
+                Some("") => iter.next().map(String::as_str),
+                Some(inline) => inline.strip_prefix('='),
+                None => {
+                    flags.push(arg.clone());
+                    continue;
+                }
+            };
+            let (key, value) = pair.and_then(|p| p.split_once('=')).ok_or(WireError::InvalidKnobValue)?;
+            if env.insert(key.to_owned(), value.to_owned()).is_some() {
+                return Err(ShellError::from(WireError::DuplicateArgument).with_detail(format!("duplicate --env {}", sanitize_token(key))));
+            }
+        }
+        let args = Args::parse(&flags, "", "profile skill command project_root cwd timeout max_output", "")?;
+        let number = |key: &str, default: u32| args.get(key).map_or(Ok(default), |v| v.parse().map_err(|_| WireError::InvalidKnobValue));
+        let project_root = match args.get("project_root") {
+            Some(dir) => dir.to_owned(),
+            None => std::env::current_dir()?.to_str().ok_or(WireError::InvalidKnobValue)?.to_owned(),
+        };
+        let input = SkillExecInput {
+            profile: self.current(args.get("profile"))?,
+            skill: args.required("skill")?.into(),
+            command: args.required("command")?.into(),
+            project_root,
+            cwd: args.get("cwd").unwrap_or(".").into(),
+            timeout_seconds: number("timeout", 5)?,
+            max_output_bytes: number("max_output", 131_072)?,
+            env,
+            args: argv.to_vec(),
+        };
+        let out = shared(self.manager().exec_skill_command(&input))?;
+        Ok(json!({"ok": out.exit_code == Some(0), "exec": out}))
     }
     fn dispatch(&self) -> Result<Value> {
         let (command, tail) = split(&self.args, "guide");
@@ -1077,6 +1125,7 @@ impl Cli {
                 let args = Args::parse(rest, "path", "", "")?;
                 skill_check(Path::new(args.required("path")?))
             }
+            "skill" if action == "exec" => self.skill_exec(rest),
             "skill" => invalid(),
             _ => invalid(),
         }
@@ -1143,6 +1192,7 @@ fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
         ("provider", Some("set")) => "executable entry args timeout_seconds env enabled",
         ("run", _) => "profile model reasoning effort workspace seat permissions resume",
         ("doctor", _) => "harness",
+        ("skill", Some("exec")) => "profile skill command project_root cwd timeout max_output env",
         _ => "",
     }
 }
@@ -1521,36 +1571,13 @@ fn skill_check(root: &Path) -> Result<Value> {
     let parent = fs::canonicalize(absolute.parent().ok_or(WireError::InvalidKnobValue)?)?;
     let root = parent.join(absolute.file_name().ok_or(WireError::InvalidKnobValue)?);
     walk(&root, &root, 0, &mut files, &mut 0)?;
-    let mut manifests = Vec::new();
-    for name in ["agent-skill.json", "csk-skill.json"] {
-        if let Some(file) = files.get(name) {
-            let raw = json_ccj::parse(&file.bytes)?;
-            haligward_core::check_skill_inert(
-                raw.get("commands")
-                    .and_then(Value::as_object)
-                    .is_some_and(|m| !m.is_empty()),
-                ["build", "driver", "execution_policy"]
-                    .iter()
-                    .any(|key| raw.get(key).is_some()),
-            )?;
-            manifests.push(raw);
-        }
-    }
-    if manifests.len() > 1 {
-        return invalid();
-    }
-    let raw = manifests
-        .pop()
-        .unwrap_or(json!({"schema_version":1,"name":"skill"}));
-    let manifest = SkillManifest::parse(&json_ccj::canonical(&raw)?)?;
-    let producer = manifest
-        .raw()
-        .get("files")
-        .cloned()
-        .unwrap_or(json!({"include":[],"exclude":[]}));
+    // HW-SKILL-001/004: the same declaration `profile install` reads, co-present files included.
+    let (_, spec) = shared(skill_declaration(&files, None))?;
+    // HW-SKILL-004: runtime/build roots and script command paths are withheld, never checked as content.
     let filter = SkillFilter {
-        producer: json_ccj::decode::<FileSelection>(&json_ccj::canonical(&producer)?)?,
+        producer: spec.files.clone(),
         consumer: FileSelection::default(),
+        withheld: spec.withheld.iter().map(|p| p.as_str().to_owned()).collect(),
     };
     let issues = filter.check(&files)?;
     let quick = quick_validate(
@@ -1560,7 +1587,8 @@ fn skill_check(root: &Path) -> Result<Value> {
             .bytes,
     );
     Ok(
-        json!({"ok":quick == QuickValidateExit::Valid && !issues.iter().any(|i| i.severity == "error"),"quick_validate":quick as u8,"issues":issues}),
+        json!({"ok":quick == QuickValidateExit::Valid && !issues.iter().any(|i| i.severity == "error"),"quick_validate":quick as u8,"issues":issues,
+            "commands":spec.command_diags(spec.name.as_ref().map_or("skill", |n| n.as_str()), SkillInstallMode::Full)}),
     )
 }
 fn output(writer: &mut impl Write, value: impl std::fmt::Display) -> Result<()> {

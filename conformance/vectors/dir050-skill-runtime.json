@@ -1,0 +1,4522 @@
+{
+ "schema": "haligward-conformance-vectors/v1",
+ "suite": "dir050-skill-runtime",
+ "description": "CONF-014 (SPEC-023): legacy Curator v1..9 skill manifests, agents/runtime.json and agent-context.json v1..5 normalization, withheld-root non-resurrection, schema-6 lock allow_exec compatibility, the closed skill-runtime/v1 mode set, core skill admission, capability and inert file-mode decisions, and the opt-in providers.skill_runtime role with the drop-in figaruntime mock.",
+ "requirements": [
+  "HW-SKILL-001",
+  "HW-SKILL-002",
+  "HW-SKILL-003",
+  "HW-SKILL-004",
+  "HW-SKILL-005",
+  "HW-PROV-010",
+  "HW-PROV-011",
+  "HW-PROV-012",
+  "HW-CORE-011",
+  "HW-CORE-012"
+ ],
+ "vectors": [
+  {
+   "id": "adm-inert-absent-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "inert",
+    "handshake": "absent",
+    "advertised": 0,
+    "source_verified": false
+   }
+  },
+  {
+   "id": "adm-inert-unavailable-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "inert",
+    "handshake": "unavailable",
+    "advertised": 8,
+    "source_verified": false
+   }
+  },
+  {
+   "id": "adm-script-absent-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "absent",
+    "advertised": 1,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-script-absent-unverified-refused-before-signer",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "absent",
+    "advertised": 1,
+    "source_verified": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-go-absent-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "absent",
+    "advertised": 2,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-cargo-absent-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "cargo-v1",
+    "handshake": "absent",
+    "advertised": 4,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-script-unavailable-closes",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "unavailable",
+    "advertised": 1,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "adm-go-unavailable-closes",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "unavailable",
+    "advertised": 2,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "adm-script-present-adv1-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "present",
+    "advertised": 1,
+    "source_verified": true
+   }
+  },
+  {
+   "id": "adm-go-present-adv1-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "present",
+    "advertised": 1,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-cargo-present-adv1-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "cargo-v1",
+    "handshake": "present",
+    "advertised": 1,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-go-present-adv2-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "present",
+    "advertised": 2,
+    "source_verified": true
+   }
+  },
+  {
+   "id": "adm-cargo-present-adv3-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "cargo-v1",
+    "handshake": "present",
+    "advertised": 3,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-cargo-present-adv4-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "cargo-v1",
+    "handshake": "present",
+    "advertised": 4,
+    "source_verified": true
+   }
+  },
+  {
+   "id": "adm-script-present-adv0-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "present",
+    "advertised": 0,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "adm-script-present-adv7-admitted",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "present",
+    "advertised": 7,
+    "source_verified": true
+   }
+  },
+  {
+   "id": "adm-script-present-adv8-closes",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "present",
+    "advertised": 8,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "adm-go-present-adv8-closes",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "present",
+    "advertised": 8,
+    "source_verified": true
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
+  },
+  {
+   "id": "adm-script-present-unverified-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "script-worker-v1",
+    "handshake": "present",
+    "advertised": 1,
+    "source_verified": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "adm-go-present-adv2-unverified-refused",
+   "refs": [
+    "HW-CORE-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_admission",
+   "args": {
+    "mode": "go-v1",
+    "handshake": "present",
+    "advertised": 2,
+    "source_verified": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "signer_not_authorized"
+   }
+  },
+  {
+   "id": "cap-all-enforced-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-all-declared-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 31,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-declared-or-enforced-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 5,
+    "enforceable": 26,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-builtin-enforces-env-and-secrets-only-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 3,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-env-read-undeclared-unenforced-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 30,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-env-read-enforced-only-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 30,
+    "enforceable": 1,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-secrets-undeclared-unenforced-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 29,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-secrets-enforced-only-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 29,
+    "enforceable": 2,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-exec-undeclared-unenforced-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 27,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-exec-enforced-only-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 27,
+    "enforceable": 4,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-network-undeclared-unenforced-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 23,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-network-enforced-only-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 23,
+    "enforceable": 8,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-filesystem-undeclared-unenforced-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 15,
+    "enforceable": 0,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-filesystem-enforced-only-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 15,
+    "enforceable": 16,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-not-isolated-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 31,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": false
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_capability_denied"
+   }
+  },
+  {
+   "id": "cap-timeout-0-out-of-bounds",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 0,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "cap-timeout-301-out-of-bounds",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 301,
+    "provider_timeout_seconds": 300,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "cap-timeout-1-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 1,
+    "provider_timeout_seconds": 2,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-timeout-299-provider-300-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 299,
+    "provider_timeout_seconds": 300,
+    "max_output_bytes": 4096,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-timeout-300-provider-300-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 300,
+    "provider_timeout_seconds": 300,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_exec_bounds_exceeded"
+   }
+  },
+  {
+   "id": "cap-timeout-equal-provider-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 30,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_exec_bounds_exceeded"
+   }
+  },
+  {
+   "id": "cap-timeout-above-provider-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 31,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_exec_bounds_exceeded"
+   }
+  },
+  {
+   "id": "cap-max-output-0-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 0,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_exec_bounds_exceeded"
+   }
+  },
+  {
+   "id": "cap-max-output-1-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 1,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-max-output-131072-admitted",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 131072,
+    "isolated": true
+   }
+  },
+  {
+   "id": "cap-max-output-131073-refused",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 31,
+    "timeout_seconds": 10,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 131073,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "skill_exec_bounds_exceeded"
+   }
+  },
+  {
+   "id": "cap-bounds-checked-before-capabilities",
+   "refs": [
+    "HW-CORE-012",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "skill_capability",
+   "args": {
+    "declared": 0,
+    "enforceable": 0,
+    "timeout_seconds": 0,
+    "provider_timeout_seconds": 30,
+    "max_output_bytes": 4096,
+    "isolated": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "inert-mode-0600-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0600"
+   }
+  },
+  {
+   "id": "inert-mode-0644-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0644"
+   }
+  },
+  {
+   "id": "inert-mode-0640-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0640"
+   }
+  },
+  {
+   "id": "inert-mode-0444-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0444"
+   }
+  },
+  {
+   "id": "inert-mode-0400-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0400"
+   }
+  },
+  {
+   "id": "inert-mode-0000-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0000"
+   }
+  },
+  {
+   "id": "inert-mode-100600-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "100600"
+   }
+  },
+  {
+   "id": "inert-mode-100644-admitted",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "100644"
+   }
+  },
+  {
+   "id": "inert-mode-0700-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0700"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0755-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0755"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0664-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0664"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0646-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0646"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-4755-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "4755"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-2644-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "2644"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-1644-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "1644"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0744-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0744"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0610-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0610"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0601-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0601"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0620-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0620"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-0602-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "0602"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "inert-mode-100755-refused",
+   "refs": [
+    "HW-SKILL-003",
+    "HW-CORE-012"
+   ],
+   "kind": "core",
+   "op": "inert_file_mode",
+   "args": {
+    "octal": "100755"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_executable_skill"
+   }
+  },
+  {
+   "id": "mode-script-worker-v1-admitted",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "script-worker-v1"
+   },
+   "expect": {
+    "value": 1
+   }
+  },
+  {
+   "id": "mode-go-v1-admitted",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "go-v1"
+   },
+   "expect": {
+    "value": 2
+   }
+  },
+  {
+   "id": "mode-cargo-v1-admitted",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "cargo-v1"
+   },
+   "expect": {
+    "value": 4
+   }
+  },
+  {
+   "id": "mode-npm-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "npm-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-swift-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "swift-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-node-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "node-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-pnpm-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "pnpm-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-yarn-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "yarn-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-go-repository-v1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "go-repository-v1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-script-worker-v2-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "script-worker-v2"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-Script-Worker-V1-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": "Script-Worker-V1"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "mode-empty-refused",
+   "refs": [
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_mode",
+   "args": {
+    "mode": ""
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_json"
+   }
+  },
+  {
+   "id": "adv-figaruntime-script-and-go",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "go-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "value": {
+     "advertised": 3,
+     "enforceable": 31
+    }
+   }
+  },
+  {
+   "id": "adv-builtin-script-only-honest-enforcement",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [],
+    "enforces": [
+     "env_read",
+     "secrets"
+    ]
+   },
+   "expect": {
+    "value": {
+     "advertised": 1,
+     "enforceable": 3
+    }
+   }
+  },
+  {
+   "id": "adv-go-and-cargo-drivers",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "go-v1",
+     "cargo-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "value": {
+     "advertised": 7,
+     "enforceable": 31
+    }
+   }
+  },
+  {
+   "id": "adv-unknown-enforcement-grants-nothing",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [],
+    "enforces": [
+     "sandbox",
+     "everything"
+    ]
+   },
+   "expect": {
+    "value": {
+     "advertised": 1,
+     "enforceable": 0
+    }
+   }
+  },
+  {
+   "id": "adv-driver-node-v1-closes",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "node-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_invalid_response"
+   }
+  },
+  {
+   "id": "adv-driver-npm-v1-closes",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "npm-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_invalid_response"
+   }
+  },
+  {
+   "id": "adv-driver-swift-v1-closes",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "swift-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_invalid_response"
+   }
+  },
+  {
+   "id": "adv-driver-go-repository-v1-closes",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "script-worker-v1"
+    ],
+    "drivers": [
+     "go-repository-v1"
+    ],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_invalid_response"
+   }
+  },
+  {
+   "id": "adv-driver-listed-as-policy-closes",
+   "refs": [
+    "HW-PROV-011",
+    "HW-PROV-012"
+   ],
+   "kind": "core",
+   "op": "skill_advertised",
+   "args": {
+    "policies": [
+     "go-v1"
+    ],
+    "drivers": [],
+    "enforces": [
+     "env_read",
+     "secrets",
+     "exec",
+     "network",
+     "filesystem"
+    ]
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "provider_invalid_response"
+   }
+  },
+  {
+   "id": "role-skill-runtime-closed-sixth-role",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "skill_runtime"
+   },
+   "expect": {
+    "value": "skill_runtime"
+   }
+  },
+  {
+   "id": "role-skill-runner-unknown",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "provider_role",
+   "args": {
+    "input": "skill_runner"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_provider_role"
+   }
+  },
+  {
+   "id": "env-override-hardened-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "provider_env_override",
+   "args": {
+    "posture": "hardened",
+    "env_override": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_env_override_refused"
+   }
+  },
+  {
+   "id": "env-override-permissive-admitted",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "provider_env_override",
+   "args": {
+    "posture": "permissive",
+    "env_override": true
+   }
+  },
+  {
+   "id": "cfg-providers-skill-runtime-admitted",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "providers": {
+      "skill_runtime": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "cfg-providers-skill-runtime-timeout-0-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "providers": {
+      "skill_runtime": {
+       "executable": "figaruntime",
+       "timeout_seconds": 0
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "cfg-providers-unknown-role-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "providers": {
+      "skill_runner": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_provider_role"
+   }
+  },
+  {
+   "id": "cfg-script-interpreters-admitted",
+   "refs": [
+    "HW-PROV-010",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "script_interpreters": {
+      "python3-v1": "/usr/bin/python3",
+      "sh-v1": "/bin/sh"
+     }
+    }
+   }
+  },
+  {
+   "id": "cfg-script-interpreter-legacy-node-admitted",
+   "refs": [
+    "HW-PROV-010",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "script_interpreters": {
+      "node-v1": "/usr/local/bin/node"
+     }
+    }
+   }
+  },
+  {
+   "id": "cfg-script-interpreter-non-string-refused",
+   "refs": [
+    "HW-PROV-010",
+    "HW-PROV-011"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "script_interpreters": {
+      "sh-v1": 1
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "cfg-user-locked-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "machine_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "skills_root": "skills",
+     "projects": {},
+     "providers": {
+      "skill_runtime": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     },
+     "locked": [
+      "providers.skill_runtime"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "sys-locked-skill-runtime-admitted",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "providers": {
+      "skill_runtime": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     },
+     "locked": [
+      "providers.skill_runtime"
+     ]
+    }
+   }
+  },
+  {
+   "id": "sys-locked-skill-runtime-without-entry-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "providers": {
+      "runtime_provider": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     },
+     "locked": [
+      "providers.skill_runtime"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "sys-locked-unknown-role-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "system_config",
+   "args": {
+    "doc": {
+     "schema_version": 12,
+     "providers": {
+      "skill_runtime": {
+       "executable": "figaruntime",
+       "timeout_seconds": 30
+      }
+     },
+     "locked": [
+      "providers.skill_runner"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "knob-providers-skill-runtime-entry-admitted",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "providers.skill_runtime",
+    "value": {
+     "executable": "figaruntime",
+     "timeout_seconds": 30
+    }
+   }
+  },
+  {
+   "id": "knob-providers-skill-runtime-timeout-301-refused",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "core",
+   "op": "knob_value",
+   "args": {
+    "knob": "providers.skill_runtime",
+    "value": {
+     "executable": "figaruntime",
+     "timeout_seconds": 301
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "provider_timeout_out_of_bounds"
+   }
+  },
+  {
+   "id": "ctx-v1-plain-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 1,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v2-plain-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v3-plain-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v4-plain-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 4,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v5-plain-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 5,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v1-codex-settings-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 1,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {}
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "ctx-v2-codex-settings-empty-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {}
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v3-codex-settings-empty-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {}
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v4-codex-settings-empty-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 4,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {}
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v5-codex-settings-empty-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 5,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {}
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v3-codex-settings-non-empty-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "team-root",
+    "version": "1.0.0",
+    "codex_settings": {
+     "model": "example"
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-v6-unsupported",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 6,
+    "name": "team-root",
+    "version": "1.0.0"
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "ctx-v2-runtime-commands-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "mode": "runtime",
+       "commands": [
+        "build",
+        "lint"
+       ]
+      }
+     }
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v2-context-mode-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "mode": "context"
+      }
+     }
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-commands-without-runtime-mode-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "mode": "full",
+       "commands": [
+        "build"
+       ]
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-commands-without-mode-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "commands": [
+        "build"
+       ]
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-runtime-mode-empty-commands-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "mode": "runtime",
+       "commands": []
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-unknown-install-mode-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "mode": "exec"
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-v4-skill-capabilities-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 4,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "capabilities": {
+        "network": [
+         "api.example.com"
+        ],
+        "filesystem": "repo",
+        "env_read": [
+         "EXAMPLE_TOKEN"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v3-skill-capabilities-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 3,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "capabilities": {
+        "network": []
+       }
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "ctx-v4-skill-capabilities-unknown-field-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 4,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "capabilities": {
+        "script_worker": {
+         "language": "python"
+        }
+       }
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "ctx-v2-skill-files-admitted",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "files": {
+        "include": [
+         "SKILL.md",
+         "references"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "is_root": true
+  },
+  {
+   "id": "ctx-v1-skill-files-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 1,
+    "name": "team-root",
+    "version": "1.0.0",
+    "requires": {
+     "skills": {
+      "tool": {
+       "git": "https://github.com/example-org/skills",
+       "tag": "v1.0.0",
+       "files": {
+        "include": [
+         "SKILL.md"
+        ]
+       }
+      }
+     }
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "ctx-weights-key-invalid-refused",
+   "refs": [
+    "HW-SKILL-001"
+   ],
+   "kind": "context_manifest",
+   "manifest": {
+    "schema_version": 2,
+    "name": "team-root",
+    "version": "1.0.0",
+    "weights": {
+     "Bad Name": 1
+    }
+   },
+   "is_root": true,
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v1-open-world-script-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 1,
+     "name": "tool",
+     "legacy_extra": true,
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.sh",
+       "note": "x"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 1,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts/run.sh"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v1-pathless-script-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 1,
+     "name": "tool",
+     "commands": {
+      "run": {
+       "type": "script"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 1,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v1-build-repositories-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 1,
+     "name": "tool",
+     "build_repositories": {}
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v2-system-command-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "fmt": {
+       "type": "system",
+       "command": "gofmt",
+       "hint": "install Go"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 2,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "fmt",
+       "kind": "system",
+       "binary": "gofmt",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v2-script-runtime-root-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.sh"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "scripts/run.sh"
+    ]
+   },
+   "expect": {
+    "value": {
+     "schema": 2,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts",
+      "scripts/run.sh"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v2-script-unbound-path-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.sh"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "scripts/other.sh"
+    ]
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v2-script-outside-runtime-root-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "tools/run.sh"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v2-script-without-path-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "run": {
+       "type": "script"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v2-untyped-command-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "build": {
+       "command": "make"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v2-script-escape-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "../run.sh"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "path_invalid_component"
+   }
+  },
+  {
+   "id": "spec-v2-name-invalid-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "Bad Name"
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v3-capabilities-required-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 3,
+     "name": "tool"
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v3-capabilities-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 3,
+     "name": "tool",
+     "capabilities": {
+      "network": [
+       "api.example.com"
+      ],
+      "env_read": [
+       "EXAMPLE_TOKEN"
+      ],
+      "filesystem": "repo"
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 3,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": []
+    }
+   }
+  },
+  {
+   "id": "spec-v3-capabilities-script-worker-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 3,
+     "name": "tool",
+     "capabilities": {
+      "script_worker": {}
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v6-go-build-root-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src/cmd/cli"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "src/cmd/cli/main.go",
+     "src/go.mod"
+    ]
+   },
+   "expect": {
+    "value": {
+     "schema": 6,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "src"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "cli",
+       "kind": "compiled",
+       "driver": "go-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v6-go-build-root-context-not-requested",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src/cmd/cli"
+      }
+     }
+    },
+    "mode": "context"
+   },
+   "expect": {
+    "value": {
+     "schema": 6,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "src"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "cli",
+       "kind": "compiled",
+       "driver": "go-v1",
+       "status": "not_requested"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v6-cargo-build-root-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "cargo-v1",
+       "source_dir": "src"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 6,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "src"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "cli",
+       "kind": "compiled",
+       "driver": "cargo-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v6-build-root-absent-from-tree-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src/cmd/cli"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md"
+    ]
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v6-unused-build-root-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src",
+      "lib"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src/cmd/cli"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v6-build-outside-root-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "cmd/cli"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v6-unknown-driver-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "npm-v1",
+       "source_dir": "src"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v6-go-repository-driver-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "commands": {
+      "lint": {
+       "type": "build",
+       "driver": "go-repository-v1",
+       "repository": "tools",
+       "target": "lint"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v4-skill-dependency-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 4,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "skills": {
+       "helper": {
+        "git": "https://github.com/example-org/skills",
+        "ref": {
+         "kind": "revision",
+         "value": "3333333333333333333333333333333333333333"
+        },
+        "mode": "context"
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 4,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": []
+    }
+   }
+  },
+  {
+   "id": "spec-v4-mcp-dependency-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 4,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "mcp_servers": {
+       "docs": {
+        "hint": "documentation server"
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v5-mcp-dependency-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 5,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "mcp_servers": {
+       "docs": {
+        "hint": "documentation server",
+        "required_in": "any"
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 5,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": []
+    }
+   }
+  },
+  {
+   "id": "spec-v5-build-command-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 5,
+     "name": "tool",
+     "capabilities": {},
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v5-build-roots-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 5,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v7-go-repository-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 7,
+     "name": "tool",
+     "capabilities": {},
+     "build_repositories": {
+      "tools": {
+       "git": "https://github.com/example-org/tools",
+       "locked_commit": {
+        "object_format": "sha1",
+        "hex": "2222222222222222222222222222222222222222"
+       },
+       "tag": "v1.2.3"
+      }
+     },
+     "commands": {
+      "lint": {
+       "type": "build",
+       "driver": "go-repository-v1",
+       "repository": "tools",
+       "target": "lint"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 7,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "lint",
+       "kind": "compiled",
+       "driver": "go-repository-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v7-unused-build-repository-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 7,
+     "name": "tool",
+     "capabilities": {},
+     "build_repositories": {
+      "tools": {
+       "git": "https://github.com/example-org/tools",
+       "locked_commit": {
+        "object_format": "sha1",
+        "hex": "2222222222222222222222222222222222222222"
+       },
+       "tag": "v1.2.3"
+      }
+     },
+     "commands": {}
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v7-locked-commit-format-mismatch-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 7,
+     "name": "tool",
+     "capabilities": {},
+     "build_repositories": {
+      "tools": {
+       "git": "https://github.com/example-org/tools",
+       "locked_commit": {
+        "object_format": "sha256",
+        "hex": "2222222222222222222222222222222222222222"
+       }
+      }
+     },
+     "commands": {
+      "lint": {
+       "type": "build",
+       "driver": "go-repository-v1",
+       "repository": "tools",
+       "target": "lint"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v6-build-repositories-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_repositories": {
+      "tools": {
+       "git": "https://github.com/example-org/tools",
+       "locked_commit": {
+        "object_format": "sha1",
+        "hex": "2222222222222222222222222222222222222222"
+       },
+       "tag": "v1.2.3"
+      }
+     },
+     "commands": {}
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v8-script-worker-runtime-root-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "scripts/run.py"
+    ]
+   },
+   "expect": {
+    "value": {
+     "schema": 8,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts",
+      "scripts/run.py"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "driver": "script-worker-v1",
+       "interpreter": "python3-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v8-sh-interpreter-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.sh",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "sh-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 8,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts",
+      "scripts/run.sh"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "driver": "script-worker-v1",
+       "interpreter": "sh-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v8-legacy-node-interpreter-diagnosable",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.js",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "node-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 8,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts",
+      "scripts/run.js"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "driver": "script-worker-v1",
+       "interpreter": "node-v1",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v8-unknown-execution-policy-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "npm-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v8-policy-without-interpreter-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v8-unknown-interpreter-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "ruby-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v7-execution-policy-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 7,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v8-runtime-and-build-roots-overlap-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     },
+     "build_roots": [
+      "scripts"
+     ]
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v9-dependencies-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 9,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "commands": {
+       "jq": {
+        "type": "system",
+        "command": "jq"
+       },
+       "fmt": {
+        "type": "skill",
+        "skill": "helper",
+        "command": "fmt"
+       }
+      },
+      "skills": {
+       "helper": {
+        "git": "https://github.com/example-org/skills",
+        "ref": {
+         "kind": "tag",
+         "value": "v1.0.0"
+        },
+        "mode": "context",
+        "directory": "skills/helper"
+       }
+      },
+      "mcp_servers": {
+       "docs": {
+        "hint": "documentation server",
+        "transport": "stdio"
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 9,
+     "source": "agent-skill.json",
+     "name": "tool",
+     "withheld": [],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "fmt",
+       "kind": "dependency",
+       "binary": "fmt",
+       "status": "external_path_expected"
+      },
+      {
+       "skill": "tool",
+       "command": "jq",
+       "kind": "dependency",
+       "binary": "jq",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-v8-dependency-directory-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "commands": {
+       "jq": {
+        "type": "system",
+        "command": "jq"
+       },
+       "fmt": {
+        "type": "skill",
+        "skill": "helper",
+        "command": "fmt"
+       }
+      },
+      "skills": {
+       "helper": {
+        "git": "https://github.com/example-org/skills",
+        "ref": {
+         "kind": "tag",
+         "value": "v1.0.0"
+        },
+        "mode": "context",
+        "directory": "skills/helper"
+       }
+      },
+      "mcp_servers": {
+       "docs": {
+        "hint": "documentation server",
+        "transport": "stdio"
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "spec-v9-dependency-floating-ref-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 9,
+     "name": "tool",
+     "capabilities": {},
+     "dependencies": {
+      "skills": {
+       "helper": {
+        "git": "https://github.com/example-org/skills",
+        "ref": {
+         "kind": "tag",
+         "value": "v1.*"
+        }
+       }
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "spec-v10-unsupported",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 10,
+     "name": "tool"
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unsupported_schema_version"
+   }
+  },
+  {
+   "id": "spec-csk-legacy-source-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "csk-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.sh"
+      }
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 2,
+     "source": "csk-skill.json",
+     "name": "tool",
+     "withheld": [
+      "scripts/run.sh"
+     ],
+     "skill_commands": [
+      {
+       "skill": "tool",
+       "command": "run",
+       "kind": "script",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-runtime-json-admitted",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agents/runtime.json",
+    "manifest": {
+     "commands": {
+      "run": "scripts/run.sh",
+      "win": "scripts/run.cmd"
+     }
+    }
+   },
+   "expect": {
+    "value": {
+     "schema": 1,
+     "source": "agents/runtime.json",
+     "name": null,
+     "withheld": [
+      "scripts/run.cmd",
+      "scripts/run.sh"
+     ],
+     "skill_commands": [
+      {
+       "skill": "skill",
+       "command": "run",
+       "kind": "script",
+       "status": "external_path_expected"
+      },
+      {
+       "skill": "skill",
+       "command": "win",
+       "kind": "script",
+       "status": "external_path_expected"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "spec-runtime-json-escape-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agents/runtime.json",
+    "manifest": {
+     "commands": {
+      "run": "../run.sh"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "path_invalid_component"
+   }
+  },
+  {
+   "id": "spec-runtime-json-non-string-command-refused",
+   "refs": [
+    "HW-SKILL-001",
+    "HW-SKILL-002"
+   ],
+   "kind": "core",
+   "op": "skill_runtime_spec",
+   "args": {
+    "source": "agents/runtime.json",
+    "manifest": {
+     "commands": {
+      "run": {
+       "path": "x"
+      }
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "select-runtime-root-not-resurrected-by-consumer-include",
+   "refs": [
+    "HW-SKILL-004"
+   ],
+   "kind": "core",
+   "op": "skill_select",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "references/guide.md",
+     "scripts/lib/util.py",
+     "scripts/run.py"
+    ],
+    "consumer": {
+     "include": [
+      "scripts",
+      "references"
+     ]
+    }
+   },
+   "expect": {
+    "value": [
+     "SKILL.md",
+     "references/guide.md"
+    ]
+   }
+  },
+  {
+   "id": "select-control-same-include-without-withheld-roots",
+   "refs": [
+    "HW-SKILL-004"
+   ],
+   "kind": "core",
+   "op": "skill_select",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool"
+    },
+    "tree": [
+     "SKILL.md",
+     "references/guide.md",
+     "scripts/lib/util.py",
+     "scripts/run.py"
+    ],
+    "consumer": {
+     "include": [
+      "scripts",
+      "references"
+     ]
+    }
+   },
+   "expect": {
+    "value": [
+     "SKILL.md",
+     "references/guide.md",
+     "scripts/lib/util.py",
+     "scripts/run.py"
+    ]
+   }
+  },
+  {
+   "id": "select-build-root-not-resurrected-by-producer-and-consumer",
+   "refs": [
+    "HW-SKILL-004"
+   ],
+   "kind": "core",
+   "op": "skill_select",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 6,
+     "name": "tool",
+     "capabilities": {},
+     "build_roots": [
+      "src"
+     ],
+     "commands": {
+      "cli": {
+       "type": "build",
+       "driver": "go-v1",
+       "source_dir": "src/cmd/cli"
+      }
+     },
+     "files": {
+      "include": [
+       "src",
+       "references"
+      ]
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "references/a.md",
+     "src/cmd/cli/main.go",
+     "src/go.mod"
+    ],
+    "consumer": {
+     "include": [
+      "src",
+      "references",
+      "src/cmd/cli/main.go"
+     ]
+    }
+   },
+   "expect": {
+    "value": [
+     "SKILL.md",
+     "references/a.md"
+    ]
+   }
+  },
+  {
+   "id": "select-control-producer-and-consumer-select-src",
+   "refs": [
+    "HW-SKILL-004"
+   ],
+   "kind": "core",
+   "op": "skill_select",
+   "args": {
+    "source": "agent-skill.json",
+    "manifest": {
+     "schema_version": 2,
+     "name": "tool",
+     "files": {
+      "include": [
+       "src",
+       "references"
+      ]
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "references/a.md",
+     "src/cmd/cli/main.go",
+     "src/go.mod"
+    ],
+    "consumer": {
+     "include": [
+      "src",
+      "references"
+     ]
+    }
+   },
+   "expect": {
+    "value": [
+     "SKILL.md",
+     "references/a.md",
+     "src/cmd/cli/main.go",
+     "src/go.mod"
+    ]
+   }
+  },
+  {
+   "id": "select-runtime-json-withholds-only-command-paths",
+   "refs": [
+    "HW-SKILL-004"
+   ],
+   "kind": "core",
+   "op": "skill_select",
+   "args": {
+    "source": "agents/runtime.json",
+    "manifest": {
+     "commands": {
+      "run": "scripts/run.sh"
+     }
+    },
+    "tree": [
+     "SKILL.md",
+     "scripts/other.sh",
+     "scripts/run.sh"
+    ]
+   },
+   "expect": {
+    "value": [
+     "SKILL.md",
+     "scripts/other.sh"
+    ]
+   }
+  },
+  {
+   "id": "lock-v6-allow-exec-true-readable",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "allow_exec": true
+   }
+  },
+  {
+   "id": "lock-v6-allow-exec-false-readable",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "allow_exec": false
+   }
+  },
+  {
+   "id": "lock-v6-allow-exec-absent-readable",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "lock-v6-allow-exec-non-bool-refused",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "allow_exec": "yes"
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "lock-v6-manifest-digest-tamper-refused",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 8,
+     "name": "tool",
+     "capabilities": {},
+     "runtime_roots": [
+      "scripts"
+     ],
+     "commands": {
+      "run": {
+       "type": "script",
+       "unix_path": "scripts/run.py",
+       "execution_policy": "script-worker-v1",
+       "interpreter": "python3-v1"
+      }
+     }
+    },
+    "allow_exec": true,
+    "tamper": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "lock_digest_mismatch"
+   }
+  },
+  {
+   "id": "lock-v6-runtime-json-declaration-readable",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agents/runtime.json",
+    "declaration": {
+     "commands": {
+      "run": "scripts/run.sh"
+     }
+    },
+    "allow_exec": false
+   }
+  },
+  {
+   "id": "lock-v6-declaration-grammar-rechecked",
+   "refs": [
+    "HW-SKILL-005"
+   ],
+   "kind": "core",
+   "op": "skill_lock",
+   "args": {
+    "declaration_path": "agent-skill.json",
+    "declaration": {
+     "schema_version": 2,
+     "name": "tool",
+     "build_roots": [
+      "src"
+     ]
+    },
+    "allow_exec": true
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "unknown_field"
+   }
+  },
+  {
+   "id": "mock-skill-runtime-opt-in",
+   "refs": [
+    "HW-PROV-010",
+    "HW-CORE-011"
+   ],
+   "kind": "provider",
+   "scenario": "skill_runtime_opt_in"
+  },
+  {
+   "id": "mock-figaruntime-drop-in",
+   "refs": [
+    "HW-PROV-010",
+    "HW-PROV-011",
+    "HW-PROV-012",
+    "HW-CORE-011",
+    "HW-CORE-012"
+   ],
+   "kind": "provider",
+   "scenario": "figaruntime_drop_in"
+  },
+  {
+   "id": "mock-every-role-includes-skill-runtime",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "provider",
+   "scenario": "five_roles"
+  },
+  {
+   "id": "mock-disabled-roles-include-skill-runtime",
+   "refs": [
+    "HW-PROV-010"
+   ],
+   "kind": "provider",
+   "scenario": "disabled_roles"
+  },
+  {
+   "id": "mock-wrong-protocol-closes-skill-runtime",
+   "refs": [
+    "HW-PROV-011"
+   ],
+   "kind": "provider",
+   "scenario": "wrong_protocol"
+  }
+ ]
+}

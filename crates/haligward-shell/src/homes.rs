@@ -76,6 +76,25 @@ pub(crate) fn read_surface_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>
     walk(root, root, &mut files, &mut 0, 0)?;
     Ok(files)
 }
+/// `HW-SKILL-003`: an inert skill file carries no execute, set-id, sticky or group/other-write bit.
+fn inert_mode(path: &Path) -> Result<(), ProfileError> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(core::check_inert_file_mode(fs::symlink_metadata(path)?.mode() & 0o7777)?)
+}
+/// `HW-SKILL-003` from the installed lock, never the mutable marker: every locked skill file in
+/// `skill_root` whose mode carries a forbidden bit is drift (a missing file is reported elsewhere).
+pub(crate) fn locked_mode_drift(lock: &ContextLock, skill_root: &Path, drift: &mut Vec<String>) {
+    for manifest in lock.skill_integrity.iter().flatten().filter_map(|entry| entry.get("manifest")) {
+        let name = manifest.get("name").and_then(Value::as_str).filter(|n| ProfileId::parse(n).is_ok());
+        let files = manifest.get("files").and_then(Value::as_array).into_iter().flatten();
+        let paths = files.filter_map(|f| f.get("path").and_then(Value::as_str)).filter(|p| RepoRelPath::parse(p).is_ok());
+        for path in paths.filter_map(|p| name.map(|n| format!("{n}/{p}"))) {
+            if let Err(ProfileError::Core(error)) = inert_mode(&skill_root.join(&path)) {
+                drift.push(format!("skills: {path}: mode {error:?}"));
+            }
+        }
+    }
+}
 fn enabled(mask: u32, h: Harness) -> Result<bool, ProfileError> {
     match core::harness_effect_allowed(mask, h) {
         Ok(()) => Ok(true),
@@ -217,26 +236,10 @@ pub fn materialize_managed_homes(
         }
         let skill_root = home.join(skills_path);
         private_dir(&skill_root)?;
+        // Inert skills are written `0o600` whatever executable bit the lock records as provenance.
         for (path, bytes) in &skill_files {
             atomic_write(&skill_root.join(path), bytes)?;
-        }
-        #[cfg(unix)]
-        for manifest in lock.skill_integrity.iter().flatten().filter_map(|entry| entry.get("manifest")) {
-            use std::os::unix::fs::PermissionsExt;
-            let name = manifest.get("name").and_then(Value::as_str).ok_or(CoreError::EvidenceUnavailable)?;
-            for file in
-                manifest.get("files").and_then(Value::as_array).ok_or(CoreError::EvidenceUnavailable)?
-            {
-                let path = file.get("path").and_then(Value::as_str).ok_or(CoreError::EvidenceUnavailable)?;
-                let path = skill_root.join(name).join(path);
-                reject_symlinks(&path)?;
-                let executable =
-                    file.get("executable").and_then(Value::as_bool).ok_or(CoreError::EvidenceUnavailable)?;
-                fs::set_permissions(
-                    path,
-                    fs::Permissions::from_mode(if executable { 0o700 } else { 0o600 }),
-                )?;
-            }
+            inert_mode(&skill_root.join(path))?;
         }
         if matches!(h, Harness::ClaudeCode) {
             // Explicit parent exclusions apply regardless of selected config home.
@@ -348,6 +351,11 @@ pub fn inspect_managed_homes(
                     reject_symlinks(&target)?;
                     if target.is_dir() {
                         for (relative, bytes) in read_surface_tree(&target)? {
+                            if surface == "skills"
+                                && let Err(error) = inert_mode(&target.join(&relative))
+                            {
+                                inspection.drift.push(format!("skills: {path}/{relative}: mode {error}"));
+                            }
                             let relative = if surface == "skills" {
                                 let (_, skills) = layout(h);
                                 if path == skills {

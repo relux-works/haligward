@@ -141,6 +141,7 @@ impl Coded for haligward_shell::profiles::ProfileError {
         match self {
             ProfileError::Wire(e) => e.verdict(),
             ProfileError::Core(e) => e.verdict(),
+            ProfileError::Shell(e) => e.as_ref().verdict(),
             ProfileError::ConfirmationRequired => "Refuse",
             ProfileError::Io(_) | ProfileError::Invalid(_) | ProfileError::Detail(_) => "Close",
         }
@@ -150,6 +151,7 @@ impl Coded for haligward_shell::profiles::ProfileError {
         match self {
             ProfileError::Wire(e) => Coded::code(e),
             ProfileError::Core(e) => Coded::code(e),
+            ProfileError::Shell(e) => Coded::code(e.as_ref()),
             ProfileError::ConfirmationRequired => "confirmation_required".to_owned(),
             ProfileError::Io(_) | ProfileError::Invalid(_) | ProfileError::Detail(_) => {
                 "evidence_unavailable".to_owned()

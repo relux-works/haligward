@@ -41,6 +41,11 @@ pub const MARKER_SCHEMA_V3: u16 = 0x0003;
 pub const MARKER_SCHEMA_V4: u16 = 0x0004;
 pub const MARKER_SCHEMA_V7: u16 = 0x0007;
 
+pub const SKILL_CAP_ALL_MASK: u32 = 0x001F;
+pub const SKILL_SUPPORT_ALL_MASK: u32 = 0x0007;
+pub const MAX_SKILL_OUTPUT_BYTES: u32 = 0x0002_0000;
+pub const INERT_MODE_FORBIDDEN_MASK: u32 = 0x0E5B;
+
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
 pub enum VerdictKind {
@@ -81,6 +86,32 @@ pub enum ProviderRole {
     SeatProvider,
     CapabilityProxy,
     EgressFirewall,
+    SkillRuntime,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub enum SkillRuntimeMode {
+    Inert,
+    ScriptV1,
+    BuildGoV1,
+    BuildCargoV1,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct SkillCapabilitySet {
+    pub declared: u32,
+    pub enforceable: u32,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct SkillExecRequest {
+    pub timeout_seconds: u32,
+    pub provider_timeout_seconds: u32,
+    pub max_output_bytes: u32,
+    pub isolated: bool,
 }
 
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
@@ -192,6 +223,8 @@ pub enum CoreError {
     RequiredSkillFileMissing,
     SkillBoundsExceeded,
     CcjNumberOutOfBounds,
+    SkillCapabilityDenied,
+    SkillExecBoundsExceeded,
     // Harness, provider & publication errors
     UnsupportedHarness,
     HarnessDisabled,

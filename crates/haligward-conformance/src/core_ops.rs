@@ -1,15 +1,20 @@
 //! Table of pure operations replayed from `core` vectors: `haligward-core`
 //! decisions and the `haligward-wire` identifier/knob parsers that feed them.
-use crate::outcome::{Coded, Expect, check_result, verdict_name};
+use crate::{
+    outcome::{Coded, Expect, check_result, verdict_name},
+    wire_cases,
+};
 use haligward_core::{
     self as hc, CoreError, Harness, KnobKind, ObservationKind, Posture, ProfileSelKind,
-    PublicationPhase, SigAlg, Verdict, VerdictKind,
+    PublicationPhase, SigAlg, SkillCapabilitySet, SkillExecRequest, SkillRuntimeMode, Verdict,
+    VerdictKind,
 };
 use haligward_wire::{
     WireError, agentquery,
     config::{MachineConfig, SystemConfig},
     ident::{HarnessExt, SourceId, matches_prefix, provider_name, provider_role},
     knob::{parse_knob_path, parse_knob_string, parse_knob_value, render_knob_path},
+    providers_wire::SkillMode,
 };
 use serde_json::{Value, json};
 
@@ -115,6 +120,16 @@ fn observation(name: &str) -> Result<ObservationKind, String> {
         "unavailable" => Ok(ObservationKind::Unavailable),
         other => Err(format!("unknown observation {other:?}")),
     }
+}
+
+/// `"inert"` or a closed wire mode id (`HW-PROV-012`); anything else is a vector bug.
+fn skill_runtime_mode(name: &str) -> Result<SkillRuntimeMode, String> {
+    if name == "inert" {
+        return Ok(SkillRuntimeMode::Inert);
+    }
+    serde_json::from_value::<SkillMode>(json!(name))
+        .map(SkillMode::to_core)
+        .map_err(|_| format!("unknown skill runtime mode {name:?}"))
 }
 
 fn sig_alg(name: &str) -> Result<SigAlg, String> {
@@ -233,6 +248,34 @@ fn run(op: &str, args: &Value) -> Op {
             a.bool("commands")?,
             a.bool("build_driver")?,
         )),
+        "skill_admission" => unit(hc::evaluate_skill_admission(
+            skill_runtime_mode(a.str("mode")?)?,
+            observation(a.str("handshake")?)?,
+            a.u32("advertised")?,
+            a.bool("source_verified")?,
+        )),
+        "skill_capability" => unit(hc::evaluate_skill_capability(
+            SkillCapabilitySet {
+                declared: a.u32("declared")?,
+                enforceable: a.u32("enforceable")?,
+            },
+            SkillExecRequest {
+                timeout_seconds: a.u32("timeout_seconds")?,
+                provider_timeout_seconds: a.u32("provider_timeout_seconds")?,
+                max_output_bytes: a.u32("max_output_bytes")?,
+                isolated: a.bool("isolated")?,
+            },
+        )),
+        // The mode is octal text (`"0644"`, `"4755"`): JSON has no octal literal.
+        "inert_file_mode" => unit(hc::check_inert_file_mode(
+            u32::from_str_radix(a.str("octal")?, 8)
+                .map_err(|_| "argument \"octal\" is not octal text".to_owned())?,
+        )),
+        "skill_runtime_spec" => Ok(wire_cases::skill_runtime_spec(args)??),
+        "skill_select" => Ok(wire_cases::skill_select(args)??),
+        "skill_lock" => Ok(wire_cases::skill_lock(args)??),
+        "skill_mode" => Ok(wire_cases::skill_mode(a.str("mode")?)??),
+        "skill_advertised" => Ok(wire_cases::skill_advertised(args)??),
         "skill_file_admission" => Ok(json!(hc::decide_skill_file_admission(
             a.bool("hard_excluded")?,
             a.bool("required")?,

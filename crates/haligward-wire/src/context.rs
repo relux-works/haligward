@@ -4,6 +4,7 @@ use crate::{
     config::{array, enumeration, member, object, shape, string},
     ident::{HarnessExt, ProfileId, RepoRelPath, SourceId},
     json_ccj::{self, sha256_hex},
+    skill::{ManifestSource, SkillCapabilities, SkillRequirement, SkillRuntimeSpec},
     sshsig::object_id,
 };
 use haligward_core::types::{Harness, PlacementRule, WinnerRule};
@@ -320,7 +321,7 @@ fn validate_integrity(
     let m = member(entry, "manifest")?;
     shape(
         m,
-        "schema!:s name!:s source!:s commit!:s state_sha256!:s directory!:s manifest_kind!:s declaration_path!:s declaration_sha256!:s declaration!:o hash_version!:n content_sha256!:s files!:a file_selection:o context_files:l",
+        "schema!:s name!:s source!:s commit!:s state_sha256!:s directory!:s manifest_kind!:s declaration_path!:s declaration_sha256!:s declaration!:o hash_version!:n content_sha256!:s files!:a file_selection:o context_files:l allow_exec:b",
     )?;
     if member(m, "schema")? != "curator.skill-integrity/1"
         || member(m, "hash_version")?.as_u64() != Some(2)
@@ -340,7 +341,8 @@ fn validate_integrity(
             return Err(WireError::LockDigestMismatch);
         }
     }
-    validate_skill(member(m, "declaration")?)?;
+    let source = ManifestSource::parse(string(member(m, "declaration_path")?)?)?;
+    SkillRuntimeSpec::from_value(source, member(m, "declaration")?)?;
     let mut prior = None;
     for f in array(member(m, "files")?)? {
         shape(f, "path!:s size!:n executable!:b sha256!:s")?;
@@ -534,10 +536,17 @@ fn validate_context(v: &Value) -> Result<()> {
             return Err(WireError::InvalidKnobValue);
         }
     }
-    if let Some(settings) = v.get("codex_settings")
-        && (schema < 2 || !object(settings)?.is_empty())
-    {
-        return Err(WireError::UnsupportedSchemaVersion);
+    for name in v.get("weights").and_then(Value::as_object).into_iter().flat_map(|m| m.keys()) {
+        ProfileId::parse(name)?;
+    }
+    // `codex_settings` is a v2+ placeholder: `{}` is accepted and carried by no DTO field.
+    if let Some(settings) = v.get("codex_settings") {
+        if schema < 2 {
+            return Err(WireError::UnknownField);
+        }
+        if !object(settings)?.is_empty() {
+            return Err(WireError::InvalidKnobValue);
+        }
     }
     if let Some(start) = v.get("startup_verification") {
         if schema < 3 {
@@ -597,64 +606,32 @@ fn validate_context(v: &Value) -> Result<()> {
                 if selectors > 1 || !relative && selectors != 1 {
                     return Err(WireError::InvalidKnobValue);
                 }
-                if let Some(mode) = r.get("mode") {
-                    enumeration(mode, "context|full|runtime")?;
+                if family != "skills" {
+                    continue;
+                }
+                SkillRequirement::parse(r)?;
+                let [files, include, exclude] = ["files", "include", "exclude"].map(|k| r.get(k).is_some());
+                if files && (include || exclude) || schema < 2 && (files || include || exclude) {
+                    return Err(WireError::InvalidKnobValue);
                 }
                 if let Some(files) = r.get("files") {
-                    if schema < 2 || r.get("include").is_some() || r.get("exclude").is_some() {
-                        return Err(WireError::InvalidKnobValue);
-                    }
                     let f: FileSelection = serde_json::from_value(files.clone())?;
                     f.validate()?;
                 }
-                if r.get("capabilities").is_some() && schema < 4 {
-                    return Err(WireError::UnsupportedSchemaVersion);
+                if let Some(capabilities) = r.get("capabilities") {
+                    if schema < 4 {
+                        return Err(WireError::UnsupportedSchemaVersion);
+                    }
+                    SkillCapabilities::parse(capabilities)?;
                 }
             }
         }
     }
     Ok(())
 }
+/// The legacy manifest grammar; declared commands and roots are typed, not refused.
 fn validate_skill(v: &Value) -> Result<()> {
-    let schema = member(v, "schema_version")?
-        .as_u64()
-        .filter(|n| (1..=9).contains(n))
-        .ok_or(WireError::UnsupportedSchemaVersion)?;
-    let _ = schema;
-    // Inert admission rejects any executable directive before shape decoding.
-    fn executable(v: &Value) -> bool {
-        match v {
-            Value::Object(m) => m.iter().any(|(k, v)| {
-                matches!(
-                    k.as_str(),
-                    "build" | "execution_policy" | "script_worker" | "driver" | "source_dir"
-                ) || k == "commands" && v.as_object().is_none_or(|m| !m.is_empty())
-                    || executable(v)
-            }),
-            Value::Array(a) => a.iter().any(executable),
-            _ => false,
-        }
-    }
-    if executable(v) {
-        return Err(WireError::UnsupportedExecutableSkill);
-    }
-    shape(
-        v,
-        "schema_version!:n name:s version:s description:s runtime_roots:l build_roots:l commands:o capabilities:o requires:o dependencies:o build_repositories:o files:o include:l exclude:l",
-    )?;
-    for k in ["runtime_roots", "build_roots", "build_repositories"] {
-        if v.get(k).is_some_and(|v| {
-            v.as_array().is_some_and(|a| !a.is_empty())
-                || v.as_object().is_some_and(|m| !m.is_empty())
-        }) {
-            return Err(WireError::UnsupportedExecutableSkill);
-        }
-    }
-    if let Some(files) = v.get("files") {
-        let f: FileSelection = serde_json::from_value(files.clone())?;
-        f.validate()?;
-    }
-    Ok(())
+    SkillRuntimeSpec::from_value(ManifestSource::AgentSkill, v).map(drop)
 }
 fn validate_marker(v: &Value) -> Result<()> {
     shape(
@@ -927,6 +904,8 @@ impl FileSelection {
 pub struct SkillFilter {
     pub producer: FileSelection,
     pub consumer: FileSelection,
+    /// Hard exclusions (paths and their descendants) that no include can resurrect.
+    pub withheld: Vec<String>,
 }
 #[derive(Debug, Clone)]
 pub struct SkillFile {
@@ -957,7 +936,11 @@ impl SkillFilter {
                 return Err(WireError::PathEscapeRefused);
             }
             let excluded = path.split('/').any(|part| ".git .github .gitlab-ci.yml .venv __pycache__ *.pyc node_modules tests test __tests__ README* CHANGELOG* LICENSE* Makefile setup.py pyproject.toml requirements*.txt .DS_Store .gitignore".split_whitespace().any(|p| glob_matches(p,part)));
+            let withheld = self.withheld.iter().any(|w| {
+                path.strip_prefix(w.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            });
             if !excluded
+                && !withheld
                 && (path == "SKILL.md"
                     || self.producer.permits(path) && self.consumer.permits(path))
             {
@@ -1015,10 +998,10 @@ impl SkillFilter {
                     l.strip_prefix("#!")
                         .is_some_and(|p| p.trim().starts_with('/'))
                 }) {
-                    issue("skill.script_missing_shebang", "error");
+                    issue("skill.script_missing_shebang", "warn");
                 }
                 if !file.executable {
-                    issue("skill.script_not_executable", "error");
+                    issue("skill.script_not_executable", "warn");
                 }
             }
         }

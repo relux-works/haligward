@@ -302,11 +302,12 @@ pub fn gate(root: &Path, ceilings: Ceilings) -> Vec<(String, Result<(), String>)
 /// `(path suffix, word)` pairs that name a stripped subsystem only as a documented
 /// compatibility carrier. A word is excepted only inside files ending in the suffix
 /// (an empty suffix means any file); the same word anywhere else is still a hit.
-pub const COMPAT_EXCEPTIONS: [(&str, &str); 3] = [
+///
+/// `HW-SKILL-006`: no `script_worker` exception exists; the closed skill mode is spelled
+/// `ScriptV1` in Rust and `"script-worker-v1"` only as a wire literal.
+pub const COMPAT_EXCEPTIONS: [(&str, &str); 2] = [
     // Legacy config knob kept readable; not a package subsystem.
     ("", "mcp_package_allowlist"),
-    // Skill-manifest keys the reader recognises in order to refuse them.
-    ("crates/haligward-wire/src/context.rs", "script_worker"),
     // A local flag in the config edit path, unrelated to the stripped runtime store.
     (
         "crates/haligward-shell/src/config_store.rs",

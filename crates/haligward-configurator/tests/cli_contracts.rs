@@ -423,3 +423,28 @@ fn review_closed_stdout_does_not_panic() -> TestResult {
     );
     Ok(())
 }
+// Proves: `skill_runtime` is a settable sixth provider role and `script_interpreters` takes the closed
+// `python3-v1`/`sh-v1` keys; an unknown role or interpreter key is refused without touching the config,
+// and a user-level `locked` list (system-only) is refused. Limit: no root-owned system file here.
+#[test]
+fn skill_runtime_role_script_interpreters_and_user_locks() -> TestResult {
+    let f = Fixture::new()?;
+    let argv = |cmd: &'static str| cmd.split(' ').collect::<Vec<_>>();
+    let set = r#"set script_interpreters {"python3-v1":"/usr/bin/python3","sh-v1":"/bin/sh"}"#;
+    f.ok(&argv("provider set skill_runtime figaruntime"))?;
+    f.ok(&argv(set))?;
+    let listed = f.ok(&argv("provider list"))?;
+    let exe = listed.pointer("/skill_runtime/executable");
+    assert_eq!(exe, Some(&json!("figaruntime")));
+    let before = fs::read(f.config())?;
+    let role = argv("provider set skill_runner figaruntime");
+    f.refused(&role, "unknown_provider_role")?;
+    let node = argv(r#"set script_interpreters {"node-v1":"/bin/node"}"#);
+    f.refused(&node, "unknown_field")?;
+    assert_eq!(fs::read(f.config())?, before);
+    let mut doc: Value = serde_json::from_slice(&before)?;
+    doc["locked"] = json!(["providers.skill_runtime"]);
+    fs::write(f.config(), serde_json::to_vec(&doc)?)?;
+    f.refused(&["status"], "unknown_field")?;
+    Ok(())
+}

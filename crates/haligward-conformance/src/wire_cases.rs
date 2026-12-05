@@ -1,7 +1,7 @@
 //! Replay of the pure wire-level cases: CCJ-1, closure order, locks, manifests,
 //! skill guards and `.agent-environment` markers.
 use crate::{
-    loc,
+    loc, mock,
     outcome::{Expect, check_outcome, outcome},
     vectors::{GuardFile, OrderMember, PrecedenceSpec, SourceParse},
 };
@@ -9,14 +9,16 @@ use haligward_core as hc;
 use haligward_wire::{
     WireError,
     context::{
-        ContextLock, ContextManifest, EnvMarker, LockMember, Precedence, QuickValidateExit,
-        SkillFile, SkillFilter, SkillManifest, emitted_order, quick_validate,
+        ContextLock, ContextManifest, EnvMarker, FileSelection, LockMember, Precedence,
+        QuickValidateExit, SkillFile, SkillFilter, SkillManifest, emitted_order, quick_validate,
         render_root_context_v2,
     },
     ident::SourceId,
     json_ccj,
+    providers_wire::{SkillRuntimeCapabilities, SkillRuntimeExecRequest},
+    skill::{ManifestSource, SkillInstallMode, SkillRuntimeSpec},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -361,4 +363,205 @@ pub fn import_boundary(
         }
     }
     Ok(())
+}
+
+/// A `SPEC-023` wire op replayed through a `core` vector: the outer `Err` is a malformed
+/// vector, the inner `Err` is the wire layer's own refusal.
+pub type WireOp = Result<Result<Value, WireError>, String>;
+
+fn arg<'a>(args: &'a Value, key: &str) -> Result<&'a Value, String> {
+    args.get(key)
+        .ok_or_else(|| format!("missing argument {key:?}"))
+}
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    arg(args, key)?
+        .as_str()
+        .ok_or_else(|| format!("argument {key:?} is not a string"))
+}
+
+fn arg_list<'a>(args: &'a Value, key: &str) -> Result<Vec<&'a str>, String> {
+    arg(args, key)?
+        .as_array()
+        .ok_or_else(|| format!("argument {key:?} is not an array"))?
+        .iter()
+        .map(|v| {
+            v.as_str()
+                .ok_or_else(|| format!("{key:?} holds a non-string"))
+        })
+        .collect()
+}
+
+/// `{source, manifest}` through the real `SkillRuntimeSpec` reader.
+fn parse_spec(args: &Value) -> Result<Result<SkillRuntimeSpec, WireError>, String> {
+    let id = arg_str(args, "source")?;
+    let source =
+        ManifestSource::parse(id).map_err(|_| format!("unknown manifest source {id:?}"))?;
+    Ok(SkillRuntimeSpec::parse(
+        source,
+        &bytes_of(arg(args, "manifest")?)?,
+    ))
+}
+
+/// `tree`: the pinned file paths of the skill (contents are irrelevant to binding and selection).
+fn tree(args: &Value) -> Result<BTreeMap<String, SkillFile>, String> {
+    let file = || SkillFile {
+        bytes: b"example\n".to_vec(),
+        executable: false,
+        symlink: false,
+    };
+    Ok(arg_list(args, "tree")?
+        .into_iter()
+        .map(|p| (p.to_owned(), file()))
+        .collect())
+}
+
+/// `HW-SKILL-001` / `HW-SKILL-002`: one legacy manifest normalized into its canonical inert summary
+/// (`schema`, `source`, `name`, the `withheld` set, sorted `skill_commands` for the consumer
+/// `mode`, default `full`). With `tree`, the declaration is also bound to the pinned files.
+pub fn skill_runtime_spec(args: &Value) -> WireOp {
+    let spec = match parse_spec(args)? {
+        Ok(spec) => spec,
+        Err(e) => return Ok(Err(e)),
+    };
+    if args.get("tree").is_some()
+        && let Err(e) = spec.bind(&tree(args)?)
+    {
+        return Ok(Err(e));
+    }
+    let mode = match args.get("mode") {
+        None => SkillInstallMode::Full,
+        Some(m) => m
+            .as_str()
+            .and_then(|m| SkillInstallMode::parse(m).ok())
+            .ok_or_else(|| format!("unknown install mode {m}"))?,
+    };
+    let name = spec.name.as_ref().map(|n| n.as_str().to_owned());
+    let diags = spec.command_diags(name.as_deref().unwrap_or("skill"), mode);
+    // `withheld` is a set; the summary reports it sorted whatever order the reader kept.
+    let withheld: BTreeSet<&str> = spec.withheld.iter().map(|w| w.as_str()).collect();
+    Ok(Ok(json!({
+        "schema": spec.schema,
+        "source": spec.source.id(),
+        "name": name,
+        "withheld": withheld,
+        "skill_commands": serde_json::to_value(diags).map_err(|e| e.to_string())?,
+    })))
+}
+
+/// `HW-SKILL-004`: the files `SkillFilter::select` materializes from `tree` when the producer
+/// selection is the manifest's own and the consumer selection is `consumer`; the spec's
+/// withheld roots are hard exclusions no include can resurrect.
+pub fn skill_select(args: &Value) -> WireOp {
+    let spec = match parse_spec(args)? {
+        Ok(spec) => spec,
+        Err(e) => return Ok(Err(e)),
+    };
+    let consumer: FileSelection = match args.get("consumer") {
+        None => FileSelection::default(),
+        Some(c) => serde_json::from_value(c.clone()).map_err(|e| format!("consumer: {e}"))?,
+    };
+    let filter = SkillFilter {
+        producer: spec.files.clone(),
+        consumer,
+        withheld: spec
+            .withheld
+            .iter()
+            .map(|w| w.as_str().to_owned())
+            .collect(),
+    };
+    Ok(filter.select(&tree(args)?).map(|selected| json!(selected)))
+}
+
+fn ccj_digest(value: &Value) -> Result<String, String> {
+    let bytes = json_ccj::canonical(value).map_err(|e| format!("canonical: {}", e.code()))?;
+    Ok(format!("sha256:{}", hex::encode(Sha256::digest(&bytes))))
+}
+
+/// `HW-SKILL-005`: a schema-6 lock whose single skill member carries `declaration` (read from
+/// `declaration_path`) and, when given, `allow_exec`. The integrity digests are computed here,
+/// independently of the reader; `tamper: true` pins a wrong manifest digest as a control.
+pub fn skill_lock(args: &Value) -> WireOp {
+    let declaration = arg(args, "declaration")?.clone();
+    let (source, commit) = ("github.com/example-org/skills", "1".repeat(40));
+    let mut manifest = json!({
+        "schema": "curator.skill-integrity/1", "name": "tool", "source": source,
+        "commit": commit, "state_sha256": "", "directory": "skills/tool",
+        "manifest_kind": "skill", "declaration_path": arg_str(args, "declaration_path")?,
+        "declaration_sha256": ccj_digest(&declaration)?, "declaration": declaration,
+        "hash_version": 2, "content_sha256": format!("sha256:{}", "a".repeat(64)),
+        "files": [{"path": "SKILL.md", "size": 8, "executable": false,
+                   "sha256": format!("sha256:{}", "b".repeat(64))}],
+    });
+    if let Some(allow) = args.get("allow_exec")
+        && let Some(object) = manifest.as_object_mut()
+    {
+        object.insert("allow_exec".into(), allow.clone());
+    }
+    let tamper = args.get("tamper").and_then(Value::as_bool).unwrap_or(false);
+    let manifest_sha256 = if tamper {
+        format!("sha256:{}", "c".repeat(64))
+    } else {
+        ccj_digest(&manifest)?
+    };
+    let lock = json!({
+        "schema_version": 6, "hash_version": 2, "root": "root-ctx",
+        "members": [
+            {"kind": "context", "name": "root-ctx", "source": source, "commit": commit,
+             "directory": "contexts/root-ctx", "version": "1.0.0", "weight": 0,
+             "required_by": [], "overlay": false},
+            {"kind": "skill", "name": "tool", "source": source, "commit": commit,
+             "directory": "skills/tool", "weight": 0, "required_by": ["root-ctx"],
+             "overlay": false}
+        ],
+        "precedence": {"winner": "higher-weight", "placement": "winner-last"},
+        "codex_settings": {}, "codex_settings_contributions": [],
+        "skill_integrity": [{"manifest": manifest, "manifest_sha256": manifest_sha256}],
+    });
+    Ok(ContextLock::parse(&bytes_of(&lock)?).map(|_| Value::Null))
+}
+
+/// `HW-PROV-012`: a full `skill-runtime/v1` request in `mode`, decoded by the same reader the
+/// runner uses; an admitted mode returns the single core support bit it requires.
+pub fn skill_mode(mode: &str) -> WireOp {
+    let mut request = serde_json::to_value(mock::skill_request("script-worker-v1")?)
+        .map_err(|e| e.to_string())?;
+    request
+        .as_object_mut()
+        .ok_or("request is not an object")?
+        .insert("mode".into(), json!(mode));
+    let decoded: SkillRuntimeExecRequest = match json_ccj::decode(&bytes_of(&request)?) {
+        Ok(decoded) => decoded,
+        Err(e) => return Ok(Err(e)),
+    };
+    let core = decoded.mode.to_core();
+    let bits: Vec<u32> = [0x1, 0x2, 0x4]
+        .into_iter()
+        .filter(|bit| {
+            hc::evaluate_skill_admission(core, hc::ObservationKind::Present, *bit, true).is_ok()
+        })
+        .collect();
+    match bits.as_slice() {
+        [bit] => Ok(Ok(json!(bit))),
+        other => Err(format!(
+            "{mode} maps to support bits {other:?}, wanted exactly one"
+        )),
+    }
+}
+
+/// `HW-PROV-012` / `HW-CORE-012`: a provider `capabilities` reply decoded and reduced to the
+/// advertised support mask and the enforceable capability mask.
+pub fn skill_advertised(args: &Value) -> WireOp {
+    let caps = mock::skill_caps(
+        &arg_list(args, "policies")?,
+        &arg_list(args, "drivers")?,
+        &arg_list(args, "enforces")?,
+    );
+    let decoded: SkillRuntimeCapabilities = match json_ccj::decode(&bytes_of(&caps)?) {
+        Ok(decoded) => decoded,
+        Err(e) => return Ok(Err(e)),
+    };
+    Ok(decoded
+        .advertised_mask()
+        .map(|adv| json!({"advertised": adv, "enforceable": decoded.enforceable_mask()})))
 }

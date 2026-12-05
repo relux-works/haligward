@@ -868,6 +868,10 @@ fn edit_top(
         return candidate(loaded, op, dry_run);
     }
     policy::evaluate_locked_override(loaded.system_locks.contains(&key), false)?;
+    // A legacy `node-v1` pin is only ever read, never newly written (`HW-PROV-012`).
+    if key == "script_interpreters" && value.as_ref().is_some_and(|v| v.get("node-v1").is_some()) {
+        return Err(WireError::UnknownField.into());
+    }
     // These closed top-level fields are v1 carriers; still pass the core edit gate.
     knob::validate_knob_edit(KnobKind::CurrentProfile, schema(&raw)?, false, dry_run)?;
     put(&mut raw, &[key], value)?;

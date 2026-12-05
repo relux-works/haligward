@@ -1,6 +1,7 @@
 //! Real Git + OpenSSH integration tests. All state lives under temporary roots.
 use haligward_core::{CoreError, HARNESS_ALL_MASK, HARNESS_CODEX_CLI_BIT, Posture};
 use haligward_shell::{
+    config_store::{ConfigPaths, ConfigStore},
     gitops, homes,
     launch::{self, SeatStore},
     profiles::{InstallRequest, ProfileError, ProfileManager},
@@ -14,14 +15,7 @@ use haligward_wire::{
     sshsig::parse_public_key,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    error::Error,
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeMap, error::Error, fs, io::Write, path::{Path, PathBuf}, process::{Command, Stdio}};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 fn set(value: &mut Value, path: &str, item: Value) -> Result {
     let (parent, key) = path.rsplit_once('/').ok_or("JSON path")?;
@@ -32,11 +26,7 @@ fn set(value: &mut Value, path: &str, item: Value) -> Result {
         .insert(key.replace("~1", "/").replace("~0", "~"), item);
     Ok(())
 }
-fn temp() -> Result<tempfile::TempDir> {
-    Ok(tempfile::tempdir_in(fs::canonicalize(
-        std::env::temp_dir(),
-    )?)?)
-}
+fn temp() -> Result<tempfile::TempDir> { Ok(tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?) }
 fn run(dir: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -49,9 +39,7 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
     if !output.status.success() {
         return Err(format!("git failed: {}", String::from_utf8_lossy(&output.stderr)).into());
     }
-    Ok(String::from_utf8(output.stdout)?
-        .trim_end_matches('\n')
-        .into())
+    Ok(String::from_utf8(output.stdout)?.trim_end_matches('\n').into())
 }
 fn write(root: &Path, path: &str, value: impl AsRef<[u8]>) -> Result {
     let destination = root.join(path);
@@ -59,12 +47,7 @@ fn write(root: &Path, path: &str, value: impl AsRef<[u8]>) -> Result {
     fs::write(destination, value)?;
     Ok(())
 }
-struct Fixture {
-    _temp: tempfile::TempDir,
-    repo: PathBuf,
-    home: PathBuf,
-    key: String,
-}
+struct Fixture { _temp: tempfile::TempDir, repo: PathBuf, home: PathBuf, key: String }
 impl Fixture {
     fn new() -> Result<Self> {
         let temporary = temp()?;
@@ -74,16 +57,7 @@ impl Fixture {
         run(&repo, &["init", "-q", "--initial-branch=main"])?;
         let key_path = temporary.path().join("signer");
         let status = Command::new("ssh-keygen")
-            .args([
-                "-q",
-                "-t",
-                "ed25519",
-                "-N",
-                "",
-                "-C",
-                "integration-test",
-                "-f",
-            ])
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", "integration-test", "-f"])
             .arg(&key_path)
             .status()?;
         assert!(status.success());
@@ -93,14 +67,7 @@ impl Fixture {
         run(&repo, &["config", "user.name", "Integration Test"])?;
         run(&repo, &["config", "user.email", "test@example.invalid"])?;
         run(&repo, &["config", "gpg.format", "ssh"])?;
-        run(
-            &repo,
-            &[
-                "config",
-                "user.signingkey",
-                key_path.to_str().ok_or("key path")?,
-            ],
-        )?;
+        run(&repo, &["config", "user.signingkey", key_path.to_str().ok_or("key path")?])?;
         run(&repo, &["config", "commit.gpgsign", "true"])?;
         let root = json!({"schema_version":2,"name":"starter","version":"1.0.0","weights":{"starter":10,"base":20},"context":{"modules":[{"path":"ROOT.md"}]},"requires":{"contexts":{"base":{"directory":"contexts/base"}},"skills":{"helper":{"directory":"skills/helper","files":{"include":["SKILL.md","references"]}}}}});
         write(&repo, "agent-context.json", serde_json::to_vec(&root)?)?;
@@ -125,32 +92,16 @@ impl Fixture {
                 &json!({"schema_version":2,"name":"helper","files":{"include":["SKILL.md","references"],"exclude":["references/private.txt"]}}),
             )?,
         )?;
-        write(
-            &repo,
-            "skills/helper/references/public.txt",
-            "public reference\n",
-        )?;
-        write(
-            &repo,
-            "skills/helper/references/private.txt",
-            "producer excluded\n",
-        )?;
+        write(&repo, "skills/helper/references/public.txt", "public reference\n")?;
+        write(&repo, "skills/helper/references/private.txt", "producer excluded\n")?;
         write(&repo, "skills/helper/tests/ignored.txt", "hard excluded\n")?;
-        let fixture = Self {
-            _temp: temporary,
-            repo,
-            home,
-            key,
-        };
+        let fixture = Self { _temp: temporary, repo, home, key };
         fixture.commit()?;
         Ok(fixture)
     }
     fn commit(&self) -> Result<String> {
         run(&self.repo, &["add", "."])?;
-        run(
-            &self.repo,
-            &["commit", "-q", "--allow-empty", "-m", "fixture"],
-        )?;
+        run(&self.repo, &["commit", "-q", "--allow-empty", "-m", "fixture"])?;
         run(&self.repo, &["rev-parse", "HEAD"])
     }
     fn config(&self) -> Result<MachineConfig> {
@@ -169,20 +120,10 @@ impl Fixture {
             enabled_mask: HARNESS_ALL_MASK,
         })
     }
-    fn manager(&self) -> ProfileManager {
-        ProfileManager::new(&self.home)
-    }
-    fn root(&self) -> Result<Value> {
-        Ok(serde_json::from_slice(&fs::read(
-            self.repo.join("agent-context.json"),
-        )?)?)
-    }
+    fn manager(&self) -> ProfileManager { ProfileManager::new(&self.home) }
+    fn root(&self) -> Result<Value> { Ok(serde_json::from_slice(&fs::read(self.repo.join("agent-context.json"))?)?) }
     fn set_root(&self, value: Value) -> Result {
-        write(
-            &self.repo,
-            "agent-context.json",
-            serde_json::to_vec(&value)?,
-        )?;
+        write(&self.repo, "agent-context.json", serde_json::to_vec(&value)?)?;
         self.commit()?;
         Ok(())
     }
@@ -214,10 +155,7 @@ fn signed_install_closure_filters_order_and_offline_compose() -> Result {
     let text = String::from_utf8(bytes.clone())?;
     assert!(text.contains("curator-root-context-v2"));
     assert!(text.find("Root chapter.") < text.find("Base chapter."));
-    assert_eq!(
-        ContextLock::parse(&fs::read(f.home.join("profiles/starter/lock.json"))?)?.hash()?,
-        report.lock_sha256
-    );
+    assert_eq!(ContextLock::parse(&fs::read(f.home.join("profiles/starter/lock.json"))?)?.hash()?, report.lock_sha256);
     let skill = f.home.join("environments/codex_cli");
     let skill = skill.join("starter");
     assert!(!skill.exists());
@@ -235,11 +173,7 @@ fn signed_install_closure_filters_order_and_offline_compose() -> Result {
         assert!(!skill_root.join("references/private.txt").exists());
         assert!(!skill_root.join("tests").exists());
     }
-    assert!(
-        f.home
-            .join("environments/starter/claude_code/.claudememory.json")
-            .is_file()
-    );
+    assert!(f.home.join("environments/starter/claude_code/.claudememory.json").is_file());
     let settings: Value = serde_json::from_slice(&fs::read(
         f.home
             .join("environments/starter/claude_code/settings.json"),
@@ -254,10 +188,7 @@ fn signed_install_closure_filters_order_and_offline_compose() -> Result {
     assert_eq!(manager.current_profile()?.as_deref(), Some("starter"));
     assert!(manager.remove_profile("starter").is_err());
     let graph = json_ccj::parse(&manager.profile_graph("starter")?)?;
-    assert_eq!(
-        graph.get("schema_version"),
-        Some(&json!("curator-profile-graph/1"))
-    );
+    assert_eq!(graph.get("schema_version"), Some(&json!("curator-profile-graph/1")));
     fs::remove_dir_all(&f.repo)?;
     assert_eq!(manager.compose_profile("starter")?, bytes);
     Ok(())
@@ -274,23 +205,13 @@ fn unknown_signer_and_disallowed_sources_fail_before_publication() -> Result {
         json!([{"type":"ssh","key":other.key}]),
     )?;
     request.config = MachineConfig::parse(&serde_json::to_vec(&config)?)?;
-    assert!(matches!(
-        f.manager().install_profile(request),
-        Err(ProfileError::Core(CoreError::SignerNotAuthorized))
-    ));
+    assert!(matches!(f.manager().install_profile(request), Err(ProfileError::Core(CoreError::SignerNotAuthorized))));
     assert!(!f.home.join("profiles/starter").exists());
     let mut request = f.request()?;
     let mut config = request.config.raw().clone();
-    set(
-        &mut config,
-        "/allowed_sources",
-        json!(["example.com/other"]),
-    )?;
+    set(&mut config, "/allowed_sources", json!(["example.com/other"]))?;
     request.config = MachineConfig::parse(&serde_json::to_vec(&config)?)?;
-    assert!(matches!(
-        f.manager().install_profile(request),
-        Err(ProfileError::Core(CoreError::SourceNotAllowed))
-    ));
+    assert!(matches!(f.manager().install_profile(request), Err(ProfileError::Core(CoreError::SourceNotAllowed))));
     Ok(())
 }
 #[test]
@@ -339,44 +260,102 @@ fn tampered_tag_signature_and_unsigned_tag_are_refused() -> Result {
     let mut req = f.request()?;
     req.ref_spec = "refs/tags/forged".into();
     assert!(f.manager().install_profile(req).is_err());
-    run(
-        &f.repo,
-        &[
-            "-c",
-            "tag.gpgsign=false",
-            "tag",
-            "-a",
-            "unsigned",
-            "-m",
-            "unsigned",
-        ],
-    )?;
+    run(&f.repo, &["-c", "tag.gpgsign=false", "tag", "-a", "unsigned", "-m", "unsigned"])?;
     let mut req = f.request()?;
     req.ref_spec = "refs/tags/unsigned".into();
     assert!(f.manager().install_profile(req).is_err());
     Ok(())
 }
+// Claim (HW-SKILL-002): `mode: "runtime"` without an enabled `providers.skill_runtime` in the
+// manager's config store (absent, `enabled: false`), or named only by the passed config of a
+// store-less manager, refuses 1284; a configured provider must also answer the live handshake (a
+// missing executable closes `provider_not_found`) and advertise each requested command's mode, so
+// the builtin runner (`0x1`) refuses a `go-v1` command with 1284. The installed lock survives every
+// refusal, and the builtin admits a requested `script-worker-v1` command (positive control).
 #[test]
-fn compiled_skill_is_rejected_and_existing_profile_survives() -> Result {
+fn runtime_skill_request_needs_live_handshake_and_advertised_mode() -> Result {
     let f = Fixture::new()?;
     let manager = f.manager();
     let original = manager.install_profile(f.request()?)?;
-    write(
-        &f.repo,
-        "skills/helper/agent-skill.json",
-        serde_json::to_vec(
-            &json!({"schema_version":2,"name":"helper","commands":{"run":{"driver":"compiled"}}}),
-        )?,
-    )?;
+    let run = json!({"type":"script","unix_path":"runtime/run.sh","execution_policy":"script-worker-v1","interpreter":"sh-v1"});
+    let skill = json!({"schema_version":8,"name":"helper","capabilities":{},"build_roots":["src"],"runtime_roots":["runtime"],
+        "commands":{"cli":{"type":"build","driver":"go-v1","source_dir":"src/cli"},"run":run}});
+    write(&f.repo, "skills/helper/agent-skill.json", serde_json::to_vec(&skill)?)?;
+    write(&f.repo, "skills/helper/src/cli/main.go", "package main\n")?;
+    write(&f.repo, "skills/helper/runtime/run.sh", "echo run\n")?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/skills/helper/mode", json!("runtime"))?;
+    set(&mut root, "/requires/skills/helper/commands", json!(["cli"]))?;
+    f.set_root(root.clone())?;
+    let (mut config, dir) = (f.config()?.raw().clone(), f.home.parent().ok_or("parent")?);
+    let mut paths = ConfigPaths::new(dir, Some(dir.join("config.json")));
+    paths.system_config_path = dir.join("system.json");
+    let stored = manager.clone().with_store(ConfigStore::new(paths));
+    let (builtin, opt_in) = (json!({"executable": env!("CARGO_BIN_EXE_haligward-skill-runtime")}), "unsupported_executable_skill");
+    for (provider, target, code) in [
+        (None, &stored, opt_in),
+        (Some(json!({"executable":"skill-runtime","enabled":false})), &stored, opt_in),
+        (Some(builtin.clone()), &manager, opt_in),
+        (Some(json!({"executable":"/nonexistent/skill-runtime"})), &stored, "provider_not_found"),
+        (Some(builtin), &stored, opt_in),
+    ] {
+        if let Some(provider) = provider {
+            set(&mut config, "/providers", json!({ "skill_runtime": provider }))?;
+        }
+        fs::write(dir.join("config.json"), serde_json::to_vec(&config)?)?;
+        let result = target.sync_profile("starter", MachineConfig::parse(&serde_json::to_vec(&config)?)?);
+        assert!(matches!(&result, Err(ProfileError::Shell(e)) if e.code() == code), "{code}: {result:?}");
+        assert_eq!(manager.profile_status("starter")?.lock_sha256, original.lock_sha256);
+    }
+    set(&mut root, "/requires/skills/helper/commands", json!(["run"]))?;
+    f.set_root(root)?;
+    let report = stored.sync_profile("starter", MachineConfig::parse(&serde_json::to_vec(&config)?)?)?;
+    let diags: Vec<_> = report.skill_commands.iter().map(|d| (d.command.as_str(), d.status)).collect();
+    assert_eq!(diags, vec![("cli", "external_path_expected"), ("run", "external_path_expected")]);
+    Ok(())
+}
+// Claim (HW-SKILL-001/004): install reads a skill as `skill check` does: an `agents/runtime.json`
+// beside `agent-skill.json` declares no command, yet its script stays withheld although producer and
+// consumer include its directory (a sibling file still projects), and `agent-skill.json` beside
+// `csk-skill.json` is refused as ambiguous.
+#[test]
+fn co_present_skill_declarations_withhold_or_refuse() -> Result {
+    let f = Fixture::new()?;
+    write(&f.repo, "skills/helper/agent-skill.json", r#"{"schema_version":2,"name":"helper","files":{"include":["SKILL.md","agents","tools"]}}"#)?;
+    write(&f.repo, "skills/helper/agents/runtime.json", r#"{"commands":{"x":"tools/x.sh"}}"#)?;
+    write(&f.repo, "skills/helper/tools/x.sh", "#!/bin/sh\n")?;
+    write(&f.repo, "skills/helper/tools/notes.md", "context\n")?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/skills/helper/files/include", json!(["SKILL.md", "agents", "tools"]))?;
+    f.set_root(root)?;
+    assert!(f.manager().install_profile(f.request()?)?.skill_commands.is_empty());
+    let skill = f.home.join("environments/starter/codex_cli/skills/helper");
+    assert!(skill.join("tools/notes.md").exists() && skill.join("agents/runtime.json").exists());
+    assert!(!skill.join("tools/x.sh").exists());
+    write(&f.repo, "skills/helper/csk-skill.json", r#"{"schema_version":1,"name":"helper"}"#)?;
     f.commit()?;
-    assert!(matches!(
-        manager.sync_profile("starter", f.config()?),
-        Err(ProfileError::Core(CoreError::UnsupportedExecutableSkill))
-    ));
-    assert_eq!(
-        manager.profile_status("starter")?.lock_sha256,
-        original.lock_sha256
-    );
+    let refused = f.manager().install_profile(f.request()?);
+    assert!(matches!(refused, Err(ProfileError::Invalid(m)) if m.contains("csk-skill.json")));
+    Ok(())
+}
+// Claim: without agent-skill.json, agents/runtime.json script paths are reported and withheld even
+// when the consumer includes their directory; sibling context files and the manifest still project.
+#[test]
+fn runtime_json_commands_are_withheld_and_reported() -> Result {
+    let f = Fixture::new()?;
+    fs::remove_file(f.repo.join("skills/helper/agent-skill.json"))?;
+    write(&f.repo, "skills/helper/agents/runtime.json", r#"{"commands":{"check":"scripts/check.sh"}}"#)?;
+    write(&f.repo, "skills/helper/scripts/check.sh", "#!/bin/sh\n")?;
+    write(&f.repo, "skills/helper/scripts/notes.md", "context\n")?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/skills/helper/files/include", json!(["SKILL.md", "agents", "scripts"]))?;
+    f.set_root(root)?;
+    let report = f.manager().install_profile(f.request()?)?;
+    let diags: Vec<_> = report.skill_commands.iter().map(|d| (d.command.as_str(), d.kind)).collect();
+    assert_eq!(diags, vec![("check", "script")]);
+    let skill = f.home.join("environments/starter/codex_cli/skills/helper");
+    assert!(skill.join("agents/runtime.json").exists() && skill.join("scripts/notes.md").exists());
+    assert!(!skill.join("scripts/check.sh").exists());
     Ok(())
 }
 #[test]
@@ -403,11 +382,7 @@ fn non_root_weights_and_cycles_and_mismatched_pin_fail() -> Result {
         Err(ProfileError::Core(CoreError::SameRepoCommitMismatch))
     ));
     let mut root = f.root()?;
-    set(
-        &mut root,
-        "/requires/contexts/starter",
-        json!({"directory":"contexts/base"}),
-    )?;
+    set(&mut root, "/requires/contexts/starter", json!({"directory":"contexts/base"}))?;
     root.pointer_mut("/requires/contexts")
         .ok_or("contexts")?
         .as_object_mut()
@@ -425,23 +400,14 @@ fn cache_keys_and_origin_are_collision_safe() -> Result {
     let temporary = temp()?;
     let a = SourceId::parse("example.com/a_b/c")?;
     let b = SourceId::parse("example.com/a/b_c")?;
-    assert_ne!(
-        gitops::repo_cache_dir(temporary.path(), &a),
-        gitops::repo_cache_dir(temporary.path(), &b)
-    );
+    assert_ne!(gitops::repo_cache_dir(temporary.path(), &a), gitops::repo_cache_dir(temporary.path(), &b));
     let f = Fixture::new()?;
-    let cache = gitops::fetch_or_open_repo(
-        &gitops::repo_cache_dir(&f.home, &a),
-        f.repo.to_str().ok_or("path")?,
-        &a,
-    )?;
+    let cache = gitops::fetch_or_open_repo(&gitops::repo_cache_dir(&f.home, &a), f.repo.to_str().ok_or("path")?, &a)?;
     gitops::verify_cached_origin(&cache, &a)?;
     assert!(gitops::verify_cached_origin(&cache, &b).is_err());
     run(&cache, &["config", "remote.origin.url", b.as_str()])?;
     assert!(gitops::resolve_commit(&cache, "refs/heads/main").is_err());
-    assert!(
-        gitops::extract_tree_files(&cache, &run(&f.repo, &["rev-parse", "HEAD"])?, "").is_err()
-    );
+    assert!(gitops::extract_tree_files(&cache, &run(&f.repo, &["rev-parse", "HEAD"])?, "").is_err());
     Ok(())
 }
 #[test]
@@ -449,15 +415,7 @@ fn bare_local_repository_and_lightweight_tag_work() -> Result {
     let f = Fixture::new()?;
     run(&f.repo, &["tag", "light"])?;
     let bare = f._temp.path().join("bare.git");
-    run(
-        &f.repo,
-        &[
-            "clone",
-            "--bare",
-            f.repo.to_str().ok_or("source")?,
-            bare.to_str().ok_or("bare")?,
-        ],
-    )?;
+    run(&f.repo, &["clone", "--bare", f.repo.to_str().ok_or("source")?, bare.to_str().ok_or("bare")?])?;
     let mut req = f.request()?;
     req.source = bare.to_str().ok_or("bare")?.into();
     req.ref_spec = "refs/tags/light".into();
@@ -471,20 +429,13 @@ fn disabled_homes_and_legacy_directories_have_zero_effect() -> Result {
     let env = f.home.join("environments/starter");
     write(&env, "opencode/keep", "legacy one")?;
     write(&env, "pi/keep", "legacy two")?;
-    write(
-        &env,
-        "claude_code/.agent-environment.json",
-        "invalid marker must never be read",
-    )?;
+    write(&env, "claude_code/.agent-environment.json", "invalid marker must never be read")?;
     let mut req = f.request()?;
     req.enabled_mask = HARNESS_CODEX_CLI_BIT;
     f.manager().install_profile(req.clone())?;
     assert_eq!(fs::read(env.join("opencode/keep"))?, b"legacy one");
     assert_eq!(fs::read(env.join("pi/keep"))?, b"legacy two");
-    assert_eq!(
-        fs::read(env.join("claude_code/.agent-environment.json"))?,
-        b"invalid marker must never be read"
-    );
+    assert_eq!(fs::read(env.join("claude_code/.agent-environment.json"))?, b"invalid marker must never be read");
     assert!(!env.join("antigravity").exists());
     assert!(!env.join("kimi_code").exists());
     let report = homes::inspect_managed_homes(&env, HARNESS_CODEX_CLI_BIT)?;
@@ -517,15 +468,7 @@ fn modified_and_added_surfaces_are_drift() -> Result {
     write(&env, "kimi_code/skills/helper/extra.txt", "injected")?;
     write(&env, "claude_code/settings.json", "{}")?;
     let status = f.manager().profile_status("starter")?;
-    assert_eq!(
-        status
-            .homes
-            .homes
-            .iter()
-            .filter(|h| !h.drift.is_empty())
-            .count(),
-        3
-    );
+    assert_eq!(status.homes.homes.iter().filter(|h| !h.drift.is_empty()).count(), 3);
     Ok(())
 }
 #[test]
@@ -553,23 +496,12 @@ fn legacy_markers_read_versions_one_through_four() -> Result {
             .collect::<Result<BTreeMap<_, _>>>()?;
         set(&mut marker, "/surfaces/skills/paths", json!(["skills"]))?;
         let hash_version = if version < 3 { 1 } else { 2 };
-        set(
-            &mut marker,
-            "/surfaces/root-context/content_sha256",
-            json!(json_ccj::tree_hash(&roots, hash_version)?),
-        )?;
-        set(
-            &mut marker,
-            "/surfaces/skills/content_sha256",
-            json!(json_ccj::tree_hash(&skills, hash_version)?),
-        )?;
+        set(&mut marker, "/surfaces/root-context/content_sha256", json!(json_ccj::tree_hash(&roots, hash_version)?))?;
+        set(&mut marker, "/surfaces/skills/content_sha256", json!(json_ccj::tree_hash(&skills, hash_version)?))?;
         EnvMarker::parse(&serde_json::to_vec(&marker)?)?;
         fs::write(&path, serde_json::to_vec(&marker)?)?;
         let inspected = homes::inspect_managed_homes(&env, HARNESS_CODEX_CLI_BIT)?;
-        assert_eq!(
-            inspected.homes.first().ok_or("home")?.marker_version,
-            Some(version)
-        );
+        assert_eq!(inspected.homes.first().ok_or("home")?.marker_version, Some(version));
         assert!(inspected.homes.first().ok_or("home")?.drift.is_empty());
     }
     assert_eq!(report.lock.schema_version, 6);
@@ -607,14 +539,7 @@ fn git_symlinks_and_local_surface_symlinks_are_refused() -> Result {
     let path = f.home.join("environments/starter/codex_cli/AGENTS.md");
     fs::remove_file(&path)?;
     symlink(f.repo.join("ROOT.md"), path)?;
-    assert!(
-        f.manager()
-            .profile_status("starter")?
-            .homes
-            .homes
-            .iter()
-            .any(|h| !h.drift.is_empty())
-    );
+    assert!(f.manager().profile_status("starter")?.homes.homes.iter().any(|h| !h.drift.is_empty()));
     Ok(())
 }
 #[test]
@@ -622,15 +547,9 @@ fn launch_runtime_roundtrip_fallback_and_provider_helpers() -> Result {
     let temporary = temp()?;
     let root = temporary.path();
     fs::create_dir_all(root.join(".curator/sanctuary"))?;
-    assert_eq!(
-        SeatStore::discover_from(root)?.sanctuary_home,
-        root.join(".haligward/sanctuary")
-    );
+    assert_eq!(SeatStore::discover_from(root)?.sanctuary_home, root.join(".haligward/sanctuary"));
     fs::create_dir_all(root.join(".archon/sanctuary"))?;
-    assert_eq!(
-        SeatStore::discover_from(root)?.sanctuary_home,
-        root.join(".haligward/sanctuary")
-    );
+    assert_eq!(SeatStore::discover_from(root)?.sanctuary_home, root.join(".haligward/sanctuary"));
     fs::create_dir_all(root.join(".haligward/sanctuary"))?;
     let store = SeatStore::discover_from(root)?;
     assert_eq!(store.sanctuary_home, root.join(".haligward/sanctuary"));
@@ -645,13 +564,7 @@ fn launch_runtime_roundtrip_fallback_and_provider_helpers() -> Result {
     assert_eq!(store.read_launch("desk")?, spec);
     assert_eq!(store.read_runtime("desk")?, runtime);
     assert!(store.read_launch("../outside").is_err());
-    let req = launch::build_launch_compile_request(
-        spec.clone(),
-        Some(runtime),
-        Some("starter".into()),
-        None,
-        None,
-    );
+    let req = launch::build_launch_compile_request(spec.clone(), Some(runtime), Some("starter".into()), None, None);
     assert_eq!(req.spec, Some(spec));
     assert_eq!(req.env_id.as_deref(), Some("starter"));
     let drift: DriftReport = serde_json::from_value(
@@ -688,17 +601,17 @@ fn store_tampering_is_detected_offline() -> Result {
     Ok(())
 }
 
+// Claim: script guards only warn (a shebang-less, non-executable script installs); a Git 100755
+// script and a 100755 reference both materialize `0o600` in every enabled harness, and an
+// out-of-band `chmod 0o700` is drift in that home only, still found from the lock after the
+// marker's `surfaces.skills` (the only marker-driven mode check) is deleted (HW-SKILL-003).
 #[cfg(unix)]
 #[test]
-fn script_guard_requires_shebang_and_executable_and_preserves_mode() -> Result {
+fn inert_skill_files_materialize_0o600_and_exec_bit_is_drift() -> Result {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new()?;
     let mut root = f.root()?;
-    set(
-        &mut root,
-        "/requires/skills/helper/files/include",
-        json!(["SKILL.md", "references", "scripts"]),
-    )?;
+    set(&mut root, "/requires/skills/helper/files/include", json!(["SKILL.md", "references", "scripts"]))?;
     f.set_root(root)?;
     write(
         &f.repo,
@@ -707,36 +620,33 @@ fn script_guard_requires_shebang_and_executable_and_preserves_mode() -> Result {
             &json!({"schema_version":2,"name":"helper","files":{"include":["SKILL.md","references","scripts"],"exclude":["references/private.txt"]}}),
         )?,
     )?;
-    write(
-        &f.repo,
-        "skills/helper/scripts/check.sh",
-        "echo missing-shebang\n",
-    )?;
-    f.commit()?;
-    assert!(f.manager().install_profile(f.request()?).is_err());
-    write(
-        &f.repo,
-        "skills/helper/scripts/check.sh",
-        "#!/bin/sh\necho inert-fixture\n",
-    )?;
-    f.commit()?;
-    assert!(f.manager().install_profile(f.request()?).is_err());
-    fs::set_permissions(
-        f.repo.join("skills/helper/scripts/check.sh"),
-        fs::Permissions::from_mode(0o755),
-    )?;
+    write(&f.repo, "skills/helper/scripts/check.sh", "echo missing-shebang\n")?;
     f.commit()?;
     f.manager().install_profile(f.request()?)?;
-    assert_ne!(
-        fs::metadata(
-            f.home
-                .join("environments/starter/codex_cli/skills/helper/scripts/check.sh")
-        )?
-        .permissions()
-        .mode()
-            & 0o100,
-        0
-    );
+    write(&f.repo, "skills/helper/scripts/check.sh", "#!/bin/sh\necho inert-fixture\n")?;
+    for path in ["scripts/check.sh", "references/public.txt"] {
+        fs::set_permissions(f.repo.join("skills/helper").join(path), fs::Permissions::from_mode(0o755))?;
+    }
+    f.commit()?;
+    f.manager().install_profile(f.request()?)?;
+    let env = f.home.join("environments/starter");
+    for home in ["antigravity/config", "claude_code", "codex_cli", "kimi_code"] {
+        for path in ["scripts/check.sh", "references/public.txt"] {
+            let mode = fs::metadata(env.join(home).join("skills/helper").join(path))?.permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{home}/{path}");
+        }
+    }
+    fs::set_permissions(env.join("codex_cli/skills/helper/scripts/check.sh"), fs::Permissions::from_mode(0o700))?;
+    let status = f.manager().profile_status("starter")?;
+    let drifted: Vec<_> = status.homes.homes.iter().filter(|h| !h.drift.is_empty()).map(|h| h.harness.as_str()).collect();
+    assert_eq!(drifted, vec!["codex_cli"]);
+    let marker = env.join("codex_cli/.agent-environment.json");
+    let mut tampered: Value = serde_json::from_slice(&fs::read(&marker)?)?;
+    tampered.pointer_mut("/surfaces").and_then(Value::as_object_mut).ok_or("surfaces")?.remove("skills");
+    fs::write(&marker, serde_json::to_vec(&tampered)?)?;
+    let status = f.manager().profile_status("starter")?;
+    let codex = status.homes.homes.iter().find(|h| h.harness == "codex_cli").ok_or("codex_cli")?;
+    assert!(codex.drift.iter().any(|d| d == "skills: helper/scripts/check.sh: mode UnsupportedExecutableSkill"), "{:?}", codex.drift);
     Ok(())
 }
 #[test]
@@ -748,24 +658,10 @@ fn interrupted_rename_journal_rolls_back_and_recovery_is_idempotent() -> Result 
     let lock = fs::read(f.home.join("profiles/starter/lock.json"))?;
     let stage = f.home.join(".publication");
     fs::create_dir_all(stage.join("backup"))?;
-    fs::rename(
-        f.home.join("profiles/starter"),
-        stage.join("backup/profile"),
-    )?;
-    write(
-        &f.home,
-        "profiles/starter/lock.json",
-        "interrupted replacement",
-    )?;
-    fs::rename(
-        f.home.join("environments/starter/codex_cli"),
-        stage.join("backup/codex_cli"),
-    )?;
-    write(
-        &f.home,
-        "environments/starter/codex_cli/AGENTS.md",
-        "interrupted replacement",
-    )?;
+    fs::rename(f.home.join("profiles/starter"), stage.join("backup/profile"))?;
+    write(&f.home, "profiles/starter/lock.json", "interrupted replacement")?;
+    fs::rename(f.home.join("environments/starter/codex_cli"), stage.join("backup/codex_cli"))?;
+    write(&f.home, "environments/starter/codex_cli/AGENTS.md", "interrupted replacement")?;
     write(&f.home, "environments/starter/pi/keep", "legacy")?;
     write(
         &f.home,
@@ -777,18 +673,8 @@ fn interrupted_rename_journal_rolls_back_and_recovery_is_idempotent() -> Result 
     f.manager().recover_publication()?;
     f.manager().recover_publication()?;
     assert_eq!(fs::read(f.home.join("profiles/starter/lock.json"))?, lock);
-    assert_eq!(
-        fs::read(f.home.join("environments/starter/pi/keep"))?,
-        b"legacy"
-    );
-    assert!(
-        f.manager()
-            .profile_status("starter")?
-            .homes
-            .homes
-            .iter()
-            .all(|h| h.drift.is_empty())
-    );
+    assert_eq!(fs::read(f.home.join("environments/starter/pi/keep"))?, b"legacy");
+    assert!(f.manager().profile_status("starter")?.homes.homes.iter().all(|h| h.drift.is_empty()));
     assert!(!stage.exists());
     assert!(!f.home.join(".publication.json").exists());
     Ok(())
@@ -806,17 +692,11 @@ fn closure_budget_stops_resolution_before_publication() -> Result {
         write(
             &f.repo,
             &format!("nodes/{index:03}/agent-context.json"),
-            serde_json::to_vec(
-                &json!({"schema_version":1,"name":name,"version":"1.0.0","requires":next}),
-            )?,
+            serde_json::to_vec(&json!({"schema_version":1,"name":name,"version":"1.0.0","requires":next}))?,
         )?;
     }
     let mut root = f.root()?;
-    set(
-        &mut root,
-        "/requires",
-        json!({"contexts":{"node-000":{"directory":"nodes/000"}}}),
-    )?;
+    set(&mut root, "/requires", json!({"contexts":{"node-000":{"directory":"nodes/000"}}}))?;
     f.set_root(root)?;
     assert!(matches!(
         f.manager().install_profile(f.request()?),
@@ -832,27 +712,12 @@ fn sync_tracks_new_signed_revision_and_remove_preserves_legacy() -> Result {
     let manager = f.manager();
     let before = manager.install_profile(f.request()?)?;
     for harness in ["claude_code", "codex_cli", "antigravity", "kimi_code"] {
-        write(
-            &f.home,
-            &format!("environments/starter/{harness}/auth.json"),
-            "runtime-secret-sentinel",
-        )?;
-        write(
-            &f.home,
-            &format!("environments/starter/{harness}/sessions/s1.json"),
-            "runtime-session-sentinel",
-        )?;
+        write(&f.home, &format!("environments/starter/{harness}/auth.json"), "runtime-secret-sentinel")?;
+        write(&f.home, &format!("environments/starter/{harness}/sessions/s1.json"), "runtime-session-sentinel")?;
     }
-    write(
-        &f.home,
-        "environments/starter/codex_cli/skills/unmanaged/keep",
-        "unmanaged skill",
-    )?;
+    write(&f.home, "environments/starter/codex_cli/skills/unmanaged/keep", "unmanaged skill")?;
     #[cfg(unix)]
-    std::os::unix::fs::symlink(
-        "/absent-runtime-link",
-        f.home.join("environments/starter/claude_code/runtime-link"),
-    )?;
+    std::os::unix::fs::symlink("/absent-runtime-link", f.home.join("environments/starter/claude_code/runtime-link"))?;
 
     write(&f.repo, "ROOT.md", "Updated signed root.\n")?;
     f.commit()?;
@@ -860,47 +725,23 @@ fn sync_tracks_new_signed_revision_and_remove_preserves_legacy() -> Result {
     assert_ne!(before.lock_sha256, after.lock_sha256);
     for harness in ["claude_code", "codex_cli", "antigravity", "kimi_code"] {
         let home = f.home.join("environments/starter").join(harness);
-        assert_eq!(
-            fs::read(home.join("auth.json"))?,
-            b"runtime-secret-sentinel"
-        );
-        assert_eq!(
-            fs::read(home.join("sessions/s1.json"))?,
-            b"runtime-session-sentinel"
-        );
+        assert_eq!(fs::read(home.join("auth.json"))?, b"runtime-secret-sentinel");
+        assert_eq!(fs::read(home.join("sessions/s1.json"))?, b"runtime-session-sentinel");
     }
 
-    assert!(
-        String::from_utf8(manager.compose_profile("starter")?)?.contains("Updated signed root.")
-    );
+    assert!(String::from_utf8(manager.compose_profile("starter")?)?.contains("Updated signed root."));
     write(&f.home, "environments/starter/opencode/keep", "legacy")?;
     write(&f.home, "environments/starter/pi/keep", "legacy")?;
     manager.remove_profile("starter")?;
     for harness in ["claude_code", "codex_cli", "antigravity", "kimi_code"] {
         let home = f.home.join("environments/starter").join(harness);
-        assert_eq!(
-            fs::read(home.join("auth.json"))?,
-            b"runtime-secret-sentinel"
-        );
-        assert_eq!(
-            fs::read(home.join("sessions/s1.json"))?,
-            b"runtime-session-sentinel"
-        );
+        assert_eq!(fs::read(home.join("auth.json"))?, b"runtime-secret-sentinel");
+        assert_eq!(fs::read(home.join("sessions/s1.json"))?, b"runtime-session-sentinel");
     }
-    assert_eq!(
-        fs::read(
-            f.home
-                .join("environments/starter/codex_cli/skills/unmanaged/keep")
-        )?,
-        b"unmanaged skill"
-    );
+    assert_eq!(fs::read(f.home.join("environments/starter/codex_cli/skills/unmanaged/keep"))?, b"unmanaged skill");
 
     assert!(manager.list_profiles()?.is_empty());
-    assert!(
-        !f.home
-            .join("environments/starter/codex_cli/.agent-environment.json")
-            .exists()
-    );
+    assert!(!f.home.join("environments/starter/codex_cli/.agent-environment.json").exists());
     assert!(f.home.join("environments/starter/opencode/keep").exists());
     assert!(f.home.join("environments/starter/pi/keep").exists());
     Ok(())
@@ -917,10 +758,7 @@ fn forged_surface_marker_cannot_hide_installed_context_drift() -> Result {
     set(
         &mut marker,
         "/surfaces/root-context/content_sha256",
-        json!(json_ccj::tree_hash(
-            &BTreeMap::from([("AGENTS.md".into(), changed.to_vec())]),
-            2
-        )?),
+        json!(json_ccj::tree_hash(&BTreeMap::from([("AGENTS.md".into(), changed.to_vec())]), 2)?),
     )?;
     fs::write(path, json_ccj::canonical(&marker)?)?;
     assert!(
@@ -940,31 +778,18 @@ fn local_source_cannot_borrow_unsigned_network_authority_or_cache() -> Result {
     let mut req = f.request()?;
     let mut config = req.config.raw().clone();
     set(&mut config, "/security_posture", json!("permissive"))?;
-    set(
-        &mut config,
-        "/environments/require_source_signers",
-        json!(false),
-    )?;
+    set(&mut config, "/environments/require_source_signers", json!(false))?;
     set(&mut config, "/environments/source_signers", json!({}))?;
     req.config = MachineConfig::parse(&serde_json::to_vec(&config)?)?;
-    assert!(matches!(
-        f.manager().install_profile(req),
-        Err(ProfileError::Core(CoreError::SourceSignersMissing))
-    ));
+    assert!(matches!(f.manager().install_profile(req), Err(ProfileError::Core(CoreError::SourceSignersMissing))));
     let id = SourceId::parse("example.com/team/profile")?;
     let network = gitops::repo_cache_dir(&f.home, &id);
     assert!(!network.exists());
     let local = f.cached()?;
-    assert_eq!(
-        local,
-        gitops::local_cache_dir(&f.home, f.repo.to_str().ok_or("path")?)?
-    );
+    assert_eq!(local, gitops::local_cache_dir(&f.home, f.repo.to_str().ok_or("path")?)?);
     assert_ne!(network, local);
     assert!(!network.exists());
-    assert_eq!(
-        run(&local, &["config", "--get", "remote.origin.url"])?,
-        f.repo.to_str().ok_or("path")?
-    );
+    assert_eq!(run(&local, &["config", "--get", "remote.origin.url"])?, f.repo.to_str().ok_or("path")?);
     // Local clones must not retain alternates or hardlink the original objects.
     assert!(!local.join("objects/info/alternates").exists());
     Ok(())
@@ -988,10 +813,7 @@ fn only_explicit_refs_are_admitted_and_deleted_refs_are_pruned() -> Result {
         "refs/heads/main~0",
         "refs/tags/../main",
     ] {
-        assert!(
-            gitops::resolve_commit(&repo, reference).is_err(),
-            "{reference}"
-        );
+        assert!(gitops::resolve_commit(&repo, reference).is_err(), "{reference}");
     }
     assert!(gitops::resolve_commit(&repo, commit.get(..12).ok_or("short oid")?).is_err());
     run(&f.repo, &["tag", "-d", "obsolete"])?;
@@ -1041,37 +863,13 @@ fn git_object(repo: &Path, kind: &str, raw: &[u8]) -> Result<String> {
 #[test]
 fn signature_headers_stop_at_message_and_unsigned_tags_follow_posture() -> Result {
     let f = Fixture::new()?;
-    run(
-        &f.repo,
-        &[
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "message contains gpgsig text",
-        ],
-    )?;
-    run(
-        &f.repo,
-        &[
-            "-c",
-            "tag.gpgsign=false",
-            "tag",
-            "-a",
-            "unsigned",
-            "-m",
-            "unsigned tag",
-        ],
-    )?;
+    run(&f.repo, &["-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "message contains gpgsig text"])?;
+    run(&f.repo, &["-c", "tag.gpgsign=false", "tag", "-a", "unsigned", "-m", "unsigned tag"])?;
     let repo = f.cached()?;
     for reference in ["refs/heads/main", "refs/tags/unsigned"] {
         let resolved = gitops::resolve_commit(&repo, reference)?;
         gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[])?;
-        assert!(
-            gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, &[])
-                .is_err()
-        );
+        assert!(gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, &[]).is_err());
     }
     let raw = run(&f.repo, &["cat-file", "commit", "HEAD"])?;
     for header in ["gpgsig broken", "gpgsig-sha256 broken"] {
@@ -1080,17 +878,7 @@ fn signature_headers_stop_at_message_and_unsigned_tags_follow_posture() -> Resul
         run(&f.repo, &["update-ref", "refs/heads/malformed", &object])?;
         f.cached()?;
         let resolved = gitops::resolve_commit(&repo, "refs/heads/malformed")?;
-        assert!(
-            gitops::verify_git_object_trust(
-                &repo,
-                &resolved,
-                Posture::Permissive,
-                true,
-                false,
-                &[]
-            )
-            .is_err()
-        );
+        assert!(gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[]).is_err());
     }
     let raw_tag = run(&f.repo, &["cat-file", "tag", "refs/tags/unsigned"])?;
     for header in [
@@ -1140,16 +928,9 @@ fn missing_posture_on_modern_schema_still_requires_signers() -> Result {
         .as_object_mut()
         .ok_or("config")?
         .remove("security_posture");
-    set(
-        &mut config,
-        "/environments/require_source_signers",
-        json!(false),
-    )?;
+    set(&mut config, "/environments/require_source_signers", json!(false))?;
     req.config = MachineConfig::parse(&serde_json::to_vec(&config)?)?;
-    assert!(matches!(
-        f.manager().install_profile(req),
-        Err(ProfileError::Core(CoreError::HardenedFloorViolation))
-    ));
+    assert!(matches!(f.manager().install_profile(req), Err(ProfileError::Core(CoreError::HardenedFloorViolation))));
     set(&mut config, "/security_posture", json!("hardend"))?;
     assert!(MachineConfig::parse(&serde_json::to_vec(&config)?).is_err());
     Ok(())
@@ -1164,10 +945,7 @@ fn skill_manifest_name_must_match_valid_alias() -> Result {
         serde_json::to_vec(&json!({"schema_version":2,"name":"different"}))?,
     )?;
     f.commit()?;
-    assert!(matches!(
-        f.manager().install_profile(f.request()?),
-        Err(ProfileError::Invalid("skill name mismatch"))
-    ));
+    assert!(matches!(f.manager().install_profile(f.request()?), Err(ProfileError::Invalid("skill name mismatch"))));
     Ok(())
 }
 
@@ -1230,9 +1008,7 @@ fn tree_case_fold_collision_is_refused_explicitly() -> Result {
     let repo = f.cached()?;
     assert!(matches!(
         gitops::extract_tree_files(&repo, &commit, ""),
-        Err(ProfileError::Invalid(
-            "git tree case-fold collision refused"
-        ))
+        Err(ProfileError::Invalid("git tree case-fold collision refused"))
     ));
     Ok(())
 }
@@ -1249,39 +1025,17 @@ fn legacy_seat_tiers_remain_read_only_with_per_file_fallback() -> Result {
         "version":"seat-runtime/v1","seat":"desk","profile_rev":"sha256:abc",
         "started_at":"2026-12-04T10:00:00Z","exit_status":0
     }))?)?;
-    write(
-        root,
-        ".curator/sanctuary/sessions/desk/launch.json",
-        json_ccj::canonical(&spec)?,
-    )?;
-    write(
-        root,
-        ".archon/sanctuary/sessions/desk/runtime.json",
-        json_ccj::canonical(&runtime)?,
-    )?;
+    write(root, ".curator/sanctuary/sessions/desk/launch.json", json_ccj::canonical(&spec)?)?;
+    write(root, ".archon/sanctuary/sessions/desk/runtime.json", json_ccj::canonical(&runtime)?)?;
     let store = SeatStore::discover_from(root)?;
     assert_eq!(store.read_launch("desk")?, spec);
     assert_eq!(store.read_runtime("desk")?, runtime);
     store.write_launch(&spec)?;
     store.write_runtime(&runtime)?;
-    assert!(
-        root.join(".haligward/sanctuary/sessions/desk/launch.json")
-            .exists()
-    );
-    assert!(
-        root.join(".haligward/sanctuary/sessions/desk/runtime.json")
-            .exists()
-    );
-    assert!(
-        !root
-            .join(".archon/sanctuary/sessions/desk/launch.json")
-            .exists()
-    );
-    assert!(
-        !root
-            .join(".curator/sanctuary/sessions/desk/runtime.json")
-            .exists()
-    );
+    assert!(root.join(".haligward/sanctuary/sessions/desk/launch.json").exists());
+    assert!(root.join(".haligward/sanctuary/sessions/desk/runtime.json").exists());
+    assert!(!root.join(".archon/sanctuary/sessions/desk/launch.json").exists());
+    assert!(!root.join(".curator/sanctuary/sessions/desk/runtime.json").exists());
     for tier in [".archon", ".curator"] {
         for suffix in ["", "sanctuary", "sanctuary/nested/.curator/sanctuary"] {
             let mut explicit = SeatStore::new(root.join(tier).join(suffix));
@@ -1292,16 +1046,8 @@ fn legacy_seat_tiers_remain_read_only_with_per_file_fallback() -> Result {
         }
         assert!(!root.join(tier).join(".haligward").exists());
     }
-    assert!(
-        !root
-            .join(".archon/sanctuary/sessions/desk/launch.json")
-            .exists()
-    );
-    assert!(
-        !root
-            .join(".curator/sanctuary/sessions/desk/runtime.json")
-            .exists()
-    );
+    assert!(!root.join(".archon/sanctuary/sessions/desk/launch.json").exists());
+    assert!(!root.join(".curator/sanctuary/sessions/desk/runtime.json").exists());
     Ok(())
 }
 
@@ -1314,9 +1060,7 @@ fn runtime_guide_profile_credentials_override_wildcard_and_escape_cells() -> Res
             "credential_store":{"*":{"codex_cli":"file"},"starter":{"codex_cli":"keychain"}}}
     }))?)?;
     assert!(launch::render_runtime_guide(&config).contains("| keychain |"));
-    assert!(
-        launch::render_runtime_guide_for_profile(&config, Some("different")).contains("| file |")
-    );
+    assert!(launch::render_runtime_guide_for_profile(&config, Some("different")).contains("| file |"));
     // Provider compilation has no environment/argv overrides supplied by this boundary.
     let spec = LaunchSpec::parse(&serde_json::to_vec(&json!({
         "version":"launch-spec/v1","seat":"desk","environment":"starter","harness":"claude_code"
@@ -1340,29 +1084,11 @@ fn effective_profile_policy_keeps_system_floor_and_locked_source_authority() -> 
         "locked":["allowed_sources"]
     }))?)?;
     let effective = merge_profile_config(&user, Some(&system))?;
-    assert_eq!(
-        effective.raw().get("security_posture"),
-        Some(&json!("hardened"))
-    );
-    assert_eq!(
-        effective.raw().get("allowed_sources"),
-        Some(&json!(["example.com/trusted"]))
-    );
-    assert_eq!(
-        effective
-            .raw()
-            .pointer("/environments/credential_store/*/codex_cli"),
-        Some(&json!("keychain"))
-    );
-    let modern = MachineConfig::parse(
-        b"{\"schema_version\":12,\"skills_root\":\"skills\",\"projects\":{}}",
-    )?;
-    assert_eq!(
-        merge_profile_config(&modern, None)?
-            .raw()
-            .get("security_posture"),
-        Some(&json!("hardened"))
-    );
+    assert_eq!(effective.raw().get("security_posture"), Some(&json!("hardened")));
+    assert_eq!(effective.raw().get("allowed_sources"), Some(&json!(["example.com/trusted"])));
+    assert_eq!(effective.raw().pointer("/environments/credential_store/*/codex_cli"), Some(&json!("keychain")));
+    let modern = MachineConfig::parse(b"{\"schema_version\":12,\"skills_root\":\"skills\",\"projects\":{}}")?;
+    assert_eq!(merge_profile_config(&modern, None)?.raw().get("security_posture"), Some(&json!("hardened")));
     let default_system = SystemConfig::parse(b"{\"schema_version\":12}")?;
     assert_eq!(
         merge_profile_config(&user, Some(&default_system))?
@@ -1380,16 +1106,9 @@ fn recovery_uses_recorded_paths_even_when_mask_or_catalog_no_longer_matches() ->
         let relative = "environments/starter/retired_harness/AGENTS.md";
         let key = json_ccj::sha256_hex(relative.as_bytes());
         write(&f.home, relative, "old")?;
-        write(
-            &f.home,
-            "environments/starter/retired_harness/auth.json",
-            "runtime",
-        )?;
+        write(&f.home, "environments/starter/retired_harness/auth.json", "runtime")?;
         fs::create_dir_all(f.home.join(".publication/backup"))?;
-        fs::rename(
-            f.home.join(relative),
-            f.home.join(".publication/backup").join(&key),
-        )?;
+        fs::rename(f.home.join(relative), f.home.join(".publication/backup").join(&key))?;
         if !committed {
             write(&f.home, relative, "interrupted replacement")?;
         }
@@ -1409,13 +1128,7 @@ fn recovery_uses_recorded_paths_even_when_mask_or_catalog_no_longer_matches() ->
         } else {
             assert_eq!(fs::read(f.home.join(relative))?, b"old");
         }
-        assert_eq!(
-            fs::read(
-                f.home
-                    .join("environments/starter/retired_harness/auth.json")
-            )?,
-            b"runtime"
-        );
+        assert_eq!(fs::read(f.home.join("environments/starter/retired_harness/auth.json"))?, b"runtime");
         assert!(!f.home.join(".publication.json").exists());
         assert!(!f.home.join(".publication").exists());
     }
@@ -1435,10 +1148,7 @@ fn managed_io_refuses_links_below_root_and_uses_private_permissions() -> Result 
         "environments/starter/codex_cli",
         "store",
     ] {
-        assert_eq!(
-            fs::metadata(f.home.join(relative))?.permissions().mode() & 0o777,
-            0o700
-        );
+        assert_eq!(fs::metadata(f.home.join(relative))?.permissions().mode() & 0o777, 0o700);
     }
     let outside = f._temp.path().join("outside");
     fs::create_dir(&outside)?;
@@ -1456,10 +1166,7 @@ fn managed_io_refuses_links_below_root_and_uses_private_permissions() -> Result 
 fn managed_settings_have_no_ambient_or_staging_paths() -> Result {
     let f = Fixture::new()?;
     f.manager().install_profile(f.request()?)?;
-    let settings = fs::read_to_string(
-        f.home
-            .join("environments/starter/claude_code/settings.json"),
-    )?;
+    let settings = fs::read_to_string(f.home.join("environments/starter/claude_code/settings.json"))?;
     assert!(!settings.contains(".publication"));
     assert!(!settings.contains(f._temp.path().to_str().ok_or("temporary path")?));
     assert!(!settings.contains("**/environments"));
@@ -1501,20 +1208,14 @@ fn git_timeout_probe() -> Result {
         return Ok(());
     }
     let source = SourceId::parse("example.com/team/profile")?;
-    assert!(matches!(
-        gitops::verify_cached_origin(Path::new("."), &source),
-        Err(ProfileError::Invalid("git timeout"))
-    ));
+    assert!(matches!(gitops::verify_cached_origin(Path::new("."), &source), Err(ProfileError::Invalid("git timeout"))));
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
 fn git_timeout_kills_child_group_and_joins_pipe_readers() -> Result {
-    use std::{
-        os::unix::fs::PermissionsExt,
-        time::{Duration, Instant},
-    };
+    use std::{os::unix::fs::PermissionsExt, time::{Duration, Instant}};
     let temporary = temp()?;
     let script = temporary.path().join("git");
     fs::write(&script, "#!/bin/sh\n/bin/sleep 30 &\nwait\n")?;
@@ -1524,10 +1225,7 @@ fn git_timeout_kills_child_group_and_joins_pipe_readers() -> Result {
         .args(["--exact", "git_timeout_probe", "--nocapture"])
         .env("HALIGWARD_TEST_TIMEOUT_PROBE", "1")
         .env("HALIGWARD_GIT_TIMEOUT_SECS", "3")
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", temporary.path().display()),
-        )
+        .env("PATH", format!("{}:/usr/bin:/bin", temporary.path().display()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
@@ -1567,10 +1265,7 @@ fn git_timeout_kills_child_group_and_joins_pipe_readers() -> Result {
     while nix::sys::signal::killpg(pgid, None).is_ok() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(
-        nix::sys::signal::killpg(pgid, None),
-        Err(nix::errno::Errno::ESRCH)
-    );
+    assert_eq!(nix::sys::signal::killpg(pgid, None), Err(nix::errno::Errno::ESRCH));
     Ok(())
 }
 
@@ -1579,15 +1274,7 @@ fn sha256_commits_require_the_matching_signature_header() -> Result {
     let f = Fixture::new()?;
     let source = f._temp.path().join("sha256");
     fs::create_dir(&source)?;
-    run(
-        &source,
-        &[
-            "init",
-            "-q",
-            "--object-format=sha256",
-            "--initial-branch=main",
-        ],
-    )?;
+    run(&source, &["init", "-q", "--object-format=sha256", "--initial-branch=main"])?;
     let tree = run(&source, &["mktree"])?;
     let payload = format!(
         "tree {tree}\nauthor Test <test@example.invalid> 0 +0000\ncommitter Test <test@example.invalid> 0 +0000\n\nunsigned message mentioning gpgsig\n"
@@ -1605,19 +1292,9 @@ fn sha256_commits_require_the_matching_signature_header() -> Result {
         run(&source, &["update-ref", "refs/heads/main", &commit])?;
         let repo = gitops::fetch_or_open_repo(&cache, source.to_str().ok_or("source")?, &id)?;
         let resolved = gitops::resolve_commit(&repo, "refs/heads/main")?;
-        assert!(
-            gitops::resolve_commit(&repo, commit.get(..40).ok_or("abbreviated sha256 oid")?)
-                .is_err()
-        );
+        assert!(gitops::resolve_commit(&repo, commit.get(..40).ok_or("abbreviated sha256 oid")?).is_err());
         assert_eq!(gitops::resolve_commit(&repo, &commit)?.object, commit);
-        let trust = gitops::verify_git_object_trust(
-            &repo,
-            &resolved,
-            Posture::Permissive,
-            true,
-            false,
-            &[],
-        );
+        let trust = gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[]);
         assert_eq!(trust.is_ok(), header.is_none());
     }
     let mut signer = Command::new("ssh-keygen")
@@ -1645,14 +1322,7 @@ fn sha256_commits_require_the_matching_signature_header() -> Result {
     run(&source, &["update-ref", "refs/heads/main", &commit])?;
     let repo = gitops::fetch_or_open_repo(&cache, source.to_str().ok_or("source")?, &id)?;
     let resolved = gitops::resolve_commit(&repo, "refs/heads/main")?;
-    gitops::verify_git_object_trust(
-        &repo,
-        &resolved,
-        Posture::Hardened,
-        true,
-        true,
-        &[parse_public_key(&f.key)?],
-    )?;
+    gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, &[parse_public_key(&f.key)?])?;
     Ok(())
 }
 
@@ -1682,40 +1352,24 @@ fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Resul
     let legacy_target = root.join(".curator/session-host");
     fs::create_dir_all(legacy_target.join("sessions/desk"))?;
     fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o700))?;
-    write(
-        root,
-        ".curator/session-host/sessions/desk/launch.json",
-        json_ccj::canonical(&spec)?,
-    )?;
+    write(root, ".curator/session-host/sessions/desk/launch.json", json_ccj::canonical(&spec)?)?;
     fs::create_dir_all(root.join(".archon"))?;
     fs::set_permissions(root.join(".archon"), fs::Permissions::from_mode(0o700))?;
     symlink(&legacy_target, root.join(".archon/sanctuary"))?;
 
     let store = SeatStore::discover_from(root)?;
-    assert_eq!(
-        store.active_home(),
-        canonical_root.join(".curator/session-host")
-    );
-    assert_eq!(
-        store.sanctuary_home,
-        canonical_root.join(".haligward/sanctuary")
-    );
+    assert_eq!(store.active_home(), canonical_root.join(".curator/session-host"));
+    assert_eq!(store.sanctuary_home, canonical_root.join(".haligward/sanctuary"));
     assert_eq!(store.read_launch("desk")?, spec);
     // Writes stay strictly in .haligward/sanctuary.
     store.write_launch(&spec)?;
-    assert!(
-        root.join(".haligward/sanctuary/sessions/desk/launch.json")
-            .is_file()
-    );
+    assert!(root.join(".haligward/sanctuary/sessions/desk/launch.json").is_file());
 
     // Positive 2: direct ~/.curator/session-host without ~/.archon/sanctuary symlink.
     fs::remove_dir_all(root.join(".haligward"))?;
     fs::remove_file(root.join(".archon/sanctuary"))?;
     let direct = SeatStore::discover_from(root)?;
-    assert_eq!(
-        direct.active_home(),
-        canonical_root.join(".curator/session-host")
-    );
+    assert_eq!(direct.active_home(), canonical_root.join(".curator/session-host"));
     assert_eq!(direct.read_launch("desk")?, spec);
 
     // Negative 1: symlink pointing outside the closed 4-tier set -> PathEscapeRefused.
@@ -1724,35 +1378,23 @@ fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Resul
     symlink(outside.path(), root.join(".archon/sanctuary"))?;
     assert!(matches!(
         SeatStore::discover_from(root),
-        Err(ProfileError::Core(
-            haligward_core::CoreError::PathEscapeRefused
-        ))
+        Err(ProfileError::Core(haligward_core::CoreError::PathEscapeRefused))
     ));
     fs::remove_file(root.join(".archon/sanctuary"))?;
 
     // Negative 2: relative traversal symlink outside operator_home -> PathEscapeRefused.
-    symlink(
-        "../../outside-nonexistent-or-other",
-        root.join(".archon/sanctuary"),
-    )?;
+    symlink("../../outside-nonexistent-or-other", root.join(".archon/sanctuary"))?;
     assert!(matches!(
         SeatStore::discover_from(root),
-        Err(ProfileError::Core(
-            haligward_core::CoreError::PathEscapeRefused
-        ))
+        Err(ProfileError::Core(haligward_core::CoreError::PathEscapeRefused))
     ));
     fs::remove_file(root.join(".archon/sanctuary"))?;
 
     // Negative 3: symlink to a subdirectory inside a legacy tier (not an exact tier root) -> PathEscapeRefused.
-    symlink(
-        legacy_target.join("sessions"),
-        root.join(".archon/sanctuary"),
-    )?;
+    symlink(legacy_target.join("sessions"), root.join(".archon/sanctuary"))?;
     assert!(matches!(
         SeatStore::discover_from(root),
-        Err(ProfileError::Core(
-            haligward_core::CoreError::PathEscapeRefused
-        ))
+        Err(ProfileError::Core(haligward_core::CoreError::PathEscapeRefused))
     ));
     fs::remove_file(root.join(".archon/sanctuary"))?;
 
@@ -1760,9 +1402,7 @@ fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Resul
     fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o777))?;
     assert!(matches!(
         SeatStore::discover_from(root),
-        Err(ProfileError::Core(
-            haligward_core::CoreError::PathEscapeRefused
-        ))
+        Err(ProfileError::Core(haligward_core::CoreError::PathEscapeRefused))
     ));
     fs::set_permissions(&legacy_target, fs::Permissions::from_mode(0o700))?;
 
@@ -1771,9 +1411,7 @@ fn seat_store_admits_intra_tier_migration_symlink_and_refuses_escapes() -> Resul
     symlink(outside.path(), root.join(".archon"))?;
     assert!(matches!(
         SeatStore::discover_from(root),
-        Err(ProfileError::Core(
-            haligward_core::CoreError::PathEscapeRefused
-        ))
+        Err(ProfileError::Core(haligward_core::CoreError::PathEscapeRefused))
     ));
     Ok(())
 }
@@ -1797,11 +1435,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
             }
         }))?,
     )?;
-    write(
-        &f.repo,
-        "roles/writer/context/ROLE.md",
-        "Role instructions.\n",
-    )?;
+    write(&f.repo, "roles/writer/context/ROLE.md", "Role instructions.\n")?;
     write(
         &f.repo,
         "layers/discipline/agent-context.json",
@@ -1813,11 +1447,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
             "requires": {}
         }))?,
     )?;
-    write(
-        &f.repo,
-        "layers/discipline/context/SHORT.md",
-        "Discipline rules.\n",
-    )?;
+    write(&f.repo, "layers/discipline/context/SHORT.md", "Discipline rules.\n")?;
     write(
         &f.repo,
         "capabilities/writer/agent-context.json",
@@ -1828,11 +1458,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
             "context": { "modules": [{ "path": "CORE.md" }] }
         }))?,
     )?;
-    write(
-        &f.repo,
-        "capabilities/writer/context/CORE.md",
-        "Writer craft.\n",
-    )?;
+    write(&f.repo, "capabilities/writer/context/CORE.md", "Writer craft.\n")?;
     let rev = f.commit()?;
 
     // Positive 1: profile alias ("writer") differs from root manifest name ("ap-role-writer").
@@ -1844,10 +1470,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
     let report = manager.install_profile(req)?;
     assert_eq!(report.name, "writer");
     assert_eq!(report.lock.root, "ap-role-writer");
-    assert_eq!(
-        report.emitted_order,
-        vec!["ap-role-writer", "ap-layer-discipline", "ap-cap-writer"]
-    );
+    assert_eq!(report.emitted_order, vec!["ap-role-writer", "ap-layer-discipline", "ap-cap-writer"]);
     let status = manager.profile_status("writer")?;
     assert!(status.homes.homes.iter().all(|h| h.drift.is_empty()));
     let composed = String::from_utf8(manager.compose_profile("writer")?)?;
@@ -1867,10 +1490,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
     // Positive 3: legacy Go source.json + lock.json (without metadata.json) resolves cleanly.
     let legacy_dir = f.home.join("profiles/legacy-writer");
     fs::create_dir_all(&legacy_dir)?;
-    fs::copy(
-        f.home.join("profiles/writer/lock.json"),
-        legacy_dir.join("lock.json"),
-    )?;
+    fs::copy(f.home.join("profiles/writer/lock.json"), legacy_dir.join("lock.json"))?;
     fs::write(
         legacy_dir.join("source.json"),
         serde_json::to_vec(&json!({
@@ -1885,11 +1505,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
     assert_eq!(saved.source_id, "example.com/team/profile");
     assert_eq!(saved.directory, "roles/writer");
     assert_eq!(saved.ref_spec, rev);
-    assert!(
-        manager
-            .profile_graph_with_mask("legacy-writer", HARNESS_CODEX_CLI_BIT)
-            .is_ok()
-    );
+    assert!(manager.profile_graph_with_mask("legacy-writer", HARNESS_CODEX_CLI_BIT).is_ok());
 
     // Negative 1: ambiguous legacy source.json (both revision and tag) is refused.
     fs::write(
@@ -1925,10 +1541,7 @@ fn alias_differs_from_root_package_and_legacy_source_json_reads_cleanly() -> Res
     bad_req.name = "writer".into();
     bad_req.directory = "roles/writer".into();
     bad_req.ref_spec = bad_rev;
-    assert!(matches!(
-        manager.install_profile(bad_req),
-        Err(ProfileError::Invalid("context name mismatch"))
-    ));
+    assert!(matches!(manager.install_profile(bad_req), Err(ProfileError::Invalid("context name mismatch"))));
     Ok(())
 }
 
@@ -1950,15 +1563,8 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
         "skills/rust-testing-tools/SKILL.md",
         "---\nname: rust-testing-tools\ndescription: Verify Rust lanes.\ntriggers:\n  - rust testing\n  - lean proof gate\n---\n\nRun focused verification.\n",
     )?;
-    write(
-        &f.repo,
-        "skills/rust-testing-tools/scripts/check.sh",
-        "#!/bin/sh\nexit 0\n",
-    )?;
-    fs::set_permissions(
-        f.repo.join("skills/rust-testing-tools/scripts/check.sh"),
-        fs::Permissions::from_mode(0o755),
-    )?;
+    write(&f.repo, "skills/rust-testing-tools/scripts/check.sh", "#!/bin/sh\nexit 0\n")?;
+    fs::set_permissions(f.repo.join("skills/rust-testing-tools/scripts/check.sh"), fs::Permissions::from_mode(0o755))?;
     // Inert manifestless skill (SKILL.md only).
     write(
         &f.repo,
@@ -1974,18 +1580,10 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
             "name": "ap-cap-stack-rust",
             "version": "0.1.7",
             "context": { "modules": [{ "path": "STACK_RUST.md" }] },
-            "requires": {
-                "skills": {
-                    "rust-testing-tools": { "directory": "skills/rust-testing-tools" }
-                }
-            }
+            "requires": { "skills": { "rust-testing-tools": { "directory": "skills/rust-testing-tools" } } }
         }))?,
     )?;
-    write(
-        &f.repo,
-        "capabilities/stack-rust/context/STACK_RUST.md",
-        "Rust stack rules.\n",
-    )?;
+    write(&f.repo, "capabilities/stack-rust/context/STACK_RUST.md", "Rust stack rules.\n")?;
     // Role requiring both skills directly AND composing ap-cap-stack-rust transitively.
     write(
         &f.repo,
@@ -1996,9 +1594,7 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
             "version": "0.2.6",
             "context": { "modules": [{ "path": "ROLE.md" }] },
             "requires": {
-                "contexts": {
-                    "ap-cap-stack-rust": { "directory": "capabilities/stack-rust", "weight": 58 }
-                },
+                "contexts": { "ap-cap-stack-rust": { "directory": "capabilities/stack-rust", "weight": 58 } },
                 "skills": {
                     "rust-testing-tools": { "directory": "skills/rust-testing-tools" },
                     "sanctuary": { "directory": "skills/sanctuary" }
@@ -2006,11 +1602,7 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
             }
         }))?,
     )?;
-    write(
-        &f.repo,
-        "roles/tech-lead-rust/context/ROLE.md",
-        "Tech lead role.\n",
-    )?;
+    write(&f.repo, "roles/tech-lead-rust/context/ROLE.md", "Tech lead role.\n")?;
     // Wrapper role composing tech-lead-rust + org overlay.
     write(
         &f.repo,
@@ -2039,26 +1631,14 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
             }
         }))?,
     )?;
-    write(
-        &f.repo,
-        "roles/tech-lead-rust-org/context/ROLE.md",
-        "Org tech lead.\n",
-    )?;
+    write(&f.repo, "roles/tech-lead-rust-org/context/ROLE.md", "Org tech lead.\n")?;
     let rev = f.commit()?;
 
     // Positive: both roles install with direct + transitive nameless v3 skills and zero drift.
     let manager = f.manager();
     for (alias, dir, expected_root) in [
-        (
-            "tech-lead-rust",
-            "roles/tech-lead-rust",
-            "ap-role-tech-lead-rust",
-        ),
-        (
-            "tech-lead-rust-org",
-            "roles/tech-lead-rust-org",
-            "ap-role-tech-lead-rust-org",
-        ),
+        ("tech-lead-rust", "roles/tech-lead-rust", "ap-role-tech-lead-rust"),
+        ("tech-lead-rust-org", "roles/tech-lead-rust-org", "ap-role-tech-lead-rust-org"),
     ] {
         let mut req = f.request()?;
         req.name = alias.into();
@@ -2091,10 +1671,7 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
     bad_req.name = "bad-skill-name".into();
     bad_req.directory = "roles/tech-lead-rust".into();
     bad_req.ref_spec = wrong_rev;
-    assert!(matches!(
-        manager.install_profile(bad_req),
-        Err(ProfileError::Invalid("skill name mismatch"))
-    ));
+    assert!(matches!(manager.install_profile(bad_req), Err(ProfileError::Invalid("skill name mismatch"))));
     write(
         &f.repo,
         "skills/rust-testing-tools/agent-skill.json",
@@ -2107,34 +1684,46 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
     type_req.ref_spec = type_rev;
     match manager.install_profile(type_req) {
         Err(ProfileError::Detail(msg)) => {
-            assert!(
-                msg.contains("field 'name'") && msg.contains("rust-testing-tools"),
-                "{msg}"
-            );
+            assert!(msg.contains("field 'name'") && msg.contains("rust-testing-tools"), "{msg}");
         }
         other => {
             return Err(format!("expected Detail naming field 'name', got {other:?}").into());
         }
     }
 
-    // Negative 2: legacy compiled build commands + build_roots still fail closed per HW-CORE-003.
+    // Claim (HW-SKILL-002): default mode=full admits a legacy go-v1 skill inertly, withholding the
+    // included `src/` build root while command-less `scripts/` stays context, and reports the command;
+    // mode=runtime without a provider refuses 1284 and creates no profile.
     write(
         &f.repo,
         "skills/rust-testing-tools/agent-skill.json",
         serde_json::to_vec(&json!({
             "schema_version": 6,
+            "capabilities": {},
+            "include": ["SKILL.md", "scripts", "src"],
             "build_roots": ["src"],
             "commands": { "cli": { "type": "build", "driver": "go-v1", "source_dir": "src/cmd/cli" } }
         }))?,
     )?;
-    let exec_rev = f.commit()?;
+    write(&f.repo, "skills/rust-testing-tools/src/cmd/cli/main.go", "package main\n")?;
     let mut exec_req = f.request()?;
-    exec_req.name = "exec-skill-refused".into();
+    exec_req.name = "legacy-build-skill".into();
     exec_req.directory = "roles/tech-lead-rust".into();
-    exec_req.ref_spec = exec_rev;
-    assert!(matches!(
-        manager.install_profile(exec_req),
-        Err(ProfileError::Core(CoreError::UnsupportedExecutableSkill))
-    ));
+    exec_req.ref_spec = f.commit()?;
+    let report = manager.install_profile(exec_req)?;
+    let diags: Vec<_> = report.skill_commands.iter().map(|d| (d.skill.as_str(), d.command.as_str(), d.driver, d.status)).collect();
+    assert_eq!(diags, vec![("rust-testing-tools", "cli", Some("go-v1"), "external_path_expected")]);
+    let skill = f.home.join("environments/legacy-build-skill/codex_cli/skills/rust-testing-tools");
+    assert!(skill.join("scripts/check.sh").exists() && !skill.join("src").exists());
+    let mut role: Value = serde_json::from_slice(&fs::read(f.repo.join("roles/tech-lead-rust/agent-context.json"))?)?;
+    set(&mut role, "/requires/skills/rust-testing-tools/mode", json!("runtime"))?;
+    write(&f.repo, "roles/tech-lead-rust/agent-context.json", serde_json::to_vec(&role)?)?;
+    let mut runtime_req = f.request()?;
+    runtime_req.name = "runtime-skill-refused".into();
+    runtime_req.directory = "roles/tech-lead-rust".into();
+    runtime_req.ref_spec = f.commit()?;
+    let refused = manager.install_profile(runtime_req);
+    assert!(matches!(&refused, Err(ProfileError::Shell(e)) if e.code() == "unsupported_executable_skill"));
+    assert!(manager.profile_status("runtime-skill-refused").is_err());
     Ok(())
 }

@@ -1445,4 +1445,164 @@ theorem publication_requires_admission_and_recovery_idempotent (adm pm : Bool)
   · cases p <;> simp [homes_txn.recover_publication]
   all_goals simp [begin_eq, homes_txn.commit_publication, homes_txn.recover_publication]
 
+/-! ## 32–37. Skill runtime (`skills.rs`, `SPEC-023`) -/
+
+/-- Unit `CoreError` results `ok (Ok ())` and `ok (Err e)`. -/
+private abbrev OK : Result (core.result.Result Unit types.CoreError) := ok (.Ok ())
+private abbrev ERR (e : types.CoreError) : Result (core.result.Result Unit types.CoreError) :=
+  ok (.Err e)
+/-- Support bit of each runtime mode, mirroring `support_bit`. -/
+private def supBit : types.SkillRuntimeMode → Std.U32
+  | .Inert => 0#u32 | .ScriptV1 => 1#u32 | .BuildGoV1 => 2#u32 | .BuildCargoV1 => 4#u32
+
+private theorem admission_eq (m : types.SkillRuntimeMode) (h : types.ObservationKind)
+    (a : Std.U32) (sv : Bool) (hm : m ≠ .Inert) :
+    skills.evaluate_skill_admission m h a sv = ok (match h with
+      | .Present => if types.SKILL_SUPPORT_ALL_MASK.val < a.val then .Err .EvidenceUnavailable
+          else if (a &&& supBit m) = 0#u32 then .Err .UnsupportedExecutableSkill
+          else if sv then .Ok () else .Err .SignerNotAuthorized
+      | .Absent => .Err .UnsupportedExecutableSkill
+      | .Unavailable => .Err .EvidenceUnavailable) := by
+  cases m
+  · exact absurd rfl hm
+  all_goals cases h <;>
+    simp only [skills.evaluate_skill_admission, skills.check_handshake, skills.check_support,
+      skills.check_exec_source, skills.support_bit, supBit, gt_iff_lt, UScalar.lt_equiv, lift,
+      bind_ok, try_branch_ok, try_branch_err, from_residual_err]
+  all_goals split_ifs <;> simp [try_branch_ok, try_branch_err, from_residual_err]
+
+private theorem skill_cap_eq (s : types.SkillCapabilitySet) (b : Std.U32) :
+    skills.check_cap s b = ok (if (s.declared &&& b) ≠ 0#u32 ∨ (s.enforceable &&& b) ≠ 0#u32
+      then .Ok () else .Err .SkillCapabilityDenied) := by
+  simp only [skills.check_cap, lift, bind_ok]; split_ifs <;> simp_all
+
+private theorem capability_ok {s : types.SkillCapabilitySet} {q : types.SkillExecRequest}
+    (h : skills.evaluate_skill_capability s q = OK) :
+    (1 ≤ q.timeout_seconds.val ∧ q.timeout_seconds.val ≤ 300 ∧
+      q.timeout_seconds.val < q.provider_timeout_seconds.val ∧ 1 ≤ q.max_output_bytes.val ∧
+      q.max_output_bytes.val ≤ 131072) ∧ q.isolated = true ∧ skills.check_caps s = OK := by
+  simp only [skills.evaluate_skill_capability, skills.check_exec_bounds, skills.check_isolated,
+    homes_txn.validate_provider_timeout, types.MAX_SKILL_OUTPUT_BYTES] at h
+  split_ifs at h <;> simp [try_branch_ok, try_branch_err, from_residual_err] at h
+  refine ⟨?_, ‹_›, h⟩
+  simp [UScalar.le_equiv, UScalar.lt_equiv, UScalar.eq_equiv] at *; omega
+
+private theorem caps_ok {s : types.SkillCapabilitySet} (h : skills.check_caps s = OK) :
+    ∀ b ∈ [1#u32, 2#u32, 4#u32, 8#u32, 16#u32],
+      (s.declared &&& b) ≠ 0#u32 ∨ (s.enforceable &&& b) ≠ 0#u32 := by
+  simp only [skills.check_caps, skill_cap_eq, bind_ok] at h
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  split_ifs at h <;> simp [try_branch_ok, try_branch_err, from_residual_err] at h
+  exact ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩
+
+private theorem and_sub_zero {m k b : Std.U32} (hk : (k &&& b) = b) (h : (m &&& k) = 0#u32) :
+    (m &&& b) = 0#u32 := by
+  rw [UScalar.eq_equiv] at h hk ⊢
+  simp only [UScalar.val_and] at h hk ⊢
+  rw [← hk, ← Nat.and_assoc, h]; simp
+
+/-- T1 (`HW-PROV-010`): an `Absent` handshake refuses every executable mode and `Unavailable`
+    closes it; `Inert` always admits. Control: `ScriptV1` present advertising bit `1` admits. -/
+theorem skill_default_refuses_exec (m : types.SkillRuntimeMode) (h : types.ObservationKind)
+    (a : Std.U32) (sv : Bool) :
+    (m ≠ .Inert → skills.evaluate_skill_admission m .Absent a sv = ERR .UnsupportedExecutableSkill
+      ∧ skills.evaluate_skill_admission m .Unavailable a sv = ERR .EvidenceUnavailable) ∧
+    skills.evaluate_skill_admission .Inert h a sv = OK ∧
+    skills.evaluate_skill_admission .ScriptV1 .Present 1#u32 true = OK := by
+  refine ⟨fun hm => ⟨by rw [admission_eq _ _ _ _ hm], by rw [admission_eq _ _ _ _ hm]⟩,
+    by simp [skills.evaluate_skill_admission], ?_⟩
+  rw [admission_eq _ _ _ _ (by simp)]; simp +decide [types.SKILL_SUPPORT_ALL_MASK]
+
+/-- T2 (`HW-CORE-011`): admission needs `Present`, an in-catalog mask with the mode's support bit
+    and a verified source; it terminates. Witnesses: `sv = false` refuses, mask `8` closes. -/
+theorem skill_admission_sound (m : types.SkillRuntimeMode) (h : types.ObservationKind)
+    (a : Std.U32) (sv : Bool) :
+    (m ≠ .Inert → skills.evaluate_skill_admission m h a sv = OK →
+      h = .Present ∧ a.val ≤ 7 ∧ (∃ b, skills.support_bit m = ok b ∧ (a &&& b) ≠ 0#u32) ∧
+        sv = true) ∧
+    (∃ r, skills.evaluate_skill_admission m h a sv = ok r) ∧
+    skills.evaluate_skill_admission .ScriptV1 .Present 1#u32 false = ERR .SignerNotAuthorized ∧
+    skills.evaluate_skill_admission .ScriptV1 .Present 8#u32 true = ERR .EvidenceUnavailable := by
+  refine ⟨fun hm hok => ?_, ?_, ?_, ?_⟩
+  · rw [admission_eq _ _ _ _ hm] at hok
+    cases h <;> split_ifs at hok with h1 h2 h3 <;> simp at hok
+    simp [types.SKILL_SUPPORT_ALL_MASK] at h1
+    exact ⟨rfl, by omega, ⟨supBit m, by cases m <;> rfl, h2⟩, h3⟩
+  · cases m
+    · exact ⟨.Ok (), by simp [skills.evaluate_skill_admission]⟩
+    all_goals exact ⟨_, admission_eq _ _ _ _ (by simp)⟩
+  all_goals rw [admission_eq _ _ _ _ (by simp)]; simp +decide [types.SKILL_SUPPORT_ALL_MASK]
+
+/-- T3 (`HW-PROV-012`): `BuildGoV1` needs advertised bit `2`, `BuildCargoV1` bit `4`. Witnesses:
+    Phase-1 mask `1` refuses both; control mask `2` admits `BuildGoV1` only. -/
+theorem skill_build_requires_advertisement (a : Std.U32) (sv : Bool) :
+    (∀ m b, (m, b) ∈ [(.BuildGoV1, 2#u32), (.BuildCargoV1, 4#u32)] → (a &&& b) = 0#u32 →
+      a.val ≤ 7 → skills.evaluate_skill_admission m .Present a sv = ERR .UnsupportedExecutableSkill)
+    ∧ (∀ w ∈ ([(.BuildGoV1, 1#u32, ERR .UnsupportedExecutableSkill),
+        (.BuildCargoV1, 1#u32, ERR .UnsupportedExecutableSkill), (.BuildGoV1, 2#u32, OK),
+        (.BuildCargoV1, 2#u32, ERR .UnsupportedExecutableSkill)] : List (_ × Std.U32 × _)),
+      skills.evaluate_skill_admission w.1 .Present w.2.1 true = w.2.2) := by
+  refine ⟨fun m b hmb hz ha => ?_, ?_⟩
+  · simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hmb
+    rcases hmb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rw [admission_eq _ _ _ _ (by simp)] <;>
+      simp [supBit, hz, types.SKILL_SUPPORT_ALL_MASK, show ¬ 7 < a.val by omega]
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> rw [admission_eq _ _ _ _ (by simp)] <;>
+    simp +decide [types.SKILL_SUPPORT_ALL_MASK]
+
+/-- T4 (`HW-CORE-012`): an admitted request is isolated and declares or enforces each of the five
+    capability bits. Witnesses: missing `filesystem`, `network` or isolation is denied. -/
+theorem skill_capability_undeclared_enforced (s : types.SkillCapabilitySet)
+    (q : types.SkillExecRequest) :
+    (skills.evaluate_skill_capability s q = OK → q.isolated = true ∧
+      ∀ b ∈ [1#u32, 2#u32, 4#u32, 8#u32, 16#u32],
+        (s.declared &&& b) ≠ 0#u32 ∨ (s.enforceable &&& b) ≠ 0#u32) ∧
+    (∀ w ∈ ([(⟨31#u32, 0#u32⟩, true, OK), (⟨0#u32, 31#u32⟩, true, OK),
+        (⟨15#u32, 0#u32⟩, true, ERR .SkillCapabilityDenied),
+        (⟨0#u32, 7#u32⟩, true, ERR .SkillCapabilityDenied),
+        (⟨31#u32, 0#u32⟩, false, ERR .SkillCapabilityDenied)] : List (_ × Bool × _)),
+      skills.evaluate_skill_capability w.1 ⟨30#u32, 31#u32, 1#u32, w.2.1⟩ = w.2.2) := by
+  refine ⟨fun h => ⟨(capability_ok h).2.1, caps_ok (capability_ok h).2.2⟩, ?_⟩
+  simp +decide [skills.evaluate_skill_capability, skills.check_exec_bounds,
+    homes_txn.validate_provider_timeout, skills.check_isolated, skills.check_caps, skill_cap_eq,
+    types.MAX_SKILL_OUTPUT_BYTES, try_branch_ok, try_branch_err, from_residual_err]
+
+/-- T5 (`HW-PROV-011`): admitted bounds are `1 ≤ t ≤ 300`, `t < provider_t`, `1 ≤ out ≤ 0x20000`;
+    `6 * out + 0x1000` fits the provider response cap. Witnesses pin each boundary both ways. -/
+theorem skill_exec_bounds (s : types.SkillCapabilitySet) (q : types.SkillExecRequest) :
+    (skills.evaluate_skill_capability s q = OK →
+      1 ≤ q.timeout_seconds.val ∧ q.timeout_seconds.val ≤ 300 ∧
+      q.timeout_seconds.val < q.provider_timeout_seconds.val ∧
+      1 ≤ q.max_output_bytes.val ∧ q.max_output_bytes.val ≤ 131072) ∧
+    6 * types.MAX_SKILL_OUTPUT_BYTES.val + 4096 ≤ types.MAX_PROVIDER_RESPONSE_BYTES.val ∧
+    (∀ w ∈ ([(0#u32, 300#u32, 1#u32, ERR .ProviderTimeoutOutOfBounds), (1#u32, 2#u32, 1#u32, OK),
+        (299#u32, 300#u32, 1#u32, OK), (300#u32, 300#u32, 1#u32, ERR .SkillExecBoundsExceeded),
+        (301#u32, 302#u32, 1#u32, ERR .ProviderTimeoutOutOfBounds),
+        (30#u32, 31#u32, 0#u32, ERR .SkillExecBoundsExceeded), (30#u32, 31#u32, 131072#u32, OK),
+        (30#u32, 31#u32, 131073#u32, ERR .SkillExecBoundsExceeded)] : List (_ × _ × _ × _)),
+      skills.evaluate_skill_capability ⟨31#u32, 0#u32⟩ ⟨w.1, w.2.1, w.2.2.1, true⟩ = w.2.2.2) := by
+  refine ⟨fun h => (capability_ok h).1, by simp [types.MAX_SKILL_OUTPUT_BYTES, max_resp_val], ?_⟩
+  simp +decide [skills.evaluate_skill_capability, skills.check_exec_bounds,
+    homes_txn.validate_provider_timeout, skills.check_isolated, skills.check_caps, skill_cap_eq,
+    types.MAX_SKILL_OUTPUT_BYTES, try_branch_ok, try_branch_err, from_residual_err]
+
+/-- T6 (`HW-SKILL-003`): an admitted mode has none of the eight `0x0E5B` bits (set-id, sticky,
+    group/other-w, any x). Witnesses: `0o600`, `0o644` admit; `0o700`, `0o755`, `0o664`,
+    `0o646`, `0o4755` are refused. -/
+theorem inert_file_mode_sound (m : Std.U32) :
+    types.INERT_MODE_FORBIDDEN_MASK = 3675#u32 ∧
+    (skills.check_inert_file_mode m = OK → ∀ b ∈ [2048#u32, 1024#u32, 512#u32, 64#u32, 16#u32,
+      8#u32, 2#u32, 1#u32], (m &&& b) = 0#u32) ∧
+    (∀ x ∈ [384#u32, 420#u32], skills.check_inert_file_mode x = OK) ∧
+    (∀ x ∈ [448#u32, 493#u32, 436#u32, 422#u32, 2541#u32],
+      skills.check_inert_file_mode x = ERR .UnsupportedExecutableSkill) := by
+  refine ⟨by simp [types.INERT_MODE_FORBIDDEN_MASK], fun h b hb => ?_, ?_, ?_⟩
+  · have hz : (m &&& 3675#u32) = 0#u32 := by
+      by_contra hc
+      simp [skills.check_inert_file_mode, types.INERT_MODE_FORBIDDEN_MASK, lift, hc] at h
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact and_sub_zero (by decide) hz
+  all_goals simp +decide [skills.check_inert_file_mode, types.INERT_MODE_FORBIDDEN_MASK, lift]
+
 end HaligwardCore.Proofs

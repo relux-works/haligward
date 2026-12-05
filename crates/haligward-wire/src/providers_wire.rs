@@ -1,10 +1,11 @@
 //! Pinned external DTOs; no provider execution or ambient environment access.
-use crate::{Result, WireError, ident::HarnessExt, json_ccj};
-use haligward_core::types::Harness;
+use crate::{Result, WireError, ident::HarnessExt, json_ccj, skill::{FsScope, SkillCapabilities}};
+use haligward_core::types::{Harness, SkillRuntimeMode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 pub const RUNTIME_PROVIDER_PROTOCOL: &str = "runtime-provider/v1";
+pub const SKILL_RUNTIME_PROTOCOL: &str = "skill-runtime/v1";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchSpec {
@@ -164,19 +165,10 @@ pub struct ProviderEntry {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Severity {
-    Ok,
-    Warn,
-    Error,
-}
+pub enum Severity { Ok, Warn, Error }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ProbeOutput {
-    pub executable: String,
-    pub exit_code: i64,
-    pub stdout: String,
-    pub stderr: String,
-}
+pub struct ProbeOutput { pub executable: String, pub exit_code: i64, pub stdout: String, pub stderr: String }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HomePlanRequest {
@@ -192,12 +184,7 @@ pub struct HomePlanRequest {
 /// Result is operation-specific provider-owned layout data, retained verbatim.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct HomePlanResult {
-    pub protocol: String,
-    pub harness: String,
-    pub op: String,
-    pub result: Value,
-}
+pub struct HomePlanResult { pub protocol: String, pub harness: String, pub op: String, pub result: Value }
 pub fn valid_env_key(key: &str) -> bool {
     key.as_bytes()
         .first()
@@ -212,12 +199,8 @@ fn safe_launch_env(key: &str, value: &str) -> bool {
             .any(|p| key.starts_with(p))
 }
 impl ProviderEntry {
-    pub fn is_enabled(&self) -> bool {
-        self.enabled.unwrap_or(true)
-    }
-    pub fn effective_timeout_seconds(&self) -> i64 {
-        self.timeout_seconds.unwrap_or(30)
-    }
+    pub fn is_enabled(&self) -> bool { self.enabled.unwrap_or(true) }
+    pub fn effective_timeout_seconds(&self) -> i64 { self.timeout_seconds.unwrap_or(30) }
     pub fn validate(&self) -> Result<()> {
         let e = &self.executable;
         if e.is_empty()
@@ -350,4 +333,178 @@ impl HomePlanResult {
         crate::config::shape(&value.result, fields)?;
         Ok(value)
     }
+}
+/// Closed executable skill modes (`HW-PROV-012`); every other mode string fails to decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SkillMode {
+    #[serde(rename = "script-worker-v1")]
+    ScriptV1,
+    #[serde(rename = "go-v1")]
+    BuildGoV1,
+    #[serde(rename = "cargo-v1")]
+    BuildCargoV1,
+}
+impl SkillMode {
+    pub const fn to_core(self) -> SkillRuntimeMode {
+        match self {
+            Self::ScriptV1 => SkillRuntimeMode::ScriptV1,
+            Self::BuildGoV1 => SkillRuntimeMode::BuildGoV1,
+            Self::BuildCargoV1 => SkillRuntimeMode::BuildCargoV1,
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuntimeInterpreter { #[serde(rename = "python3-v1")] Python3V1, #[serde(rename = "sh-v1")] ShV1 }
+impl RuntimeInterpreter {
+    /// The `script_interpreters` key that pins this interpreter.
+    pub const fn id(self) -> &'static str { if matches!(self, Self::Python3V1) { "python3-v1" } else { "sh-v1" } }
+}
+/// `"repo"`, `"home-config"`, or relative paths; an empty list requests no filesystem access.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RuntimeFsScope { Named(String), Paths(Vec<String>) }
+/// Declared skill capabilities; an empty category is a denial the provider must enforce.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeCapabilities {
+    pub network: Vec<String>,
+    pub filesystem: RuntimeFsScope,
+    pub exec: Vec<String>,
+    pub env_read: Vec<String>,
+    pub secrets: Vec<String>,
+}
+/// Bits `0x01..=0x10` in core order: env_read, secrets, exec, network, filesystem (`HW-CORE-012`).
+fn mask(bits: [bool; 5]) -> u32 { (0..5).zip(bits).fold(0, |m, (i, on)| if on { m | 1 << i } else { m }) }
+fn names_ok(list: &[String]) -> bool {
+    let unique = list.iter().collect::<std::collections::BTreeSet<_>>().len() == list.len();
+    unique && list.len() <= 64 && list.iter().all(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
+}
+impl RuntimeCapabilities {
+    pub fn validate(&self) -> Result<()> {
+        let rel = |s: &String| !s.starts_with('/') && s.split('/').all(|c| !["", ".", ".."].contains(&c));
+        let fs_ok = match &self.filesystem {
+            RuntimeFsScope::Named(s) => s == "repo" || s == "home-config",
+            RuntimeFsScope::Paths(p) => names_ok(p) && p.iter().all(rel),
+        };
+        let lists = [&self.network, &self.exec, &self.env_read, &self.secrets];
+        let keys_ok = self.env_read.iter().all(|k| validate_skill_env_key(k));
+        let ok = fs_ok && keys_ok && lists.iter().all(|l| names_ok(l));
+        ok.then_some(()).ok_or(WireError::InvalidKnobValue)
+    }
+    /// The locked manifest's declaration (`HW-SKILL-005`); absent lists stay denials.
+    pub fn from_declared(declared: SkillCapabilities) -> Self {
+        let SkillCapabilities { network, filesystem, exec, secrets, env_read, .. } = declared;
+        let filesystem = match filesystem {
+            FsScope::Repo => RuntimeFsScope::Named("repo".into()),
+            FsScope::HomeConfig => RuntimeFsScope::Named("home-config".into()),
+            FsScope::Paths(paths) => RuntimeFsScope::Paths(paths),
+        };
+        Self { network, filesystem, exec, env_read, secrets }
+    }
+    /// A non-empty category sets its bit; an empty one must be enforced by the provider.
+    pub fn declared_mask(&self) -> u32 {
+        let [e, s, x, n] = [&self.env_read, &self.secrets, &self.exec, &self.network].map(|l| !l.is_empty());
+        mask([e, s, x, n, self.filesystem != RuntimeFsScope::Paths(Vec::new())])
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeAttests { pub env_clear: bool, pub cwd_confined: bool, pub argv_only: bool }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeLimits { pub max_timeout_seconds: u32, pub max_output_bytes: u32 }
+/// `capabilities` reply of a `skill-runtime/v1` provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeCapabilities {
+    pub protocol: String,
+    pub provider: String,
+    pub policies: Vec<String>,
+    pub drivers: Vec<String>,
+    pub interpreters: Vec<String>,
+    pub enforces: Vec<String>,
+    pub attests: SkillRuntimeAttests,
+    pub limits: SkillRuntimeLimits,
+}
+impl SkillRuntimeCapabilities {
+    /// Support bits `0x1` script, `0x2` go, `0x4` cargo; an unknown policy or driver closes.
+    pub fn advertised_mask(&self) -> Result<u32> {
+        let policies = self.policies.iter().map(|p| (p.as_str(), false));
+        policies.chain(self.drivers.iter().map(|d| (d.as_str(), true))).try_fold(0, |m, name| match name {
+            ("script-worker-v1", false) => Ok(m | 0x1),
+            ("go-v1", true) => Ok(m | 0x2),
+            ("cargo-v1", true) => Ok(m | 0x4),
+            _ => Err(WireError::ProviderInvalidResponse),
+        })
+    }
+    /// Capability bits the provider denies by itself; unknown names grant nothing.
+    pub fn enforceable_mask(&self) -> u32 {
+        let names = ["env_read", "secrets", "exec", "network", "filesystem"];
+        mask(names.map(|n| self.enforces.iter().any(|e| e == n)))
+    }
+}
+/// `check` validates the same request as `exec` without spawning the script.
+pub type SkillRuntimeCheckRequest = SkillRuntimeExecRequest;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeExecRequest {
+    pub mode: SkillMode,
+    pub interpreter: RuntimeInterpreter,
+    pub interpreter_path: String,
+    pub skill_root: String,
+    pub script: String,
+    pub script_sha256: String,
+    pub args: Vec<String>,
+    pub cwd: String,
+    pub project_root: String,
+    pub env: BTreeMap<String, String>,
+    pub capabilities: RuntimeCapabilities,
+    pub timeout_seconds: u32,
+    pub max_output_bytes: u32,
+}
+impl SkillRuntimeExecRequest {
+    /// Valid capabilities, NUL-free argv, and only `env_read`-allowlisted environment keys.
+    pub fn validate(&self) -> Result<()> {
+        self.capabilities.validate()?;
+        if self.args.len() > 64
+            || self.args.iter().chain(self.env.values()).any(|s| s.contains('\0'))
+            || self.env.keys().any(|k| !self.capabilities.env_read.contains(k))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeExecResponse {
+    pub protocol: String,
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillRuntimeErrorBody { pub code: String, pub message: String }
+impl SkillRuntimeErrorBody {
+    /// Closed refusal codes a provider may report; any other code is an invalid response.
+    pub fn error(&self) -> WireError {
+        use WireError::*;
+        let refusals = [UnsupportedExecutableSkill, SkillCapabilityDenied, SkillExecBoundsExceeded];
+        let refusals = refusals.into_iter().chain([PathEscapeRefused, PublicationPreimageMismatch]);
+        refusals.chain([InvalidKnobValue, InvalidProviderExecutable, ProviderTimeoutOutOfBounds])
+            .find(|e| e.code() == self.code)
+            .unwrap_or(ProviderInvalidResponse)
+    }
+}
+/// Skill env keys: loader, shell-startup, interpreter-option and control variables are never
+/// forwarded (`SHELLOPTS=xtrace` + `PS4='$(cmd)'` alone would run `cmd` before any script).
+pub fn validate_skill_env_key(key: &str) -> bool {
+    const EXACT: [&str; 16] = ["PATH", "HOME", "TMPDIR", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS",
+        "PS4", "CDPATH", "GLOBIGNORE", "GCONV_PATH", "LOCPATH", "NLSPATH", "RUBYOPT", "NODE_OPTIONS"];
+    const PREFIXES: [&str; 7] = ["LD_", "DYLD_", "HALIGWARD_", "ARCHON_", "CURATOR_", "PYTHON", "PERL5"];
+    valid_env_key(key) && !EXACT.contains(&key) && !PREFIXES.iter().any(|p| key.starts_with(p))
 }

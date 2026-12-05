@@ -70,6 +70,18 @@ fn error_classification_matches_spec() {
     }
 }
 
+// Claim (SPEC-023 §4): the two new skill-runtime errors are Refuse verdicts with the
+// pinned wire codes 0x0509 and 0x050A.
+#[test]
+fn skill_runtime_codes_pinned() {
+    for (e, code) in [
+        (CoreError::SkillCapabilityDenied, 0x0509),
+        (CoreError::SkillExecBoundsExceeded, 0x050A),
+    ] {
+        assert_eq!(verdict_from_error(e), Verdict::Refuse(code), "{e:?}");
+    }
+}
+
 // Claim: the lattice ranks Admit < Close < Refuse.
 #[test]
 fn rank_order() {

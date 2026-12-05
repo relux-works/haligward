@@ -1,16 +1,19 @@
 //! Profile closure resolution, content-addressed storage and journaled publication.
 #![forbid(unsafe_code)]
-use crate::{gitops, homes};
-use haligward_core::{self as core, CoreError, Posture, PublicationPhase};
+use crate::{ShellError, config_store::ConfigStore, gitops, homes, providers::ProviderRunner};
+use haligward_core::{self as core, CoreError, ObservationKind, Posture, PublicationPhase, SkillRuntimeMode};
 use haligward_wire::{
     WireError,
     config::MachineConfig,
     context::{
         self, ContextLock, ContextManifest, FileSelection, LockMember, Precedence,
-        QuickValidateExit, SkillFile, SkillFilter, SkillManifest,
+        QuickValidateExit, SkillFile, SkillFilter,
     },
     ident::{ProfileId, RepoRelPath, SourceId},
     json_ccj::{self, sha256_hex, tree_hash},
+    providers_wire::{RuntimeCapabilities, RuntimeInterpreter, SkillMode, SkillRuntimeExecRequest, SkillRuntimeExecResponse},
+    skill::{CommandDiag, CompiledDriver, ManifestSource, SkillCapabilities, SkillCommandKind, SkillInstallMode},
+    skill::{SkillInterpreter, SkillRequirement, SkillRuntimeSpec},
     sshsig::{PublicKey, parse_public_key},
 };
 use serde::{Deserialize, Serialize};
@@ -36,6 +39,16 @@ pub enum ProfileError {
     Invalid(&'static str),
     #[error("{0}")]
     Detail(String),
+    /// A provider/runner refusal or a site-specific refusal detail, kept with its stable code.
+    #[error(transparent)]
+    Shell(Box<ShellError>),
+}
+/// A core refusal carrying the detail of the one site that refused it.
+fn refusal(error: CoreError, detail: impl Into<String>) -> ProfileError {
+    ProfileError::Shell(Box::new(ShellError::from(error).with_detail(detail)))
+}
+fn shell(error: ShellError) -> ProfileError {
+    ProfileError::Shell(Box::new(error))
 }
 impl From<CoreError> for ProfileError {
     fn from(error: CoreError) -> Self {
@@ -285,6 +298,22 @@ pub struct InstallReport {
     pub lock: ContextLock,
     pub lock_sha256: String,
     pub emitted_order: Vec<String>,
+    /// Declared skill commands, reported and never installed (`HW-SKILL-002`).
+    pub skill_commands: Vec<CommandDiag>,
+}
+/// `haligward skill exec` inputs. None of them carries authority (`HW-CORE-011`): the script,
+/// its digest, interpreter and capabilities all come from the installed lock's pinned commit.
+#[derive(Debug, Clone, Default)]
+pub struct SkillExecInput {
+    pub profile: String,
+    pub skill: String,
+    pub command: String,
+    pub project_root: String,
+    pub cwd: String,
+    pub timeout_seconds: u32,
+    pub max_output_bytes: u32,
+    pub env: BTreeMap<String, String>,
+    pub args: Vec<String>,
 }
 #[derive(Debug, Clone)]
 pub struct SavedInstallInputs {
@@ -340,6 +369,8 @@ pub struct ProfileStatus {
 #[derive(Debug, Clone)]
 pub struct ProfileManager {
     pub home: PathBuf,
+    /// Source of the opt-in `providers.skill_runtime` decision; without one every skill is inert.
+    pub store: Option<ConfigStore>,
 }
 struct Member {
     lock: LockMember,
@@ -348,12 +379,14 @@ struct Member {
 }
 struct Closure<'a> {
     request: &'a InstallRequest,
+    store: Option<&'a ConfigStore>,
     source: SourceId,
     commit: String,
     members: BTreeMap<String, Member>,
     active: BTreeSet<String>,
     edges: u32,
     weights: Value,
+    diags: Vec<CommandDiag>,
 }
 fn value_string<'a>(v: &'a Value, key: &str, context: &str) -> Result<&'a str, ProfileError> {
     v.get(key).and_then(Value::as_str).ok_or_else(|| {
@@ -580,6 +613,70 @@ fn open_source(
         &signers,
     )?;
     Ok((repo, resolved.commit))
+}
+/// A pinned skill subtree, Git executable bits kept as provenance only.
+fn skill_tree(repo: &Path, commit: &str, directory: &str) -> Result<BTreeMap<String, SkillFile>, ProfileError> {
+    let tree = gitops::tree_files(repo, commit, directory)?.into_iter();
+    Ok(tree.map(|(p, (bytes, executable))| (p.to_string(), SkillFile { bytes, executable, symlink: false })).collect())
+}
+/// `HW-SKILL-001/004`: the one declaration of a skill tree, shared by install, exec and `skill
+/// check`. A named skill's manifest `name` must match first; then every declaration file present
+/// must parse; `agent-skill.json` beside `csk-skill.json` is ambiguous; and a co-present
+/// `agents/runtime.json` declares nothing, but its scripts stay withheld.
+pub fn skill_declaration(
+    files: &BTreeMap<String, SkillFile>,
+    name: Option<&str>,
+) -> Result<(Value, SkillRuntimeSpec), ProfileError> {
+    let sources = [ManifestSource::AgentSkill, ManifestSource::LegacyCsk, ManifestSource::RuntimeJson];
+    let present = sources.into_iter().filter_map(|s| files.get(s.id()).map(|f| (s, f)));
+    let raws = present.map(|(s, f)| Ok((s, json_ccj::parse(&f.bytes)?))).collect::<Result<Vec<_>, ProfileError>>()?;
+    let absent = name.map_or_else(|| json!({"schema_version": 1}), |n| json!({"schema_version": 1, "name": n}));
+    let (source, raw) = raws.first().map_or((ManifestSource::Absent, &absent), |(s, r)| (*s, r));
+    if let (Some(name), Some(declared)) = (name, raw.get("name")) {
+        let detail = || ProfileError::Detail(format!("field 'name' must be a string in skill '{name}' manifest"));
+        if declared.as_str().ok_or_else(detail)? != name {
+            return Err(ProfileError::Invalid("skill name mismatch"));
+        }
+    }
+    let mut spec = SkillRuntimeSpec::from_value(source, raw)?;
+    let extra = raws.iter().skip(1).map(|(s, r)| SkillRuntimeSpec::from_value(*s, r)).collect::<Result<Vec<_>, _>>()?;
+    if [ManifestSource::AgentSkill, ManifestSource::LegacyCsk].iter().all(|s| files.contains_key(s.id())) {
+        return Err(ProfileError::Invalid("agent-skill.json and csk-skill.json both declare the skill"));
+    }
+    spec.bind(files)?;
+    spec.withheld.extend(extra.into_iter().flat_map(|e| e.withheld));
+    spec.withheld.sort();
+    spec.withheld.dedup();
+    Ok((raw.clone(), spec))
+}
+const OPT_IN: &str = "skill requests runtime commands without an enabled providers.skill_runtime provider (SPEC-023)";
+/// `HW-SKILL-002`: a runtime consumer needs a live handshake with the opt-in provider (absent
+/// store, entry or `enabled: false` stays inert), and every requested command the advertised
+/// support bit of its mode; `System` commands stay inert.
+fn admit_runtime(store: Option<&ConfigStore>, spec: &SkillRuntimeSpec, req: &SkillRequirement) -> Result<(), ProfileError> {
+    let caps = match store.map(|s| ProviderRunner::new(s.clone()).skill_runtime_capabilities(None)) {
+        Some(Ok(caps)) => caps,
+        Some(Err(e)) if !matches!(e.core_error(), CoreError::UnsupportedExecutableSkill | CoreError::ProviderDisabled) => {
+            return Err(shell(e));
+        }
+        _ => {
+            let absent = core::evaluate_skill_admission(SkillRuntimeMode::ScriptV1, ObservationKind::Absent, 0, true);
+            return absent.map_err(|e| refusal(e, OPT_IN));
+        }
+    };
+    let advertised = caps.advertised_mask()?;
+    for command in spec.commands.iter().filter(|c| req.commands.is_empty() || req.commands.contains(&c.name)) {
+        let mode = match &command.kind {
+            SkillCommandKind::Script { .. } => SkillRuntimeMode::ScriptV1,
+            SkillCommandKind::Compiled { driver: CompiledDriver::CargoV1 } => SkillRuntimeMode::BuildCargoV1,
+            SkillCommandKind::Compiled { .. } => SkillRuntimeMode::BuildGoV1,
+            SkillCommandKind::System { .. } => SkillRuntimeMode::Inert,
+        };
+        core::evaluate_skill_admission(mode, ObservationKind::Present, advertised, true).map_err(|e| {
+            refusal(e, format!("command '{}' needs a mode providers.skill_runtime does not advertise", command.name))
+        })?;
+    }
+    Ok(())
 }
 struct Pin<'a> {
     directory: &'a str,
@@ -815,49 +912,22 @@ impl Closure<'_> {
             (self.members.len() + self.active.len() + 1) as u32,
             self.edges,
         )?;
-        let files: BTreeMap<_, _> = gitops::tree_files(repo, commit, directory)?
-            .into_iter()
-            .map(|(p, (bytes, executable))| {
-                (
-                    p.to_string(),
-                    SkillFile {
-                        bytes,
-                        executable,
-                        symlink: false,
-                    },
-                )
-            })
-            .collect();
-        let manifest_bytes = files
-            .get("agent-skill.json")
-            .or_else(|| files.get("csk-skill.json"));
-        let raw = if let Some(file) = manifest_bytes {
-            json_ccj::parse(&file.bytes)?
-        } else {
-            json!({"schema_version":1,"name":name})
-        };
-        core::check_skill_inert(
-            raw.get("commands")
-                .and_then(Value::as_object)
-                .is_some_and(|m| !m.is_empty()),
-            ["build", "driver", "execution_policy"]
-                .iter()
-                .any(|k| raw.get(k).is_some()),
-        )?;
-        if let Some(declared) = raw.get("name") {
-            let declared = declared.as_str().ok_or_else(|| {
-                ProfileError::Detail(format!(
-                    "field 'name' must be a string in skill '{name}' manifest"
-                ))
-            })?;
-            if declared != name {
-                return Err(ProfileError::Invalid("skill name mismatch"));
-            }
+        let files = skill_tree(repo, commit, directory)?;
+        let (raw, spec) = skill_declaration(&files, Some(name))?;
+        let requirement = SkillRequirement::parse(declaration)?;
+        if let Some(missing) = requirement.commands.iter().find(|c| !spec.commands.iter().any(|s| &&s.name == c)) {
+            return Err(ProfileError::Detail(format!(
+                "requires.skills.{name}.commands names '{missing}', which skill '{name}' does not declare"
+            )));
         }
-        let manifest = SkillManifest::parse(&json_ccj::canonical(&raw)?)?;
+        if requirement.mode == SkillInstallMode::Runtime || !requirement.commands.is_empty() {
+            admit_runtime(self.store, &spec, &requirement)?;
+        }
+        self.diags.extend(spec.command_diags(name, requirement.mode));
         let filter = SkillFilter {
-            producer: selection(manifest.raw())?,
+            producer: spec.files.clone(),
             consumer: selection(declaration)?,
+            withheld: spec.withheld.iter().map(|p| p.as_str().to_owned()).collect(),
         };
         let issues = filter.check(&files)?;
         if let Some(issue) = issues.iter().find(|i| i.severity == "error") {
@@ -903,30 +973,19 @@ impl Closure<'_> {
             name: name.into(),
             source: source.to_string(),
             directory: directory.into(),
-            version: raw
-                .get("version")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .into(),
+            version: spec.version.clone().unwrap_or_default(),
             commit: commit.into(),
             state_sha256: String::new(),
             weight: 0,
             required_by: vec![consumer.into()],
             overlay: false,
         };
-        let declaration_path = if files.contains_key("agent-skill.json") {
-            "agent-skill.json"
-        } else if files.contains_key("csk-skill.json") {
-            "csk-skill.json"
-        } else {
-            "SKILL.md"
-        };
         let integrity = json!({
             "schema": "curator.skill-integrity/1", "name": name, "source": source, "commit": commit,
             "state_sha256": "", "directory": directory,
-            "manifest_kind": if manifest_bytes.is_some() {"agent-skill"} else {"skill-md"},
-            "declaration_path": declaration_path,
-            "declaration_sha256": format!("sha256:{}",sha256_hex(&manifest.canonical()?)),
+            "manifest_kind": if spec.source == ManifestSource::Absent {"skill-md"} else {"agent-skill"},
+            "declaration_path": spec.source.id(),
+            "declaration_sha256": format!("sha256:{}",sha256_hex(&json_ccj::canonical(&raw)?)),
             "declaration": raw, "hash_version": 2,
             "content_sha256": tree_hash(&selected_files,2)?, "files": records
         });
@@ -957,7 +1016,10 @@ impl Closure<'_> {
 }
 impl ProfileManager {
     pub fn new(home: impl Into<PathBuf>) -> Self {
-        Self { home: home.into() }
+        Self { home: home.into(), store: None }
+    }
+    pub fn with_store(self, store: ConfigStore) -> Self {
+        Self { store: Some(store), ..self }
     }
     fn guard(&self) -> Result<nix::fcntl::Flock<File>, ProfileError> {
         reject_symlinks(&self.home)?;
@@ -1017,12 +1079,14 @@ impl ProfileManager {
             open_source(&self.home, &req.source, &source, &req.ref_spec, &req.config)?;
         let mut closure = Closure {
             request: &req,
+            store: self.store.as_ref(),
             source: source.clone(),
             commit: commit.clone(),
             members: BTreeMap::new(),
             active: BTreeSet::new(),
             edges: 0,
             weights: json!({}),
+            diags: Vec::new(),
         };
         let root_pkg = closure.visit(
             &self.home,
@@ -1038,6 +1102,10 @@ impl ProfileManager {
         )?;
         let closure_members = closure.members;
         let closure_edges = closure.edges;
+        let mut skill_commands = closure.diags;
+        skill_commands.sort();
+        // A skill required twice reports once; `external_path_expected` sorts before `not_requested`.
+        skill_commands.dedup_by(|a, b| (&a.skill, &a.command, a.kind) == (&b.skill, &b.command, b.kind));
         if req.name.is_empty() {
             req.name = root_pkg.clone();
         }
@@ -1173,7 +1241,113 @@ impl ProfileManager {
             lock,
             lock_sha256: hash,
             emitted_order: order.iter().map(|m| m.name.clone()).collect(),
+            skill_commands,
         })
+    }
+    /// `HW-CORE-011`/`HW-SKILL-005`: runs one declared command of an installed skill. Authority is
+    /// the hash-verified lock, a locked consumer's `mode: "runtime"` grant read from its locked Git
+    /// tree (never mutable `metadata.stores`), and strict cryptographic source trust (never bypassed
+    /// by permissive posture) re-verified at the locked commit or its bound signed tag.
+    pub fn exec_skill_command(&self, input: &SkillExecInput) -> Result<SkillRuntimeExecResponse, ProfileError> {
+        let store = self.store.as_ref().ok_or_else(|| refusal(CoreError::UnsupportedExecutableSkill, OPT_IN))?;
+        let (lock, metadata) = self.load(&input.profile)?;
+        let locked = lock.members.iter().find(|m| m.kind == "skill" && m.name == input.skill);
+        let member = locked.ok_or(ProfileError::Invalid("skill is not in the installed profile lock"))?;
+        let config = effective_profile_config(&store.load_effective().map_err(shell)?.effective)?;
+        let member_repo = |m: &LockMember| -> Result<(SourceId, PathBuf), ProfileError> {
+            let src = SourceId::parse(&m.source)?;
+            let raw = if m.source == metadata.source_id { metadata.source.as_str() } else { m.source.as_str() };
+            let repo = if gitops::is_local_source(raw) { gitops::local_cache_dir(&self.home, raw)? } else { gitops::repo_cache_dir(&self.home, &src) };
+            gitops::verify_cached_origin(&repo, &src)?;
+            Ok((src, repo))
+        };
+        let verify_exec_trust = |repo: &Path, src: &SourceId, commit: &str, refs: &[&str]| -> bool {
+            trust(&config, src).is_ok_and(|(_, allowed, _, signers)| {
+                refs.iter().any(|reference| {
+                    gitops::resolve_commit(repo, reference).is_ok_and(|resolved| {
+                        resolved.commit == commit
+                            && gitops::verify_git_object_trust(repo, &resolved, Posture::Hardened, allowed, true, &signers).is_ok()
+                    })
+                })
+            })
+        };
+        let (mut granted, mut consumer_verified, mut skill_tags) = (false, false, Vec::<String>::new());
+        for consumer in &member.required_by {
+            let cm = lock.members.iter().find(|m| m.kind == "context" && m.name == *consumer)
+                .ok_or(ProfileError::Invalid("context member missing from lock"))?;
+            let (csrc, crepo) = member_repo(cm)?;
+            let cfiles = gitops::tree_files(&crepo, &cm.commit, &cm.directory)?;
+            let ctx_path = RepoRelPath::parse("agent-context.json")?;
+            let raw_ctx = cfiles.get(&ctx_path).ok_or(ProfileError::Invalid("agent-context.json missing"))?;
+            let manifest = json_ccj::parse(&raw_ctx.0)?;
+            let Some(req_val) = manifest.pointer(&format!("/requires/skills/{}", input.skill)) else { continue };
+            let grant = SkillRequirement::parse(req_val)?;
+            let git = req_val.get("git").and_then(Value::as_str);
+            let dir = req_val.get("directory").and_then(Value::as_str).unwrap_or("");
+            let binds = if git.is_none() || git == Some("self") {
+                cm.source == member.source && cm.commit == member.commit && dir == member.directory
+            } else {
+                git.and_then(|g| SourceId::parse(g).ok()).is_some_and(|s| s.as_str() == member.source) && dir == member.directory
+            };
+            if binds && grant.mode == SkillInstallMode::Runtime && (grant.commands.is_empty() || grant.commands.contains(&input.command)) {
+                granted = true;
+                let mut crefs = vec![cm.commit.as_str()];
+                if cm.source == metadata.source_id { crefs.push(metadata.ref_spec.as_str()); }
+                if verify_exec_trust(&crepo, &csrc, &cm.commit, &crefs) {
+                    consumer_verified = true;
+                    if let Some(tag) = req_val.get("tag").and_then(Value::as_str) { skill_tags.push(tag.to_owned()); }
+                }
+            }
+        }
+        if !granted {
+            let detail = format!("no consumer of skill '{}' grants command '{}' mode: runtime", input.skill, input.command);
+            return Err(refusal(CoreError::UnsupportedExecutableSkill, detail));
+        }
+        let (source, repo) = member_repo(member)?;
+        let mut refs: Vec<&str> = vec![member.commit.as_str()];
+        if member.source == metadata.source_id { refs.push(metadata.ref_spec.as_str()); }
+        refs.extend(skill_tags.iter().map(String::as_str));
+        let verified = consumer_verified && verify_exec_trust(&repo, &source, &member.commit, &refs);
+        let files = skill_tree(&repo, &member.commit, &member.directory)?;
+        let (_, spec) = skill_declaration(&files, Some(&input.skill))?;
+        let command = spec.commands.iter().find(|c| c.name == input.command);
+        let kind = &command.ok_or(ProfileError::Invalid("skill does not declare the command"))?.kind;
+        let (mode, interpreter, script) = match kind {
+            SkillCommandKind::Script { unix: Some(path), policy: Some(SkillInterpreter::Python3V1), .. } => {
+                (SkillMode::ScriptV1, RuntimeInterpreter::Python3V1, path.as_str())
+            }
+            SkillCommandKind::Script { unix: Some(path), policy: Some(SkillInterpreter::ShV1), .. } => {
+                (SkillMode::ScriptV1, RuntimeInterpreter::ShV1, path.as_str())
+            }
+            // Phase 1 advertises no driver, so core refuses these at admission (`HW-PROV-012`).
+            SkillCommandKind::Compiled { driver: CompiledDriver::CargoV1 } => (SkillMode::BuildCargoV1, RuntimeInterpreter::ShV1, ""),
+            SkillCommandKind::Compiled { .. } => (SkillMode::BuildGoV1, RuntimeInterpreter::ShV1, ""),
+            _ => {
+                let detail = "only script-worker-v1 python3-v1/sh-v1 commands are executable";
+                return Err(refusal(CoreError::UnsupportedExecutableSkill, detail));
+            }
+        };
+        let stage = tempfile::Builder::new().prefix("haligward-skill-").tempdir()?;
+        for (path, file) in &files {
+            atomic_write(&stage.path().join(path), &file.bytes)?;
+        }
+        let declared = spec.capabilities.clone().map_or_else(|| SkillCapabilities::parse(&json!({})), Ok)?;
+        let request = SkillRuntimeExecRequest {
+            mode,
+            interpreter,
+            interpreter_path: String::new(),
+            skill_root: stage.path().to_str().ok_or(ProfileError::Invalid("stage path"))?.into(),
+            script: script.into(),
+            script_sha256: files.get(script).map(|f| sha256_hex(&f.bytes)).unwrap_or_default(),
+            args: input.args.clone(),
+            cwd: input.cwd.clone(),
+            project_root: input.project_root.clone(),
+            env: input.env.clone(),
+            capabilities: RuntimeCapabilities::from_declared(declared),
+            timeout_seconds: input.timeout_seconds,
+            max_output_bytes: input.max_output_bytes,
+        };
+        ProviderRunner::new(store.clone()).skill_runtime_exec(&request, verified, None).map_err(shell)
     }
     fn store(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<String, ProfileError> {
         let digest = tree_hash(files, 2)?;
@@ -1519,6 +1693,7 @@ impl ProfileManager {
                     .drift
                     .push("skills: differ from installed lock and store".into());
             }
+            homes::locked_mode_drift(&lock, &home.join(skills_path), &mut inspection.drift);
             let marker = read_file(&home.join(".agent-environment.json"))
                 .and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into));
             if marker.is_ok_and(|marker| {
@@ -1557,6 +1732,9 @@ impl ProfileManager {
         let lock_digest = sha256_hex(&lock.canonical()?);
         for inspection in &mut homes.homes {
             let home = env_root.join(&inspection.harness);
+            use haligward_wire::ident::HarnessExt;
+            let (_, skills_path) = homes::layout(core::Harness::parse(&inspection.harness)?);
+            homes::locked_mode_drift(&lock, &home.join(skills_path), &mut inspection.drift);
             let marker = read_file(&home.join(".agent-environment.json"))
                 .and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into));
             if marker.is_ok_and(|marker| {

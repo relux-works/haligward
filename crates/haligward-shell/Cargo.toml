@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "haligward-skill-runtime"
+path = "src/bin/haligward-skill-runtime.rs"
+
 [dependencies]
 haligward-core = { path = "../haligward-core" }
 haligward-wire = { path = "../haligward-wire" }
