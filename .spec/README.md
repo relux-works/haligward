@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1025`
-- **Published Nodes:** `35` (`79` epistemic edges)
+- **Board Sequence (`board_seq`):** `1027`
+- **Published Nodes:** `35` (`80` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -45,4 +45,4 @@
 | [CONF-012](./specs/CONF-012.md) | `conformance` | `accepted` | `supported` | r3 (`rev_g7yz7kz6xcwmu7dyg5z3yrbdua`) | CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020) |
 | [CONF-013](./specs/CONF-013.md) | `conformance` | `accepted` | `supported` | r2 (`rev_vkcj2icex2wsp3m7grpyvlmz54`) | CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022) |
 | [CONF-014](./specs/CONF-014.md) | `conformance` | `accepted` | `supported` | r2 (`rev_pjkzhsc6g46o2wpwocesaeytby`) | CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023) |
-| [CONF-015](./specs/CONF-015.md) | `conformance` | `accepted` | `unsupported` | r1 (`rev_rpbhg5udbo5tgidh4e6vl2ic6i`) | CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024) |
+| [CONF-015](./specs/CONF-015.md) | `conformance` | `accepted` | `supported` | r3 (`rev_fajx7ztjn7vkhhcifxsedmebou`) | CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024) |

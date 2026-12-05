@@ -1,5 +1,5 @@
 {
-  "board_seq": 1025,
+  "board_seq": 1027,
   "edges": [
     {
       "kind": "supports",
@@ -160,6 +160,11 @@
       "kind": "supports",
       "source": "SPEC-006",
       "target": "CONF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-006",
+      "target": "CONF-015"
     },
     {
       "kind": "supports",
@@ -811,11 +816,11 @@
       "entity_id": "ent_xn5pvualherplnwtcnxqz57iku",
       "file": "specs/CONF-015.md",
       "key": "CONF-015",
-      "rev_id": "rev_rpbhg5udbo5tgidh4e6vl2ic6i",
-      "rev_no": 1,
+      "rev_id": "rev_fajx7ztjn7vkhhcifxsedmebou",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
-      "title": "CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4 & Black-Box E2E Suite (SPEC-024)",
+      "support_state": "supported",
+      "title": "CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)",
       "type": "conformance"
     }
   ],
@@ -833,7 +838,7 @@
       "registry": 1,
       "spec": 19
     },
-    "support_edges": 79,
+    "support_edges": 80,
     "total_nodes": 35
   }
 }
