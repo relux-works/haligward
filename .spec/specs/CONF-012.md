@@ -1,6 +1,6 @@
-<!-- axiloom-spec-sync: key=CONF-012 type=conformance state=accepted rev_no=2 rev_id=rev_kyvqpxdtdfjb37kvrcaz76eh3q -->
+<!-- axiloom-spec-sync: key=CONF-012 type=conformance state=accepted rev_no=3 rev_id=rev_g7yz7kz6xcwmu7dyg5z3yrbdua -->
 
-> **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r2` (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`)
+> **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r3` (`rev_g7yz7kz6xcwmu7dyg5z3yrbdua`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-020](./SPEC-020.md)
 
 # CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)

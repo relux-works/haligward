@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1019`
+- **Board Sequence (`board_seq`):** `1021`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1395,7 +1395,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)
 
-- **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_kyvqpxdtdfjb37kvrcaz76eh3q`)
+- **Key:** `CONF-012` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_g7yz7kz6xcwmu7dyg5z3yrbdua`)
 - **Grounded On:** `REG-001`, `SPEC-020`
 
 # CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)

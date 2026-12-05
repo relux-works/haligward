@@ -1,5 +1,5 @@
 {
-  "board_seq": 1019,
+  "board_seq": 1021,
   "edges": [
     {
       "kind": "supports",
@@ -775,10 +775,10 @@
       "entity_id": "ent_qji75m4wqgky3hjguxa5rd2sea",
       "file": "specs/CONF-012.md",
       "key": "CONF-012",
-      "rev_id": "rev_kyvqpxdtdfjb37kvrcaz76eh3q",
-      "rev_no": 2,
+      "rev_id": "rev_g7yz7kz6xcwmu7dyg5z3yrbdua",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-012: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Conformance Suite (SPEC-020)",
       "type": "conformance"
     },
