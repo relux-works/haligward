@@ -2,7 +2,7 @@
 
 > **Key:** `SPEC-021` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_unocmod22m76u3cvjst47xmzqy`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md)
-> **Supports:** [CONF-013](./CONF-013.md), [SPEC-022](./SPEC-022.md)
+> **Supports:** [CONF-013](./CONF-013.md), [SPEC-022](./SPEC-022.md), [SPEC-023](./SPEC-023.md)
 
 # SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010)
 

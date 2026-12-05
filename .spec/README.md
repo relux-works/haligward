@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `913`
-- **Published Nodes:** `31` (`64` epistemic edges)
+- **Board Sequence (`board_seq`):** `915`
+- **Published Nodes:** `32` (`67` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -29,6 +29,7 @@
 | [SPEC-020](./specs/SPEC-020.md) | `spec` | `accepted` | `supported` | r2 (`rev_isokyhezzyzd64hffruqzqaeom`) | SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008) |
 | [SPEC-021](./specs/SPEC-021.md) | `spec` | `accepted` | `supported` | r2 (`rev_unocmod22m76u3cvjst47xmzqy`) | SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010) |
 | [SPEC-022](./specs/SPEC-022.md) | `spec` | `accepted` | `supported` | r1 (`rev_5e3njxoymgmapayci6gyw5ok7i`) | SPEC-022: Typed Machine Config Knob Addressing, Transactional Edits, Non-Downgradeable Hardening & Bounded AgentQuery Subset (HW-KNOB-001..010) |
+| [SPEC-023](./specs/SPEC-023.md) | `spec` | `accepted` | `supported` | r1 (`rev_luh6e756qkuotpbamywxsv7ury`) | SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (0o600), and Unified providers.skill_runtime (skill-runtime/v1) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012) |
 | [REG-001](./specs/REG-001.md) | `registry` | `accepted` | `supported` | r3 (`rev_hjq6avfpouqvtl6ef774lgopwa`) | REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry |
 | [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `supported` | r3 (`rev_ty726qrtn7coi4idr7uro4mriu`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
 | [CONF-002](./specs/CONF-002.md) | `conformance` | `accepted` | `supported` | r3 (`rev_yuh4udbtcfgayc7qzzwf2qswlq`) | CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009) |

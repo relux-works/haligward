@@ -1,5 +1,5 @@
 {
-  "board_seq": 913,
+  "board_seq": 915,
   "edges": [
     {
       "kind": "supports",
@@ -85,6 +85,11 @@
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-022"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-023"
     },
     {
       "kind": "supports",
@@ -210,6 +215,11 @@
       "kind": "supports",
       "source": "SPEC-007",
       "target": "SPEC-020"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-023"
     },
     {
       "kind": "supports",
@@ -315,6 +325,11 @@
       "kind": "supports",
       "source": "SPEC-021",
       "target": "SPEC-022"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-021",
+      "target": "SPEC-023"
     },
     {
       "kind": "supports",
@@ -540,6 +555,18 @@
       "type": "spec"
     },
     {
+      "depth": 2,
+      "entity_id": "ent_hk6ghfqvob3oid7kpd52qtaovy",
+      "file": "specs/SPEC-023.md",
+      "key": "SPEC-023",
+      "rev_id": "rev_luh6e756qkuotpbamywxsv7ury",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-023: Legacy Curator Manifest Normalization, Strict Inert Materialization (0o600), and Unified providers.skill_runtime (skill-runtime/v1) (HW-SKILL-001..006, HW-PROV-010..012, HW-CORE-011..012)",
+      "type": "spec"
+    },
+    {
       "depth": 4,
       "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
       "file": "specs/REG-001.md",
@@ -702,15 +729,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 31
+      "accepted": 32
     },
     "by_type": {
       "axiom": 1,
       "conformance": 12,
       "registry": 1,
-      "spec": 17
+      "spec": 18
     },
-    "support_edges": 64,
-    "total_nodes": 31
+    "support_edges": 67,
+    "total_nodes": 32
   }
 }
