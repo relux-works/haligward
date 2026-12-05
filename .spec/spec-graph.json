@@ -1,5 +1,5 @@
 {
-  "board_seq": 915,
+  "board_seq": 917,
   "edges": [
     {
       "kind": "supports",
@@ -123,6 +123,11 @@
     },
     {
       "kind": "supports",
+      "source": "REG-001",
+      "target": "CONF-014"
+    },
+    {
+      "kind": "supports",
       "source": "SPEC-004",
       "target": "CONF-001"
     },
@@ -165,6 +170,11 @@
       "kind": "supports",
       "source": "SPEC-007",
       "target": "CONF-009"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "CONF-014"
     },
     {
       "kind": "supports",
@@ -324,6 +334,11 @@
     {
       "kind": "supports",
       "source": "SPEC-021",
+      "target": "CONF-014"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-021",
       "target": "SPEC-022"
     },
     {
@@ -335,6 +350,11 @@
       "kind": "supports",
       "source": "SPEC-022",
       "target": "CONF-013"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-023",
+      "target": "CONF-014"
     }
   ],
   "nodes": [
@@ -721,6 +741,18 @@
       "support_state": "supported",
       "title": "CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)",
       "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_tbwnctaqejmmcoxgfbfq2bp4oq",
+      "file": "specs/CONF-014.md",
+      "key": "CONF-014",
+      "rev_id": "rev_nxoagmpck7yes2h6caesz34sja",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)",
+      "type": "conformance"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -729,15 +761,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 32
+      "accepted": 33
     },
     "by_type": {
       "axiom": 1,
-      "conformance": 12,
+      "conformance": 13,
       "registry": 1,
       "spec": 18
     },
-    "support_edges": 67,
-    "total_nodes": 32
+    "support_edges": 71,
+    "total_nodes": 33
   }
 }
