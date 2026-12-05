@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1017`
+- **Board Sequence (`board_seq`):** `1019`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1377,7 +1377,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)
 
-- **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r2` (`rev_h7xw2jknuq3atdgl7xp2oon3gy`)
+- **Key:** `CONF-011` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r3` (`rev_o26d2jhac5pfqnrai6ckcblrha`)
 - **Grounded On:** `REG-001`, `SPEC-018`, `SPEC-019`
 
 # CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)

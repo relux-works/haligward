@@ -1,5 +1,5 @@
 {
-  "board_seq": 1017,
+  "board_seq": 1019,
   "edges": [
     {
       "kind": "supports",
@@ -763,10 +763,10 @@
       "entity_id": "ent_dtkuklul7jqjivt3chmulruloa",
       "file": "specs/CONF-011.md",
       "key": "CONF-011",
-      "rev_id": "rev_h7xw2jknuq3atdgl7xp2oon3gy",
-      "rev_no": 2,
+      "rev_id": "rev_o26d2jhac5pfqnrai6ckcblrha",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-011: Capability Proxy (Mode A/B, Allowlist, sign.sock) & Per-Seat Firewall Conformance Suite (SPEC-018, SPEC-019)",
       "type": "conformance"
     },
