@@ -1,5 +1,5 @@
 {
-  "board_seq": 953,
+  "board_seq": 955,
   "edges": [
     {
       "kind": "supports",
@@ -90,6 +90,11 @@
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-023"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-024"
     },
     {
       "kind": "supports",
@@ -230,6 +235,11 @@
       "kind": "supports",
       "source": "SPEC-007",
       "target": "SPEC-023"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-024"
     },
     {
       "kind": "supports",
@@ -348,6 +358,11 @@
     },
     {
       "kind": "supports",
+      "source": "SPEC-021",
+      "target": "SPEC-024"
+    },
+    {
+      "kind": "supports",
       "source": "SPEC-022",
       "target": "CONF-013"
     },
@@ -355,6 +370,11 @@
       "kind": "supports",
       "source": "SPEC-023",
       "target": "CONF-014"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-023",
+      "target": "SPEC-024"
     }
   ],
   "nodes": [
@@ -587,6 +607,18 @@
       "type": "spec"
     },
     {
+      "depth": 3,
+      "entity_id": "ent_hrdhvfqphywq2rbwkuox3xbjg4",
+      "file": "specs/SPEC-024.md",
+      "key": "SPEC-024",
+      "rev_id": "rev_yvx2cahq7zq5cu2jwjcylxhbyu",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)",
+      "type": "spec"
+    },
+    {
       "depth": 4,
       "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
       "file": "specs/REG-001.md",
@@ -761,15 +793,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 33
+      "accepted": 34
     },
     "by_type": {
       "axiom": 1,
       "conformance": 13,
       "registry": 1,
-      "spec": 18
+      "spec": 19
     },
-    "support_edges": 71,
-    "total_nodes": 33
+    "support_edges": 75,
+    "total_nodes": 34
   }
 }
