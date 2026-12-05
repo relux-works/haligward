@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1005`
+- **Board Sequence (`board_seq`):** `1007`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -767,7 +767,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)
 
-- **Key:** `SPEC-019` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r2` (`rev_4ei3cla3f6orqx4wpugwnvga24`)
+- **Key:** `SPEC-019` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_5h6wjux4vkgrbmqebmwqkagsri`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-017`
 - **Supports:** `CONF-011`, `REG-001`
 

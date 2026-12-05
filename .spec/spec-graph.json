@@ -1,5 +1,5 @@
 {
-  "board_seq": 1005,
+  "board_seq": 1007,
   "edges": [
     {
       "kind": "supports",
@@ -571,10 +571,10 @@
       "entity_id": "ent_7jbehiinmnnlgpz2jr6wz725we",
       "file": "specs/SPEC-019.md",
       "key": "SPEC-019",
-      "rev_id": "rev_4ei3cla3f6orqx4wpugwnvga24",
-      "rev_no": 2,
+      "rev_id": "rev_5h6wjux4vkgrbmqebmwqkagsri",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008)",
       "type": "spec"
     },
