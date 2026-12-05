@@ -725,3 +725,85 @@ fn env_resolve_revalidates_installed_members_against_revocations() -> Result {
     assert!(resolve()?.status.success());
     Ok(())
 }
+
+// ---- HW-ENV-010 explicit path-scoped workspace pre-trust over the compiled CLI ----------------
+
+/// A failed `haligward --home <tmp> [--dry-run] env resolve` of `harness` with `--workspace path`.
+fn untrusted(e: &E2e, dry_run: bool, harness: &str, path: &Path) -> Result {
+    let dry: &[&str] = if dry_run { &["--dry-run"] } else { &[] };
+    let args = ["env", "resolve", "--profile", "starter", "--harness", harness, "--workspace", path.to_str().ok_or("utf8")?];
+    failed(e.cmd(&[dry, &args[..]].concat()).output()?, 4, "path_escape_refused").map(drop)
+}
+
+// Claim (HW-ENV-010): `env resolve --workspace` on the real binary pre-trusts only the canonical
+// workspace. `--dry-run` validates without touching `.claude.json` (reporting `workspace_trust` with
+// `written: false` and no config) and still refuses `/`, `$HOME` and a symlink (exit 4); the real
+// claude_code run writes a `0o600` seed trusting the workspace but not its sibling, reports
+// `trusted_workspace` and the written config, keeps `profile status --check` at exit 0, and a
+// relative spelling resolves against the cwd. A `0o644` codex `config.toml` refuses unchanged; at
+// `0o600` the codex_cli `--format shell` run prints the clean
+// `export CODEX_HOME=` line and appends one `[projects."<canonical>"]` table after the existing
+// `config.toml` bytes; a symlink, a file, `/`, `$HOME` and `..` refuse with the config unchanged,
+// a resolve without `--workspace` writes nothing and reports no `trusted_workspace`, and a
+// `--dry-run run --workspace /` refuses before any provider call.
+#[test]
+fn env_resolve_workspace_pre_trusts_only_the_canonical_workspace() -> Result {
+    let e = E2e::new()?;
+    seed(&e, "context")?;
+    e.config(json!({}))?;
+    e.ok(&["profile", "install", e.root.join("repo").to_str().ok_or("utf8")?, "--name", "starter"])?;
+    let env = env_dir(&e, "starter");
+    let (ws, sibling, home) = (e.root.join("project"), e.root.join("sibling"), e.root.join("home"));
+    fs::create_dir(&sibling)?;
+    fs::write(e.root.join("file.txt"), "x")?;
+    std::os::unix::fs::symlink(&ws, e.root.join("project-link"))?;
+    let ws_text = ws.to_str().ok_or("utf8")?;
+    let seed_path = env.join("claude_code/.claude.json");
+    let before = fs::read(&seed_path)?;
+
+    fs::set_permissions(&ws, fs::Permissions::from_mode(0o755))?;
+    let dry = e.ok(&["--dry-run", "env", "resolve", "--profile", "starter", "--harness", "claude_code", "--workspace", ws_text])?;
+    assert_eq!(dry.get("trusted_workspace"), Some(&json!(ws_text)));
+    assert_eq!(dry.get("workspace_trust"), Some(&json!({"workspace": ws_text, "written": false, "config": null, "dry_run": true})));
+    for bad in [PathBuf::from("/"), home.clone(), e.root.join("project-link")] {
+        untrusted(&e, true, "claude_code", &bad)?;
+    }
+    assert_eq!(fs::read(&seed_path)?, before, "dry-run never writes");
+
+    let reply = e.ok(&["env", "resolve", "--profile", "starter", "--harness", "claude_code", "--workspace", ws_text, "--format", "json"])?;
+    assert_eq!(reply.get("trusted_workspace"), Some(&json!(ws_text)));
+    assert_eq!(reply.get("workspace_trust"), Some(&json!({"workspace": ws_text, "written": true, "config": seed_path, "dry_run": false})));
+    assert_eq!(reply.get("env"), Some(&json!({"CLAUDE_CONFIG_DIR": env.join("claude_code")})));
+    let mode = fs::symlink_metadata(&seed_path)?.permissions().mode() & 0o777;
+    let seeded = read_json(&seed_path)?;
+    assert_eq!((mode, seeded.pointer("/projects")), (0o600, Some(&json!({ws_text: {"hasTrustDialogAccepted": true}}))));
+    assert!(seeded.pointer("/projects").and_then(|p| p.get(sibling.to_str()?)).is_none());
+    assert!(e.cmd(&["profile", "status", "starter", "--check"]).output()?.status.success(), "trust is not drift");
+    let relative = e.cmd(&["env", "resolve", "--profile", "starter", "--harness", "claude_code", "--workspace", "project"]).current_dir(&e.root).output()?;
+    assert!(relative.status.success(), "{}", String::from_utf8_lossy(&relative.stderr));
+    assert_eq!(serde_json::from_slice::<Value>(&relative.stdout)?.get("trusted_workspace"), Some(&json!(ws_text)));
+
+    let config = env.join("codex_cli/config.toml");
+    let existing = "model = \"m1\"  # keep\n[tui]\ntheme = \"dark\"\n";
+    put(&config, existing)?;
+    let shell_args = ["env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--workspace", ws_text, "--format", "shell"];
+    let detail = failed(e.cmd(&shell_args).output()?, 4, "path_escape_refused")?;
+    assert_eq!((detail.as_str(), fs::read_to_string(&config)?.as_str()), ("trust config has unsafe permissions", existing));
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+    let plain = e.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli"])?;
+    assert!(plain.get("trusted_workspace").is_none());
+    assert_eq!(fs::read_to_string(&config)?, existing, "resolve without --workspace is read-only");
+    let shell = e.cmd(&shell_args).output()?;
+    assert!(shell.status.success(), "{}", String::from_utf8_lossy(&shell.stderr));
+    assert_eq!(String::from_utf8(shell.stdout)?, format!("export CODEX_HOME='{}'\n", env.join("codex_cli").display()));
+    let trusted = format!("{existing}\n[projects.\"{ws_text}\"]\ntrust_level = \"trusted\"\n");
+    assert_eq!(fs::read_to_string(&config)?, trusted);
+    assert_eq!(fs::symlink_metadata(&config)?.permissions().mode() & 0o777, 0o600);
+    for bad in [e.root.join("project-link"), e.root.join("file.txt"), PathBuf::from("/"), home.clone(), ws.join("../sibling")] {
+        untrusted(&e, false, "codex_cli", &bad)?;
+    }
+    assert_eq!(fs::read_to_string(&config)?, trusted);
+    assert!(e.cmd(&["profile", "status", "starter", "--check"]).output()?.status.success());
+    failed(e.cmd(&["--dry-run", "run", "claude_code", "--profile", "starter", "--workspace", "/"]).output()?, 4, "path_escape_refused")?;
+    Ok(())
+}

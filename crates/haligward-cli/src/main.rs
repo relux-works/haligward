@@ -7,7 +7,7 @@ use haligward_shell::{
     config_store::{ConfigPaths, ConfigStore},
     fs_safe::{Observation, atomic_write_file, read_state_observation},
     gitops::RANGE_PREFIX,
-    homes::{CATALOG, HomeMaterializeReport, harness_env_spec, inspect_managed_homes},
+    homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, inspect_managed_homes, pre_trust_workspace_with_policy},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
     mcp_native::McpBatchReport,
     profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, skill_declaration},
@@ -41,7 +41,7 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   profile sync [NAME] [--revision|--ref REV | --tag TAG | --range EXPR] [--resolve]\n\
   profile list | use NAME | remove NAME [--confirm] | status [NAME] [--check] | compose [NAME] [--harness ID] | graph [NAME]\n\
   profile mcp status|install|repair [NAME] [--env HARNESS,...] [--dry-run]\n\
-  env status [--profile NAME] [--check] | resolve [--profile NAME] [--harness ID] [--format compact|json|shell|env]\n\
+  env status [--profile NAME] [--check] | resolve [--profile NAME] [--harness ID] [--workspace DIR] [--format compact|json|shell|env]\n\
   env config get|show|set|unset [KNOB] [VALUE]\n\
   runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
@@ -105,7 +105,7 @@ Options:\n\
             "Usage: haligward env config <get|show|set|unset> [KNOB] [VALUE]\nInspect or mutate typed environment configuration knobs."
         }
         ("env", Some("resolve")) => {
-            "Usage: haligward env resolve [--profile NAME] [--harness ID] [--format compact|json|shell|env]\nResolve the verified managed home and its built-in environment bindings for a harness;\nshell prints `export VAR='...'` lines and env prints `VAR=...` lines."
+            "Usage: haligward env resolve [--profile NAME] [--harness ID] [--workspace DIR] [--format compact|json|shell|env]\nResolve the verified managed home and its built-in environment bindings for a harness;\nshell prints `export VAR='...'` lines and env prints `VAR=...` lines. --workspace pre-trusts\nexactly that canonical directory in the managed harness config (claude_code .claude.json,\ncodex_cli config.toml); with --dry-run it is only validated. Broad roots, $HOME, its\nancestors, the manager tiers, the managed home and symlinked paths refuse."
         }
         ("env", Some("status")) => {
             "Usage: haligward env status [--profile NAME] [--check]\nShow security posture, active profile, source signers, and home drift; --check exits 1 on drift."
@@ -116,10 +116,10 @@ Options:\n\
         }
         ("provider", _) => "Usage: haligward provider <list|set|unset|check> [ROLE] [OPTIONS]",
         ("run", _) => {
-            "Usage: haligward run <HARNESS> [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]"
+            "Usage: haligward run <HARNESS> [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n--workspace is canonicalized, pre-trusted in the managed harness config and used as the child's cwd."
         }
         ("up", _) => {
-            "Usage: haligward up [SEAT|--all]\nReconcile saved seat launch specs via the configured session_host provider."
+            "Usage: haligward up [SEAT|--all]\nReconcile saved seat launch specs via the configured session_host provider; a seat's saved\ncwd is validated and pre-trusted in its environment's managed harness config first."
         }
         ("doctor", _) => {
             "Usage: haligward doctor [--harness ID] [--strict]\nCheck config health, runtime provider drift, and session host health."
@@ -467,7 +467,7 @@ impl Cli {
             return self.api_call(op, args.values);
         }
 
-        let (flags, switches) = if action == "resolve" { ("profile harness format", "") } else { ("profile", "check") };
+        let (flags, switches) = if action == "resolve" { ("profile harness format workspace", "") } else { ("profile", "check") };
         let args = Args::parse(tail, "", flags, switches)?;
         if action == "resolve" {
             let mask = self.mask()?;
@@ -489,14 +489,28 @@ impl Cli {
                         .ok_or(CoreError::HarnessDisabled)?
                 }
             };
-            let resolved = self.resolve(&self.current(args.get("profile"))?, harness)?;
-            return match args.get("format") {
-                None | Some("compact" | "json") => Ok(resolved),
-                Some(form @ ("shell" | "env")) => {
+            let lines = match args.get("format") {
+                None | Some("compact" | "json") => None,
+                Some(form @ ("shell" | "env")) => Some(form == "shell"),
+                Some(other) => return invalid_detail(format!("unknown env resolve format '{}'", sanitize_token(other))),
+            };
+            let mut resolved = self.resolve(&self.current(args.get("profile"))?, harness)?;
+            // `HW-ENV-010`: without `--workspace` resolve stays read-only.
+            if let Some(raw) = args.get("workspace") {
+                let dry_run = self.options.dry_run;
+                let report = self.workspace(harness, &resolved, &cli_workspace_path(raw)?, !dry_run, true)?;
+                let workspace = report.workspace.to_string_lossy();
+                let config = report.config_path.as_deref().map(Path::to_string_lossy);
+                let object = resolved.as_object_mut().ok_or(WireError::InvalidKnobValue)?;
+                object.insert("trusted_workspace".into(), json!(workspace));
+                object.insert("workspace_trust".into(), json!({"workspace":workspace,"written":report.written,"config":config,"dry_run":dry_run}));
+            }
+            return match lines {
+                None => Ok(resolved),
+                Some(shell) => {
                     self.raw.set(true);
-                    env_lines(&resolved, form == "shell").map(Value::String)
+                    env_lines(&resolved, shell).map(Value::String)
                 }
-                Some(other) => invalid_detail(format!("unknown env resolve format '{}'", sanitize_token(other))),
             };
         }
         if action != "status" {
@@ -565,6 +579,26 @@ impl Cli {
         let mut env = serde_json::Map::from_iter([(spec.env_var.to_owned(), json!(home))]);
         env.extend(spec.extra_env.iter().map(|(key, value)| ((*key).to_owned(), json!(value))));
         Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":env}))
+    }
+    /// `HW-ENV-010`: the store home plus the ambient `HOME`, never trusted as a workspace.
+    fn forbidden_homes(&self) -> Vec<PathBuf> {
+        let store = &self.api.store.paths.home_dir;
+        let ambient = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home != store);
+        [store.clone()].into_iter().chain(ambient).collect()
+    }
+    /// `HW-ENV-010`: validates `workspace` against the forbidden homes and the `resolved` managed
+    /// home; `commit` pre-trusts it in that home's harness config, otherwise the config merge is
+    /// only checked (no write, no config path). `upgrade` lets an explicitly untrusted entry become
+    /// trusted.
+    fn workspace(&self, harness: Harness, resolved: &Value, workspace: &Path, commit: bool, upgrade: bool) -> Result<WorkspaceTrustReport> {
+        let home = PathBuf::from(text(resolved, "/home").ok_or(WireError::InvalidKnobValue)?);
+        let homes = self.forbidden_homes();
+        let homes: Vec<&Path> = homes.iter().map(PathBuf::as_path).collect();
+        if commit {
+            return shared(pre_trust_workspace_with_policy(harness, &home, workspace, &homes, upgrade));
+        }
+        let workspace = shared(check_workspace_trust_plan(harness, &home, workspace, &homes, upgrade))?;
+        Ok(WorkspaceTrustReport { workspace, harness: harness.canonical().into(), written: false, config_path: None })
     }
     fn activate_profile(&self, manager: &ProfileManager, name: &str) -> Result<Value> {
         if !self.options.dry_run {
@@ -866,8 +900,14 @@ impl Cli {
         }
         let profile = self.current(args.get("profile"))?;
         let resolved = self.resolve(&profile, harness)?;
+        // `HW-ENV-010`: the workspace is validated before any provider call (and under `--dry-run`).
+        let workspace = match args.get("workspace") {
+            Some(raw) => Some(self.workspace(harness, &resolved, &cli_workspace_path(raw)?, false, true)?.workspace),
+            None => None,
+        };
+        let cwd = workspace.as_deref().and_then(Path::to_str);
         let spec = LaunchSpec::parse(&serde_json::to_vec(
-            &json!({"version":"launch-spec/v1","seat":args.get("seat").unwrap_or(harness.canonical()),"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":args.get("workspace"),"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
+            &json!({"version":"launch-spec/v1","seat":args.get("seat").unwrap_or(harness.canonical()),"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":cwd,"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
         )?)?;
         let mut request = build_launch_compile_request(
             spec.clone(),
@@ -877,7 +917,7 @@ impl Cli {
                 .get("home")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            args.get("workspace").map(str::to_owned),
+            cwd.map(str::to_owned),
         );
         request.env = resolved.get("env").and_then(Value::as_object).map(|env| {
             env.iter()
@@ -942,13 +982,14 @@ impl Cli {
         if self.options.dry_run {
             return Ok(serde_json::to_value(result)?);
         }
+        if let Some(workspace) = &workspace {
+            self.workspace(harness, &resolved, workspace, true, true)?;
+            command.current_dir(workspace);
+        }
         if args.has("seat") && !args.has("once") && !args.has("no_save") {
             SeatStore::new(self.manager().home.join("sanctuary"))
                 .write_launch(&spec)
                 .map_err(profile_error)?;
-        }
-        if let Some(cwd) = &spec.cwd {
-            command.current_dir(cwd);
         }
         let status = command.status()?;
         let code = status
@@ -987,12 +1028,37 @@ impl Cli {
         } else {
             vec![args.required("seat")?.into()]
         };
-        let specs = seats
+        let mut specs = seats
             .iter()
             .map(|seat| shared(store.read_launch(seat)))
             .collect::<Result<Vec<_>>>()?;
-        for spec in &specs {
-            harness_effect_allowed(self.mask()?, Harness::parse(&spec.harness)?)?;
+        // `HW-ENV-010`: every saved seat cwd is validated, and every trust merge checked, before
+        // any seat is pre-trusted; a saved seat never upgrades an explicitly untrusted entry.
+        let homes = self.forbidden_homes();
+        let homes: Vec<&Path> = homes.iter().map(PathBuf::as_path).collect();
+        let mut trusted = Vec::new();
+        for spec in &mut specs {
+            let harness = Harness::parse(&spec.harness)?;
+            harness_effect_allowed(self.mask()?, harness)?;
+            let Some(cwd) = spec.cwd.clone() else { continue };
+            let checked = match spec.environment.as_deref() {
+                Some(profile) => self.resolve(profile, harness).and_then(|resolved| {
+                    let report = self.workspace(harness, &resolved, Path::new(&cwd), false, false)?;
+                    Ok((report.workspace, Some(resolved)))
+                }),
+                None => shared(canonicalize_trusted_workspace(Path::new(&cwd), &homes, None)).map(|canonical| (canonical, None)),
+            };
+            let (canonical, resolved) = checked.map_err(|e| {
+                let detail = format!("seat {}: {}", sanitize_token(&spec.seat), e.detail().unwrap_or(e.code()));
+                e.with_detail(detail)
+            })?;
+            spec.cwd = Some(canonical.to_string_lossy().into_owned());
+            trusted.extend(resolved.map(|resolved| (harness, resolved, canonical)));
+        }
+        if !self.options.dry_run {
+            for (harness, resolved, canonical) in &trusted {
+                self.workspace(*harness, resolved, canonical, true, false)?;
+            }
         }
         let mut provider_args = vec!["up".into()];
         if all {
@@ -1196,6 +1262,15 @@ fn env_lines(resolved: &Value, shell: bool) -> Result<String> {
     }
     Ok(lines.join("\n"))
 }
+/// `HW-ENV-010`: a `--workspace` value as a path. Empty, control-character and `..` values refuse
+/// before any filesystem access; a relative value joins the current directory.
+fn cli_workspace_path(raw: &str) -> Result<PathBuf> {
+    let path = Path::new(raw);
+    if raw.is_empty() || raw.chars().any(char::is_control) || path.components().any(|c| c == std::path::Component::ParentDir) {
+        return Err(ShellError::from(CoreError::PathEscapeRefused).with_detail("workspace is not a clean path"));
+    }
+    Ok(if path.is_absolute() { path.to_owned() } else { std::env::current_dir()?.join(path) })
+}
 fn home_values(report: HomeMaterializeReport) -> Vec<Value> {
     report
         .homes
@@ -1237,7 +1312,7 @@ fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
     match (command, action) {
         ("profile", Some("install")) => "name as ref revision tag range subdir directory",
         ("profile", Some("sync")) => "ref revision tag range",
-        ("env", Some("resolve")) => "profile harness format",
+        ("env", Some("resolve")) => "profile harness format workspace",
         ("profile", Some("compose")) => "harness",
         ("profile", Some("mcp")) => "env",
         ("env", Some("status")) => "profile",

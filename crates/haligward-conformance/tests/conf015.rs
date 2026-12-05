@@ -1,6 +1,7 @@
 //! `CONF-015` (`SPEC-024`): the `dir053-parity.json` vectors, the `d617` compose render vectors,
-//! the built-in harness table, Security Audit S4, SemVer range resolution and the amended Gate 4
-//! ceilings. Every checker that gates acceptance here has a control proving it can fail.
+//! the built-in harness table, Security Audit S4, SemVer range resolution, the amended Gate 4
+//! ceilings and the `HW-ENV-010` workspace pre-trust vectors. Every checker that gates acceptance
+//! here has a control proving it can fail.
 #![forbid(unsafe_code)]
 
 use haligward_conformance::{
@@ -8,12 +9,12 @@ use haligward_conformance::{
     outcome::Coded,
     replay_case, replay_suite,
     report::Report,
-    vectors::{self, Case, Presence, Suite, Vector},
+    vectors::{self, Case, PreTrustVerdict, Presence, Suite, Vector, WorkspacePreTrustVector},
 };
 use haligward_core::{Harness, marker_schema_readable};
 use haligward_shell::{
     gitops::{self, ResolvedGitRef},
-    homes::harness_env_spec,
+    homes::{self, harness_env_spec},
     mcp_native::{FORBIDDEN_MCP_ENV_NAMES, McpPolicy, validate_mcp_env_name},
     profiles::ProfileError,
 };
@@ -114,7 +115,8 @@ fn system_module_texts(packages: &BTreeMap<String, vectors::ComposePackage>) -> 
 // drop/error/allow policies, refusals for CRLF / missing LF / double LF / empty module bytes,
 // every unwired config knob both active (refused) and idle (admitted), revocations both ways,
 // markers v1..v4 and v7 readable with v0/v5/v6/v8 refused, and `commands: []` admitted while a
-// non-empty array is refused. Limit: coverage of categories, not of every input.
+// non-empty array is refused; `HW-ENV-010` is witnessed by the `workspace_pre_trust` vectors.
+// Limit: coverage of categories, not of every input.
 #[test]
 fn conf015_suite_covers_every_category() -> TestResult {
     let suite = suite(SUITE)?;
@@ -123,14 +125,17 @@ fn conf015_suite_covers_every_category() -> TestResult {
         "HW-PARITY-002",
         "HW-PARITY-004",
         "HW-PARITY-007",
+        "HW-ENV-010",
     ];
     assert_eq!(suite.requirements, rules);
     for rule in rules.iter().skip(1) {
+        let pre_trust = suite.workspace_pre_trust.iter().any(|v| v.refs.iter().any(|r| r == rule));
         assert!(
-            suite
-                .vectors
-                .iter()
-                .any(|v| v.refs.iter().any(|r| r == rule)),
+            pre_trust
+                || suite
+                    .vectors
+                    .iter()
+                    .any(|v| v.refs.iter().any(|r| r == rule)),
             "{rule} has no witness"
         );
     }
@@ -885,5 +890,235 @@ fn conf015_control_scoped_strip_boundary_exceptions() -> TestResult {
             assert!(hits.contains(file), "{hits}");
         }
     }
+    Ok(())
+}
+
+// ---- HW-ENV-010 workspace pre-trust vectors ----
+
+/// Replaces the fixture tokens of a `workspace_pre_trust` string with real paths.
+fn tokens(text: &str, map: &[(&str, String)]) -> String {
+    map.iter().fold(text.to_owned(), |text, (token, path)| text.replace(token, path))
+}
+fn token_value(value: &Value, map: &[(&str, String)]) -> Value {
+    match value {
+        Value::String(s) => json!(tokens(s, map)),
+        Value::Array(items) => items.iter().map(|v| token_value(v, map)).collect(),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (tokens(k, map), token_value(v, map))).collect()),
+        other => other.clone(),
+    }
+}
+/// The stable code the CLI reports for a pre-trust refusal (`Invalid` maps as `profile_error` does).
+fn pre_trust_code(error: &ProfileError) -> String {
+    match error {
+        ProfileError::Shell(shell) => shell.code().to_owned(),
+        ProfileError::Core(core) => haligward_wire::WireError::from(*core).code().to_owned(),
+        ProfileError::Wire(wire) => wire.code().to_owned(),
+        ProfileError::Invalid(_) | ProfileError::Detail(_) => "invalid_knob_value".to_owned(),
+        other => other.to_string(),
+    }
+}
+/// Independent oracle for the Codex forms the vectors use: each `[projects."<path>"]` table and its
+/// decoded `trust_level` (basic, literal or single-line multi-line string, optional comment). A
+/// path mentioned anywhere else, a comment included, is not an entry.
+fn codex_trust_levels(doc: &str) -> BTreeMap<String, String> {
+    fn string(s: &str) -> Option<(String, &str)> {
+        for quote in ["\"\"\"", "'''", "'"] {
+            if let Some(rest) = s.strip_prefix(quote) {
+                let end = rest.find(quote)?;
+                return Some((rest.get(..end)?.to_owned(), rest.get(end + quote.len()..)?.trim()));
+            }
+        }
+        let mut stream = serde_json::Deserializer::from_str(s).into_iter::<String>();
+        let value = stream.next()?.ok()?;
+        Some((value, s.get(stream.byte_offset()..)?.trim()))
+    }
+    let (mut levels, mut table) = (BTreeMap::new(), None::<String>);
+    for line in doc.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            table = header.strip_prefix("projects.").and_then(string).filter(|(_, tail)| *tail == "]").map(|(key, _)| key);
+        } else if let Some(value) = line.strip_prefix("trust_level").and_then(|rest| rest.trim_start().strip_prefix('=')) {
+            let level = string(value.trim()).filter(|(_, tail)| tail.is_empty() || tail.starts_with('#'));
+            if let (Some(key), Some((level, _))) = (&table, level) {
+                levels.insert(key.clone(), level);
+            }
+        }
+    }
+    levels
+}
+/// Whether the decoded config trusts `path` (`hasTrustDialogAccepted: true` / `trust_level = "trusted"`).
+fn decoded_trust(harness: Harness, config: Option<&str>, path: &str) -> bool {
+    let Some(config) = config else { return false };
+    match harness {
+        Harness::ClaudeCode => serde_json::from_str::<Value>(config)
+            .ok()
+            .and_then(|v| v.get("projects")?.get(path)?.get("hasTrustDialogAccepted").cloned())
+            == Some(json!(true)),
+        _ => codex_trust_levels(config).get(path).is_some_and(|level| level == "trusted"),
+    }
+}
+/// Replays one vector in a private fixture: `$ROOT` holds `$HOME` (its `.haligward` tier holds the
+/// managed home), the approved `0o755` `$WS`, an unapproved `$SIBLING`, a `$FILE`, a `$LEAF` symlink
+/// to `$WS` and a `$MID` symlink to their parent; `initial` is written `0o600`. An admission must
+/// report the canonical workspace and the claimed `written` flag, and its config must match the
+/// claimed bytes or JSON and decode as trusting `$WS` and none of `untrusted`; `written: false`
+/// also keeps the bytes and inode. A refusal must report its code with the initial config untouched.
+fn replay_pre_trust(vector: &WorkspacePreTrustVector) -> Result<(), String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let root = temp.path().to_owned();
+    let (home, work) = (root.join("home"), root.join("work"));
+    let harness = Harness::parse(&vector.harness).map_err(|e| format!("{e:?}"))?;
+    let managed = home.join(".haligward/environments/starter").join(harness.canonical());
+    let config = managed.join(if matches!(harness, Harness::ClaudeCode) { ".claude.json" } else { "config.toml" });
+    let text = |p: &Path| p.to_str().map(str::to_owned).ok_or("utf8");
+    let map = [
+        ("$WS", text(&work.join("ws"))?),
+        ("$SIBLING", text(&work.join("sibling"))?),
+        ("$HOME", text(&home)?),
+        ("$ROOT", text(&root)?),
+        ("$FILE", text(&work.join("file.txt"))?),
+        ("$LEAF", text(&root.join("leaf"))?),
+        ("$MID", text(&root.join("mid"))?),
+    ];
+    let initial = vector.initial.as_deref().map(|s| tokens(s, &map));
+    let setup = || -> std::io::Result<Option<u64>> {
+        for dir in [&managed, &work.join("ws"), &work.join("sibling")] {
+            fs::create_dir_all(dir)?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
+        }
+        fs::write(work.join("file.txt"), "x")?;
+        std::os::unix::fs::symlink(work.join("ws"), root.join("leaf"))?;
+        std::os::unix::fs::symlink(&work, root.join("mid"))?;
+        let Some(bytes) = &initial else { return Ok(None) };
+        fs::write(&config, bytes)?;
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+        Ok(Some(fs::metadata(&config)?.ino()))
+    };
+    let inode = setup().map_err(|e| e.to_string())?;
+    let workspace = tokens(&vector.workspace, &map);
+    let result = homes::pre_trust_workspace(harness, &managed, Path::new(&workspace), &[home.as_path()]);
+    let after = fs::read_to_string(&config).ok();
+    let expect = &vector.expect;
+    match (expect.verdict, result) {
+        (PreTrustVerdict::Admit, Ok(report)) => {
+            let ws = work.join("ws");
+            if report.workspace != ws || Some(report.written) != expect.written {
+                return Err(format!("admitted {report:?}, claimed {expect:?}"));
+            }
+            let bytes_ok = expect.config.as_deref().is_none_or(|bytes| after.as_deref() == Some(tokens(bytes, &map).as_str()));
+            let parsed = after.as_deref().and_then(|a| serde_json::from_str::<Value>(a).ok());
+            let json_ok = expect.config_json.as_ref().is_none_or(|value| parsed == Some(token_value(value, &map)));
+            let claimed = expect.config.is_some() || expect.config_json.is_some();
+            let trusted = |path: &str| decoded_trust(harness, after.as_deref(), &tokens(path, &map));
+            let leaked = expect.untrusted.iter().any(|path| trusted(path));
+            let kept = report.written || (after == initial && fs::metadata(&config).ok().map(|m| m.ino()) == inode);
+            if !claimed || !bytes_ok || !json_ok || !trusted("$WS") || leaked || !kept {
+                return Err(format!("config {after:?} does not match {expect:?}"));
+            }
+            Ok(())
+        }
+        (PreTrustVerdict::Refuse, Err(error)) if Some(pre_trust_code(&error)) == expect.code && after == initial => Ok(()),
+        (want, got) => Err(format!("claimed {want:?}, got {got:?} with config {after:?}")),
+    }
+}
+fn pre_trust_vectors() -> Result<Vec<WorkspacePreTrustVector>, Box<dyn std::error::Error>> {
+    Ok(suite(SUITE)?.workspace_pre_trust)
+}
+
+// Proves (`HW-ENV-010`): every `workspace_pre_trust` vector of `dir053-parity.json` passes against
+// the shell writer on a real filesystem, and the set covers both trust stores (`claude_code`,
+// `codex_cli`) with first writes and idempotent re-runs (bytes and inode kept, including a
+// multi-line `"""trusted"""`), admissions and refusals, a sibling that is mentioned in a comment
+// or explicitly untrusted (decoded, not substring-matched), the sealed inline Codex `projects`, and
+// every forbidden workspace class (`/`, `$HOME`, its ancestor, a non-directory, leaf and
+// intermediate symlinks, `..`). Limit: one fixture layout per vector.
+#[test]
+fn conf015_workspace_pre_trust_vectors_pass() -> TestResult {
+    let vectors = pre_trust_vectors()?;
+    assert!(vectors.len() >= 10, "only {} vectors", vectors.len());
+    assert!(suite(SUITE)?.requirements.iter().any(|r| r == "HW-ENV-010"));
+    let mut failures = Vec::new();
+    let mut seen = BTreeSet::new();
+    for v in &vectors {
+        assert!(v.refs.iter().any(|r| r == "HW-ENV-010"), "{}", v.id);
+        if let Err(e) = replay_pre_trust(v) {
+            failures.push(format!("{}: {e}", v.id));
+        }
+        seen.insert(format!("{}:{:?}:{:?}", v.harness, v.expect.verdict, v.expect.written));
+        if v.expect.verdict == PreTrustVerdict::Refuse {
+            seen.insert(v.workspace.clone());
+        }
+        let mentioned = v.initial.as_deref().is_some_and(|i| i.contains("$SIBLING"));
+        if mentioned && v.expect.untrusted.iter().any(|u| u == "$SIBLING") {
+            seen.insert(format!("{}:sibling-mentioned", v.harness));
+        }
+    }
+    assert!(failures.is_empty(), "{} failing pre-trust vector(s):\n{}", failures.len(), failures.join("\n"));
+    for category in [
+        "claude_code:Admit:Some(true)", "claude_code:Admit:Some(false)", "codex_cli:Admit:Some(true)",
+        "codex_cli:Admit:Some(false)", "claude_code:Refuse:None", "codex_cli:Refuse:None",
+        "claude_code:sibling-mentioned", "codex_cli:sibling-mentioned",
+        "/", "$HOME", "$ROOT", "$FILE", "$LEAF", "$MID/sibling", "$WS/../sibling",
+    ] {
+        assert!(seen.contains(category), "{category} has no witness");
+    }
+    Ok(())
+}
+
+// Proves (control): every claim of every `workspace_pre_trust` vector is load-bearing. Flipping the
+// verdict, the `written` flag or the refusal code, altering the pinned config bytes or JSON
+// (an extra key, a flipped `hasCompletedOnboarding`), and claiming the trusted `$WS` is untrusted
+// each make the replay fail; so does an oracle that cannot see a trusted Codex table.
+#[test]
+fn conf015_control_workspace_pre_trust_claims_are_falsifiable() -> TestResult {
+    let vectors = pre_trust_vectors()?;
+    let (mut flipped, mut survivors) = (0, Vec::new());
+    for v in &vectors {
+        let mut plants: Vec<(&str, WorkspacePreTrustVector)> = Vec::new();
+        let mut plant = |label, change: &dyn Fn(&mut vectors::PreTrustExpect)| {
+            let mut planted = v.clone();
+            change(&mut planted.expect);
+            plants.push((label, planted));
+        };
+        plant("verdict", &|e| {
+            e.verdict = if e.verdict == PreTrustVerdict::Admit { PreTrustVerdict::Refuse } else { PreTrustVerdict::Admit }
+        });
+        if v.expect.written.is_some() {
+            plant("written", &|e| e.written = e.written.map(|w| !w));
+        }
+        if v.expect.config.is_some() {
+            plant("config", &|e| e.config = e.config.as_ref().map(|c| format!("{c}# planted\n")));
+        }
+        if v.expect.config_json.as_ref().is_some_and(Value::is_object) {
+            plant("config_json", &|e| {
+                if let Some(Value::Object(o)) = &mut e.config_json {
+                    o.insert("planted".into(), json!(true));
+                }
+            });
+            plant("onboarding", &|e| {
+                if let Some(Value::Bool(b)) = e.config_json.as_mut().and_then(|c| c.get_mut("hasCompletedOnboarding")) {
+                    *b = !*b;
+                }
+            });
+        }
+        if !v.expect.untrusted.is_empty() {
+            plant("untrusted", &|e| e.untrusted = vec!["$WS".into()]);
+        }
+        if v.expect.verdict == PreTrustVerdict::Refuse {
+            plant("code", &|e| e.code = Some("evidence_unavailable".into()));
+        }
+        for (label, planted) in plants {
+            if replay_pre_trust(&planted).is_ok() {
+                survivors.push(format!("{}: {label}", v.id));
+            }
+            flipped += 1;
+        }
+    }
+    assert!(survivors.is_empty(), "claims that still pass:\n{}", survivors.join("\n"));
+    assert!(flipped >= 2 * vectors.len(), "only {flipped} claims were flipped");
+    let table = "# [projects.\"/c\"] trust_level = \"trusted\"\n[projects.\"/a\"]\ntrust_level = '''trusted''' # k\n[projects.\"/b\"]\ntrust_level = \"untrusted\"\n";
+    let levels = codex_trust_levels(table);
+    assert_eq!(levels, BTreeMap::from([("/a".into(), "trusted".into()), ("/b".into(), "untrusted".into())]));
+    assert!(!decoded_trust(Harness::CodexCli, Some(table), "/c") && decoded_trust(Harness::CodexCli, Some(table), "/a"));
     Ok(())
 }

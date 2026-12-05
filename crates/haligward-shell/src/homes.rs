@@ -2,8 +2,11 @@
 //! `HW-PARITY-001`: credential passthrough is symlink-only, seeds are provisioned once.
 #![forbid(unsafe_code)]
 use crate::{
-    mcp_native::{codex_native_store, strip_codex_seed},
-    profiles::{ProfileError, atomic_write, durable_rename, private_dir, read_file, refusal, reject_symlinks},
+    mcp_native::{
+        codex_native_store, codex_untrusted_projects, explicitly_untrusted, json_unique_keys, strip_codex_seed,
+        upsert_codex_project_trust,
+    },
+    profiles::{ProfileError, atomic_write, durable_rename, open_regular, private_dir, read_file, refusal, reject_symlinks},
 };
 use haligward_core::{self as core, CoreError, Harness};
 use haligward_wire::{
@@ -12,12 +15,17 @@ use haligward_wire::{
     ident::{HarnessExt, ProfileId, RepoRelPath},
     json_ccj::{self, sha256_hex, tree_hash},
 };
+use nix::{
+    fcntl::{Flock, FlockArg},
+    unistd::{Uid, User},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{ErrorKind, Read},
-    path::{Path, PathBuf},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path, PathBuf},
 };
 
 pub const CATALOG: [Harness; 4] =
@@ -84,7 +92,6 @@ pub(crate) fn read_surface_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>
 }
 /// `HW-SKILL-003`: an inert skill file carries no execute, set-id, sticky or group/other-write bit.
 fn inert_mode(path: &Path) -> Result<(), ProfileError> {
-    use std::os::unix::fs::MetadataExt;
     Ok(core::check_inert_file_mode(fs::symlink_metadata(path)?.mode() & 0o7777)?)
 }
 /// `HW-SKILL-003` from the installed lock, never the mutable marker: every locked skill file in
@@ -469,6 +476,12 @@ fn claude_seed(home: &Path, live: &Path, launch_dir: Option<&Path>, repair: bool
     }
     Ok((changed, seeded))
 }
+/// Exclusive `0o600` `.workspace-trust.lock` shared by every managed-home trust/seed writer.
+fn trust_lock(home: &Path) -> Result<Flock<fs::File>, ProfileError> {
+    let lock = home.join(".workspace-trust.lock");
+    reject_symlinks(&lock)?;
+    Ok(Flock::lock(open_regular(&lock, true)?, FlockArg::LockExclusive).map_err(|(_, errno)| errno)?)
+}
 /// `claude-seed-repair`: idempotently restores a missing or corrupt managed `.claude.json`
 /// (the corrupt bytes move to `.claude.json.corrupt`) and trusts `launch_dir`. Returns whether
 /// anything was written; a satisfied seed is left byte-identical.
@@ -477,7 +490,279 @@ pub fn repair_claude_seed(home: &Path, launch_dir: &Path) -> Result<bool, Profil
     if !home.is_dir() {
         return Err(ProfileError::Invalid("managed home"));
     }
+    let _lock = trust_lock(home)?;
     Ok(claude_seed(home, home, Some(launch_dir), true)?.0)
+}
+/// `HW-ENV-010` result: the canonical workspace and the managed config that carries its trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceTrustReport {
+    pub workspace: PathBuf,
+    pub harness: String,
+    pub written: bool,
+    pub config_path: Option<PathBuf>,
+}
+/// Directories too broad to trust as a workspace, compared ASCII case-insensitively and by
+/// `(st_dev, st_ino)`, so neither a case-insensitive volume nor a firmlink or bind mount aliases one.
+const BROAD_ROOTS: [&str; 29] = [
+    "/", "/tmp", "/private", "/private/tmp", "/var", "/private/var", "/var/folders", "/private/var/folders",
+    "/etc", "/private/etc", "/usr", "/bin", "/sbin", "/dev", "/proc", "/sys", "/root", "/opt", "/System",
+    "/Library", "/Users", "/home", "/Volumes", "/Applications", "/var/tmp", "/private/var/tmp", "/Users/Shared",
+    "/dev/shm", "/System/Volumes/Data",
+];
+const TIERS: [&str; 3] = [".haligward", ".archon", ".curator"];
+fn escape(detail: &str) -> ProfileError {
+    refusal(CoreError::PathEscapeRefused, format!("workspace {detail}"))
+}
+/// `(st_dev, st_ino)` of an existing path, links followed.
+fn dir_id(p: &Path) -> Option<(u64, u64)> {
+    fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+/// Identities of `p` and every existing ancestor up to `/`.
+fn ancestor_ids(p: &Path) -> BTreeSet<(u64, u64)> {
+    p.ancestors().filter_map(dir_id).collect()
+}
+/// `HW-ENV-010`: validates and canonicalizes one operator-approved workspace. Only an absolute,
+/// UTF-8, control-free, `..`-free path to an existing directory reached through no symlink (the
+/// macOS `/tmp` and `/var` aliases excepted above the leaf), owned by the effective user, not
+/// group- or world-writable and not a mount root, is admitted. Broad roots, the temp root and its
+/// ancestors, each forbidden home (always with the ambient `HOME` and the passwd home), its
+/// ancestors and manager tiers, and the managed home refuse by name and by device and inode.
+pub fn canonicalize_trusted_workspace(
+    workspace: &Path,
+    forbidden_homes: &[&Path],
+    managed_home: Option<&Path>,
+) -> Result<PathBuf, ProfileError> {
+    fn clean(p: &Path) -> bool {
+        p.to_str().is_some_and(|s| !s.is_empty() && !s.chars().any(char::is_control))
+    }
+    fn fold(p: &Path) -> PathBuf {
+        PathBuf::from(p.to_string_lossy().to_ascii_lowercase())
+    }
+    fn canonical(p: &Path) -> PathBuf {
+        fold(&fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+    }
+    if !clean(workspace) || !workspace.is_absolute() || workspace.components().any(|c| c == Component::ParentDir) {
+        return Err(escape("is not an absolute, clean UTF-8 path"));
+    }
+    let parts: Vec<_> = workspace.components().filter_map(|c| if let Component::Normal(p) = c { Some(p) } else { None }).collect();
+    let mut normalized = PathBuf::from("/");
+    for (index, part) in parts.iter().enumerate() {
+        normalized.push(part);
+        let meta = fs::symlink_metadata(&normalized).map_err(|_| escape("does not exist"))?;
+        let alias = cfg!(target_os = "macos")
+            && index == 0
+            && index + 1 < parts.len()
+            && [("/tmp", "private/tmp"), ("/var", "private/var")].iter().any(|(link, target)| {
+                normalized == Path::new(link)
+                    && fs::read_link(&normalized).is_ok_and(|t| t == Path::new(target) || t == Path::new("/").join(target))
+            });
+        if meta.file_type().is_symlink() && !alias {
+            return Err(escape("crosses a symlink"));
+        }
+    }
+    if !fs::symlink_metadata(&normalized).is_ok_and(|m| m.is_dir()) {
+        return Err(escape("is not a directory"));
+    }
+    let real = fs::canonicalize(&normalized).map_err(|_| escape("does not resolve"))?;
+    let private = cfg!(target_os = "macos")
+        && (normalized.starts_with("/tmp") || normalized.starts_with("/var"))
+        && normalized.strip_prefix("/").is_ok_and(|rel| real == Path::new("/private").join(rel));
+    if !real.is_dir() || !clean(&real) || (real != normalized && !private) {
+        return Err(escape("does not resolve to itself"));
+    }
+    let meta = fs::metadata(&real).map_err(|_| escape("does not resolve"))?;
+    let (id, ancestors, folded) = ((meta.dev(), meta.ino()), ancestor_ids(&real), fold(&real));
+    let temp = std::env::temp_dir();
+    if BROAD_ROOTS.iter().map(Path::new).any(|root| folded == fold(root) || dir_id(root) == Some(id))
+        || canonical(&temp).starts_with(&folded)
+        || ancestor_ids(&temp).contains(&id)
+    {
+        return Err(escape("is a broad system root or the temp root"));
+    }
+    let euid = Uid::effective().as_raw();
+    if meta.uid() != euid || meta.mode() & 0o022 != 0 {
+        return Err(escape("is not owned by the current user or is group- or world-writable"));
+    }
+    // Every ancestor above the leaf must prevent another user from replacing the trusted pathname:
+    // either root-owned non-group/world-writable, sticky, or owned by the current user without g+w/o+w.
+    for anc in real.ancestors().skip(1) {
+        let anc_meta = fs::metadata(anc).map_err(|_| escape("ancestor does not resolve"))?;
+        let writable = anc_meta.mode() & 0o022 != 0;
+        let sticky = anc_meta.mode() & 0o1000 != 0;
+        let safe_owner = anc_meta.uid() == 0 || anc_meta.uid() == euid;
+        if (!safe_owner && !sticky) || (writable && !sticky) {
+            return Err(escape("has an unsafe writable or foreign ancestor directory"));
+        }
+    }
+    if real.parent().and_then(dir_id).is_none_or(|(dev, _)| dev != meta.dev()) {
+        return Err(escape("is a mount root"));
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(mounts) = fs::read_to_string("/proc/self/mountinfo") {
+        let target = real.to_string_lossy();
+        if mounts.lines().any(|line| line.split(' ').nth(4).is_some_and(|mp| mp == target.as_ref())) {
+            return Err(escape("is a mount point"));
+        }
+    }
+    let ambient = std::env::var_os("HOME").map(PathBuf::from);
+    let passwd = User::from_uid(Uid::effective())
+        .map_err(|_| escape("cannot resolve account home"))?
+        .map(|user| user.dir);
+    let implicit: Vec<PathBuf> = ambient.into_iter().chain(passwd).filter(|h| h.is_absolute()).collect();
+    for home in forbidden_homes.iter().copied().chain(implicit.iter().map(PathBuf::as_path)) {
+        let folded_home = canonical(home);
+        let tier = TIERS.iter().any(|t| {
+            folded.starts_with(folded_home.join(t)) || dir_id(&home.join(t)).is_some_and(|tier| ancestors.contains(&tier))
+        });
+        if folded_home.starts_with(&folded) || ancestor_ids(home).contains(&id) || tier {
+            return Err(escape("is a home, its ancestor or a manager tier"));
+        }
+    }
+    if let Some(managed) = managed_home {
+        let folded_managed = canonical(managed);
+        if folded.starts_with(&folded_managed)
+            || folded_managed.starts_with(&folded)
+            || dir_id(managed).is_some_and(|m| ancestors.contains(&m))
+            || ancestor_ids(managed).contains(&id)
+        {
+            return Err(escape("overlaps the managed home"));
+        }
+    }
+    Ok(real)
+}
+/// `HW-ENV-010` narrow Claude writer: `None` when `cwd` is already trusted, else the next
+/// `.claude.json` bytes setting only `projects[cwd].hasTrustDialogAccepted`; every other key,
+/// `hasCompletedOnboarding` included, is kept. A non-object document, `projects` or entry, a
+/// duplicate key at any depth, or an explicit `false` without `upgrade` refuses.
+fn claude_trust(existing: Option<&[u8]>, cwd: &str, upgrade: bool) -> Result<Option<Vec<u8>>, ProfileError> {
+    let mut doc = match existing {
+        None => json!({"hasCompletedOnboarding": true, "projects": {}}),
+        Some(bytes) => {
+            let doc = serde_json::from_slice(bytes).map_err(|_| ProfileError::Invalid("managed .claude.json is not JSON"))?;
+            json_unique_keys(bytes).map_err(|_| ProfileError::Invalid("managed .claude.json repeats a key"))?;
+            doc
+        }
+    };
+    let not_object = || ProfileError::Invalid("managed .claude.json projects entry is not an object");
+    let map = doc.as_object_mut().ok_or(ProfileError::Invalid("managed .claude.json is not an object"))?;
+    let projects = map.entry("projects").or_insert_with(|| json!({})).as_object_mut().ok_or_else(not_object)?;
+    if !upgrade
+        && let Some(target_id) = dir_id(Path::new(cwd))
+        && projects.iter().any(|(key, value)| {
+            value.get("hasTrustDialogAccepted") == Some(&Value::Bool(false)) && dir_id(Path::new(key)) == Some(target_id)
+        })
+    {
+        return Err(explicitly_untrusted());
+    }
+    let entry = projects.entry(cwd).or_insert_with(|| json!({})).as_object_mut().ok_or_else(not_object)?;
+    match entry.get("hasTrustDialogAccepted") {
+        Some(Value::Bool(true)) => return Ok(None),
+        Some(Value::Bool(false)) if !upgrade => return Err(explicitly_untrusted()),
+        _ => {}
+    }
+    entry.insert("hasTrustDialogAccepted".into(), Value::Bool(true));
+    // A manager-authored seed is CCJ-1; tool-owned state stays ordinary JSON.
+    let mut bytes = if existing.is_none() { json_ccj::canonical(&doc)? } else { serde_json::to_vec(&doc).map_err(WireError::from)? };
+    bytes.push(b'\n');
+    Ok(Some(bytes))
+}
+/// The trust store of `harness` in `managed_home` and, when `real` is not yet trusted, its next
+/// bytes; `None` for a harness without a store. An existing store readable or writable by group or
+/// others refuses even when it is already satisfied.
+type TrustPlan = Option<(PathBuf, Option<Vec<u8>>)>;
+fn trust_plan(harness: Harness, managed_home: &Path, real: &Path, upgrade: bool) -> Result<TrustPlan, ProfileError> {
+    let name = match harness {
+        Harness::ClaudeCode => ".claude.json",
+        Harness::CodexCli => "config.toml",
+        Harness::Antigravity | Harness::KimiCode => return Ok(None),
+    };
+    let config = managed_home.join(name);
+    reject_symlinks(&config)?;
+    let existing = match fs::symlink_metadata(&config) {
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+        Ok(meta) if meta.mode() & 0o077 != 0 => {
+            return Err(refusal(CoreError::PathEscapeRefused, "trust config has unsafe permissions"));
+        }
+        Ok(_) => Some(read_file(&config)?),
+    };
+    let cwd = real.to_str().ok_or_else(|| escape("is not UTF-8"))?;
+    let next = match harness {
+        Harness::ClaudeCode => claude_trust(existing.as_deref(), cwd, upgrade)?,
+        _ => {
+            let bytes = existing.as_deref().unwrap_or_default();
+            if !upgrade
+                && let Some(target_id) = dir_id(real)
+                && codex_untrusted_projects(bytes)?.iter().any(|key| dir_id(Path::new(key)) == Some(target_id))
+            {
+                return Err(explicitly_untrusted());
+            }
+            let (changed, next) = upsert_codex_project_trust(bytes, cwd, upgrade)?;
+            changed.then_some(next)
+        }
+    };
+    Ok(Some((config, next)))
+}
+fn trust_target(managed_home: &Path, workspace: &Path, forbidden_homes: &[&Path]) -> Result<PathBuf, ProfileError> {
+    let real = canonicalize_trusted_workspace(workspace, forbidden_homes, Some(managed_home))?;
+    reject_symlinks(managed_home)?;
+    if !managed_home.is_dir() {
+        return Err(ProfileError::Invalid("managed home"));
+    }
+    Ok(real)
+}
+/// `HW-ENV-010` read-only pre-flight: validates the workspace, lock path and that the managed
+/// harness config merges cleanly under `upgrade_untrusted`, writing nothing. Returns the canonical workspace.
+pub fn check_workspace_trust_plan(
+    harness: Harness,
+    managed_home: &Path,
+    workspace: &Path,
+    forbidden_homes: &[&Path],
+    upgrade_untrusted: bool,
+) -> Result<PathBuf, ProfileError> {
+    let real = trust_target(managed_home, workspace, forbidden_homes)?;
+    if matches!(harness, Harness::ClaudeCode | Harness::CodexCli) {
+        let lock = managed_home.join(".workspace-trust.lock");
+        reject_symlinks(&lock)?;
+        if lock.try_exists()? && !fs::symlink_metadata(&lock)?.is_file() {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+    }
+    trust_plan(harness, managed_home, &real, upgrade_untrusted)?;
+    Ok(real)
+}
+/// `HW-ENV-010`: [`pre_trust_workspace_with_policy`] upgrading an explicitly untrusted entry.
+pub fn pre_trust_workspace(
+    harness: Harness,
+    managed_home: &Path,
+    workspace: &Path,
+    forbidden_homes: &[&Path],
+) -> Result<WorkspaceTrustReport, ProfileError> {
+    pre_trust_workspace_with_policy(harness, managed_home, workspace, forbidden_homes, true)
+}
+/// `HW-ENV-010`: pre-trusts exactly one canonical workspace in the managed harness config
+/// (`claude_code` `.claude.json`, `codex_cli` `config.toml`) under an exclusive `0o600`
+/// `.workspace-trust.lock`, with an atomic `0o600` write that keeps every other key, table and
+/// project; a satisfied config is not rewritten. An explicitly untrusted entry is upgraded only
+/// when `upgrade_untrusted`. Harnesses without a trust store are validated and write nothing.
+pub fn pre_trust_workspace_with_policy(
+    harness: Harness,
+    managed_home: &Path,
+    workspace: &Path,
+    forbidden_homes: &[&Path],
+    upgrade_untrusted: bool,
+) -> Result<WorkspaceTrustReport, ProfileError> {
+    let real = trust_target(managed_home, workspace, forbidden_homes)?;
+    let _lock = match harness {
+        Harness::ClaudeCode | Harness::CodexCli => Some(trust_lock(managed_home)?),
+        Harness::Antigravity | Harness::KimiCode => None,
+    };
+    let plan = trust_plan(harness, managed_home, &real, upgrade_untrusted)?;
+    let written = match &plan {
+        Some((config, Some(next))) => atomic_write(config, next).map(|()| true)?,
+        _ => false,
+    };
+    Ok(WorkspaceTrustReport { workspace: real, harness: harness.canonical().into(), written, config_path: plan.map(|(config, _)| config) })
 }
 /// Legacy entrypoint: one context for every harness and no native home, so no ambient
 /// credential or seed source is read. Provisioning callers use

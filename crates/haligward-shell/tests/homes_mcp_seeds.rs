@@ -21,7 +21,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fs,
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -665,5 +665,448 @@ fn codex_inline_or_array_mcp_servers_refuse_append() -> Result {
     put(&f.home(Harness::CodexCli), "curator-mcp.config.toml", "[mcp_servers]\n")?;
     assert!(codex_only(&f)?.published);
     assert_eq!(native_mcp(&f, Harness::CodexCli)?, "[mcp_servers]\n[mcp_servers.alpha]\ncommand = \"run-alpha\"\nargs = [\"--stdio\"]\n");
+    Ok(())
+}
+
+// ---- HW-ENV-010 explicit path-scoped workspace pre-trust ----
+/// A private root holding the operator `home`, one managed home per harness under its manager tier,
+/// an approved workspace whose name carries a space and a quote, an unapproved sibling, a regular
+/// file, a leaf symlink to the workspace and an intermediate symlink to its parent.
+struct Ws {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    home: PathBuf,
+    ws: PathBuf,
+    sibling: PathBuf,
+}
+impl Ws {
+    fn new() -> Result<Self> {
+        let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+        let root = temp.path().to_owned();
+        let (home, ws, sibling) = (root.join("home"), root.join("work/app dir \"q\""), root.join("work/sibling"));
+        for dir in [root.join("work"), ws.clone(), sibling.clone()] {
+            fs::create_dir_all(&dir)?;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+        }
+        for h in CATALOG {
+            fs::create_dir_all(home.join(".haligward/environments/starter").join(h.canonical()))?;
+        }
+        fs::write(root.join("work/file.txt"), "x")?;
+        symlink(&ws, root.join("leaf-link"))?;
+        symlink(root.join("work"), root.join("mid-link"))?;
+        Ok(Self { _temp: temp, root, home, ws, sibling })
+    }
+    fn managed(&self, h: Harness) -> PathBuf {
+        self.home.join(".haligward/environments/starter").join(h.canonical())
+    }
+    fn trust(&self, h: Harness, workspace: &Path) -> std::result::Result<homes::WorkspaceTrustReport, ProfileError> {
+        homes::pre_trust_workspace(h, &self.managed(h), workspace, &[self.home.as_path()])
+    }
+    /// `pre_trust_workspace_with_policy` and the read-only plan with the same `upgrade` policy.
+    fn trust_policy(&self, h: Harness, upgrade: bool) -> std::result::Result<homes::WorkspaceTrustReport, ProfileError> {
+        homes::check_workspace_trust_plan(h, &self.managed(h), &self.ws, &[self.home.as_path()], upgrade)?;
+        homes::pre_trust_workspace_with_policy(h, &self.managed(h), &self.ws, &[self.home.as_path()], upgrade)
+    }
+    fn config(&self, h: Harness) -> PathBuf {
+        self.managed(h).join(if matches!(h, Harness::ClaudeCode) { ".claude.json" } else { "config.toml" })
+    }
+    /// Every refused workspace: broad roots, the home, its ancestor and manager tier, the managed
+    /// home, a missing path, a file, a relative path, `..`, and leaf and intermediate symlinks.
+    fn forbidden(&self, h: Harness) -> Vec<(&'static str, PathBuf)> {
+        vec![
+            ("root", PathBuf::from("/")),
+            ("home", self.home.clone()),
+            ("home ancestor", self.root.clone()),
+            ("manager tier", self.home.join(".haligward")),
+            ("managed home", self.managed(h)),
+            ("tmp", PathBuf::from("/tmp")),
+            ("var", PathBuf::from("/var")),
+            ("missing", self.root.join("work/missing")),
+            ("file", self.root.join("work/file.txt")),
+            ("relative", PathBuf::from("work/sibling")),
+            ("dotdot", self.ws.join("../sibling")),
+            ("leaf symlink", self.root.join("leaf-link")),
+            ("intermediate symlink", self.root.join("mid-link/sibling")),
+        ]
+    }
+}
+/// Writes `body` as a private `0o600` file, the mode the writers require of an existing config.
+fn private(path: &Path, body: impl AsRef<[u8]>) -> Result {
+    fs::write(path, body)?;
+    Ok(fs::set_permissions(path, fs::Permissions::from_mode(0o600))?)
+}
+fn codex_key(path: &Path) -> Result<String> {
+    Ok(format!("[projects.\"{}\"]", path.to_str().ok_or("utf8")?.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+// Claim (HW-ENV-010, claude_code): pre-trust creates a `0o600` `.claude.json` whose exact bytes trust
+// only the canonical workspace (the sibling stays absent), a second call writes nothing and keeps the bytes;
+// over an existing file it keeps tool-owned keys, other projects and other fields of the same entry;
+// on macOS the `/var` alias spelling resolves to the same canonical key. A corrupt or symlinked
+// `.claude.json` refuses and is left exactly as it was (nothing moved aside).
+#[test]
+fn workspace_pre_trust_claude_trusts_only_the_canonical_workspace() -> Result {
+    let f = Ws::new()?;
+    let h = Harness::ClaudeCode;
+    let seed = f.managed(h).join(".claude.json");
+    let report = f.trust(h, &f.ws)?;
+    assert_eq!(report, homes::WorkspaceTrustReport { workspace: f.ws.clone(), harness: "claude_code".into(), written: true, config_path: Some(seed.clone()) });
+    assert_eq!(mode(&seed)?, 0o600);
+    let ws = f.ws.to_str().ok_or("utf8")?;
+    let fresh = format!("{{\"hasCompletedOnboarding\":true,\"projects\":{{{}:{{\"hasTrustDialogAccepted\":true}}}}}}\n", serde_json::to_string(ws)?);
+    assert_eq!(fs::read_to_string(&seed)?, fresh);
+    let value: Value = serde_json::from_slice(&fs::read(&seed)?)?;
+    assert_eq!(value, json!({"hasCompletedOnboarding": true, "projects": {ws: {"hasTrustDialogAccepted": true}}}));
+    assert!(value.pointer("/projects").and_then(|p| p.get(f.sibling.to_str()?)).is_none());
+    let before = fs::read(&seed)?;
+    assert!(!f.trust(h, &f.ws)?.written);
+    assert_eq!(fs::read(&seed)?, before);
+    if let Some(alias) = ws.strip_prefix("/private/var/").filter(|_| cfg!(target_os = "macos")) {
+        let report = f.trust(h, &Path::new("/var").join(alias))?;
+        assert_eq!((report.workspace, report.written), (f.ws.clone(), false));
+    }
+
+    let existing = json!({"userID": "tool-owned", "hasCompletedOnboarding": true,
+        "projects": {"/other": {"allowedTools": ["x"]}, ws: {"history": [1], "hasTrustDialogAccepted": false}}});
+    private(&seed, serde_json::to_vec(&existing)?)?;
+    assert!(f.trust(h, &f.ws)?.written);
+    let merged: Value = serde_json::from_slice(&fs::read(&seed)?)?;
+    assert_eq!(merged, json!({"userID": "tool-owned", "hasCompletedOnboarding": true,
+        "projects": {"/other": {"allowedTools": ["x"]}, ws: {"history": [1], "hasTrustDialogAccepted": true}}}));
+
+    fs::write(&seed, "not json")?;
+    assert!(f.trust(h, &f.ws).is_err());
+    assert_eq!(fs::read_to_string(&seed)?, "not json");
+    assert!(!f.managed(h).join(".claude.json.corrupt").exists());
+    fs::remove_file(&seed)?;
+    let target = f.root.join("elsewhere.json");
+    fs::write(&target, "{}")?;
+    symlink(&target, &seed)?;
+    assert_eq!(code(&f.trust(h, &f.ws).err().ok_or("symlinked seed must refuse")?), "path_escape_refused");
+    assert_eq!(fs::read_to_string(&target)?, "{}");
+    Ok(())
+}
+
+// Claim (HW-ENV-010, codex_cli): pre-trust creates a `0o600` `config.toml` holding exactly one
+// `[projects."<canonical>"]` table (a path with a space and a quote is escaped), is idempotent
+// byte-for-byte, appends after unrelated keys, comments, `[tui]`, `[mcp_servers.*]` and other
+// projects without changing their bytes, upgrades `untrusted` in place (trailing comment kept) and
+// inserts the key into an existing table lacking it (positive controls for the refusals below).
+#[test]
+fn workspace_pre_trust_codex_upserts_one_table_byte_preserving() -> Result {
+    let f = Ws::new()?;
+    let h = Harness::CodexCli;
+    let config = f.managed(h).join("config.toml");
+    let key = codex_key(&f.ws)?;
+    let report = f.trust(h, &f.ws)?;
+    assert_eq!((report.written, report.config_path.as_deref()), (true, Some(config.as_path())));
+    assert_eq!(mode(&config)?, 0o600);
+    assert_eq!(fs::read_to_string(&config)?, format!("{key}\ntrust_level = \"trusted\"\n"));
+    assert!(!f.trust(h, &f.ws)?.written);
+    assert_eq!(fs::read_to_string(&config)?, format!("{key}\ntrust_level = \"trusted\"\n"));
+
+    let foreign = "# operator notes\nmodel = \"m1\"  # keep\n[tui]\ntheme = \"dark\"\n[mcp_servers.alpha]\ncommand = \"run-alpha\"\n[projects.\"/other\"]\ntrust_level = \"trusted\"\n";
+    let cases = [
+        (foreign.to_owned(), format!("{foreign}\n{key}\ntrust_level = \"trusted\"\n")),
+        ("model = \"m1\"".to_owned(), format!("model = \"m1\"\n\n{key}\ntrust_level = \"trusted\"\n")),
+        (format!("a = 1\n{key}\ntrust_level = \"untrusted\" # keep\nnote = 2\n[tui]\n"), format!("a = 1\n{key}\ntrust_level = \"trusted\" # keep\nnote = 2\n[tui]\n")),
+        (format!("a = 1\n{key}\nmodel = \"m\"\n[tui]\nx = 1\n"), format!("a = 1\n{key}\ntrust_level = \"trusted\"\nmodel = \"m\"\n[tui]\nx = 1\n")),
+        (key.clone(), format!("{key}\ntrust_level = \"trusted\"\n")),
+    ];
+    for (before, after) in cases {
+        fs::write(&config, &before)?;
+        assert!(f.trust(h, &f.ws)?.written, "{before}");
+        assert_eq!(fs::read_to_string(&config)?, after);
+        assert_eq!(mode(&config)?, 0o600);
+        assert!(!f.trust(h, &f.ws)?.written, "{after}");
+        assert_eq!(fs::read_to_string(&config)?, after);
+    }
+    Ok(())
+}
+
+// Claim (HW-ENV-010, codex_cli negatives): malformed TOML, a root inline or dotted `projects`, an
+// array `[[projects]]`, a duplicate entry header, a duplicate `trust_level`, an inline or dotted
+// entry for the workspace under `[projects]` and a symlinked `config.toml` each refuse and leave the
+// bytes untouched. Limit: the scanner certifies statement spans, it is not a full TOML parser.
+#[test]
+fn workspace_pre_trust_codex_refuses_uncertified_documents() -> Result {
+    let f = Ws::new()?;
+    let h = Harness::CodexCli;
+    let config = f.managed(h).join("config.toml");
+    let (key, ws) = (codex_key(&f.ws)?, f.ws.to_str().ok_or("utf8")?.replace('"', "\\\""));
+    let bodies = [
+        "[projects\n".to_owned(),
+        "model = \"unterminated\n".to_owned(),
+        "projects = {}\n".to_owned(),
+        "projects.\"/x\".trust_level = \"trusted\"\n".to_owned(),
+        "[[projects]]\nx = 1\n".to_owned(),
+        format!("{key}\ntrust_level = \"untrusted\"\n{key}\n"),
+        format!("{key}\ntrust_level = \"untrusted\"\ntrust_level = \"trusted\"\n"),
+        format!("[projects]\n\"{ws}\" = {{ trust_level = \"trusted\" }}\n"),
+        format!("[projects]\n\"{ws}\".trust_level = \"untrusted\"\n"),
+        format!("[projects.\"{ws}\".trust_level]\nvalue = \"trusted\"\n"),
+    ];
+    for body in bodies {
+        private(&config, &body)?;
+        assert!(f.trust(h, &f.ws).is_err(), "{body}");
+        assert_eq!(fs::read_to_string(&config)?, body);
+    }
+    fs::remove_file(&config)?;
+    let target = f.root.join("elsewhere.toml");
+    fs::write(&target, "model = \"m\"\n")?;
+    symlink(&target, &config)?;
+    assert_eq!(code(&f.trust(h, &f.ws).err().ok_or("symlinked config must refuse")?), "path_escape_refused");
+    assert_eq!(fs::read_to_string(&target)?, "model = \"m\"\n");
+    Ok(())
+}
+
+// Claim (HW-ENV-010 negatives): `/`, `$HOME`, an ancestor of `$HOME`, its `.haligward` tier, the
+// managed home, `/tmp`, `/var`, a missing path, a regular file, a relative path, `..`, and leaf and
+// intermediate symlinks to valid directories refuse `path_escape_refused` in both the validator and
+// the writers, and the pre-seeded Claude and Codex configs keep their bytes; the approved workspace
+// passes the same validator (positive control).
+#[test]
+fn workspace_pre_trust_refuses_forbidden_paths_without_writing() -> Result {
+    let f = Ws::new()?;
+    let homes = [f.home.as_path()];
+    for h in [Harness::ClaudeCode, Harness::CodexCli] {
+        let managed = f.managed(h);
+        assert_eq!(homes::canonicalize_trusted_workspace(&f.ws, &homes, Some(&managed))?, f.ws);
+        let (name, body) = if matches!(h, Harness::ClaudeCode) { (".claude.json", "{\"projects\":{}}\n") } else { ("config.toml", "model = \"m\"\n") };
+        private(&managed.join(name), body)?;
+        for (label, path) in f.forbidden(h) {
+            let refused = homes::canonicalize_trusted_workspace(&path, &homes, Some(&managed)).err().ok_or(label)?;
+            assert_eq!(code(&refused), "path_escape_refused", "{label}");
+            assert_eq!(code(&f.trust(h, &path).err().ok_or(label)?), "path_escape_refused", "{label}");
+            assert_eq!(fs::read_to_string(managed.join(name))?, body, "{label}");
+        }
+    }
+    Ok(())
+}
+
+// Claim (HW-ENV-010): antigravity and kimi_code have no trust store, so a valid workspace is
+// validated and reported with `written: false` and no config path while their homes stay empty;
+// `/`, `$HOME` and a leaf symlink still refuse, and so does a managed home reached through a link.
+#[test]
+fn workspace_pre_trust_other_harnesses_validate_and_write_nothing() -> Result {
+    let f = Ws::new()?;
+    for h in [Harness::Antigravity, Harness::KimiCode] {
+        let report = f.trust(h, &f.ws)?;
+        assert_eq!(report, homes::WorkspaceTrustReport { workspace: f.ws.clone(), harness: h.canonical().into(), written: false, config_path: None });
+        assert_eq!(fs::read_dir(f.managed(h))?.count(), 0);
+        for path in [PathBuf::from("/"), f.home.clone(), f.root.join("leaf-link")] {
+            assert_eq!(code(&f.trust(h, &path).err().ok_or("forbidden")?), "path_escape_refused", "{path:?}");
+        }
+        let link = f.root.join(format!("{}-home-link", h.canonical()));
+        symlink(f.managed(h), &link)?;
+        assert!(homes::pre_trust_workspace(h, &link, &f.ws, &[f.home.as_path()]).is_err());
+    }
+    Ok(())
+}
+
+fn refused(result: std::result::Result<PathBuf, ProfileError>, label: &str) -> Result {
+    assert_eq!(code(&result.err().ok_or(format!("{label} must refuse"))?), "path_escape_refused", "{label}");
+    Ok(())
+}
+// Claim (HW-ENV-010 structural negatives): a `0o777` or `0o775` workspace, `/var/tmp`, the temp root
+// and its parent, the `.archon`/`.curator` tiers and a path inside them, a mis-cased `/TMP/...`
+// spelling, the ambient `HOME` and the passwd home (even when the caller passes no forbidden
+// home), and on macOS the Data-volume firmlink spelling of `HOME` all refuse `path_escape_refused`.
+// Positive controls: the same directory at `0o755`, a plain directory inside the home and the
+// correctly cased `/tmp/...` spelling are admitted. Limit: bind mounts are not constructible here.
+#[test]
+fn workspace_pre_trust_refuses_unsafe_and_aliased_directories() -> Result {
+    let f = Ws::new()?;
+    let homes = [f.home.as_path()];
+    let check = |path: &Path| homes::canonicalize_trusted_workspace(path, &homes, None);
+    let open = f.root.join("work/open");
+    fs::create_dir(&open)?;
+    for (bits, label) in [(0o777, "world-writable"), (0o775, "group-writable")] {
+        fs::set_permissions(&open, fs::Permissions::from_mode(bits))?;
+        refused(check(&open), label)?;
+    }
+    fs::set_permissions(&open, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(check(&open)?, open);
+    let temp = fs::canonicalize(std::env::temp_dir())?;
+    for (label, path) in [("/var/tmp", PathBuf::from("/var/tmp")), ("$TMPDIR", temp.clone()), ("dirname($TMPDIR)", temp.parent().ok_or("parent")?.to_owned())] {
+        refused(check(&path), label)?;
+    }
+    for tier in [".archon", ".curator"] {
+        fs::create_dir_all(f.home.join(tier).join("inner"))?;
+        refused(check(&f.home.join(tier)), tier)?;
+        refused(check(&f.home.join(tier).join("inner")), tier)?;
+    }
+    fs::create_dir(f.home.join("project"))?;
+    fs::set_permissions(f.home.join("project"), fs::Permissions::from_mode(0o755))?;
+    assert_eq!(check(&f.home.join("project"))?, f.home.join("project"));
+    let under_tmp = tempfile::tempdir_in("/tmp")?;
+    let name = under_tmp.path().file_name().ok_or("name")?;
+    assert!(homes::canonicalize_trusted_workspace(&Path::new("/tmp").join(name), &[], None).is_ok());
+    refused(homes::canonicalize_trusted_workspace(&Path::new("/TMP").join(name), &[], None), "mis-cased /TMP")?;
+    let passwd = nix::unistd::User::from_uid(nix::unistd::Uid::effective())?.map(|user| user.dir);
+    for home in std::env::var_os("HOME").map(PathBuf::from).into_iter().chain(passwd).filter(|h| h.is_dir()) {
+        refused(homes::canonicalize_trusted_workspace(&home, &[], None), "implicit home")?;
+        let firmlink = Path::new("/System/Volumes/Data").join(home.strip_prefix("/")?);
+        if cfg!(target_os = "macos") && firmlink.is_dir() {
+            refused(homes::canonicalize_trusted_workspace(&firmlink, &[], None), "firmlinked home")?;
+        }
+    }
+    Ok(())
+}
+
+// Claim (HW-ENV-010): an existing `.claude.json` or `config.toml` readable or writable by group or
+// others (`0o644`, `0o666`) refuses `path_escape_refused` in the plan and the writer even when it
+// already trusts the workspace, keeping bytes and mode; at `0o600` the same file is a no-op.
+#[test]
+fn workspace_pre_trust_refuses_unsafe_config_permissions() -> Result {
+    let f = Ws::new()?;
+    for h in [Harness::ClaudeCode, Harness::CodexCli] {
+        assert!(f.trust(h, &f.ws)?.written);
+        let config = f.config(h);
+        let before = fs::read(&config)?;
+        for bits in [0o644, 0o666] {
+            fs::set_permissions(&config, fs::Permissions::from_mode(bits))?;
+            assert_eq!(code(&f.trust_policy(h, true).err().ok_or("unsafe config must refuse")?), "path_escape_refused");
+            assert_eq!(code(&f.trust(h, &f.ws).err().ok_or("unsafe config must refuse")?), "path_escape_refused");
+            assert_eq!((fs::read(&config)?, mode(&config)?), (before.clone(), bits));
+        }
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600))?;
+        assert!(!f.trust(h, &f.ws)?.written);
+        assert_eq!(mode(&f.managed(h).join(".workspace-trust.lock"))?, 0o600);
+        // A directory planted at `.workspace-trust.lock` must refuse at preflight before any write.
+        let lock = f.managed(h).join(".workspace-trust.lock");
+        fs::remove_file(&lock)?;
+        fs::create_dir(&lock)?;
+        assert_eq!(
+            code(&homes::check_workspace_trust_plan(h, &f.managed(h), &f.ws, &[f.home.as_path()], false).err().ok_or("lock dir must refuse")?),
+            "path_escape_refused"
+        );
+        fs::remove_dir(&lock)?;
+    }
+    // Non-sticky group-writable parent directory must refuse even when the leaf itself is 0o755.
+    let bad_parent = f.root.join("group-writable-parent");
+    let leaf = bad_parent.join("leaf");
+    fs::create_dir_all(&leaf)?;
+    fs::set_permissions(&leaf, fs::Permissions::from_mode(0o755))?;
+    fs::set_permissions(&bad_parent, fs::Permissions::from_mode(0o775))?;
+    assert_eq!(
+        code(&homes::canonicalize_trusted_workspace(&leaf, &[f.home.as_path()], Some(&f.managed(Harness::ClaudeCode))).err().ok_or("group-writable parent must refuse")?),
+        "path_escape_refused"
+    );
+    Ok(())
+}
+
+// Claim (HW-ENV-010, narrow Claude writer): only `projects[cwd].hasTrustDialogAccepted` changes, so
+// `hasCompletedOnboarding: false` and a float survive; a satisfied entry keeps bytes and inode; an
+// explicit `false` refuses without `upgrade` (plan and writer) and is upgraded with it; a non-object
+// document, `projects` or entry and a duplicate key at the root or nested refuse with bytes kept.
+#[test]
+fn workspace_pre_trust_claude_narrow_merge_and_refusals() -> Result {
+    let f = Ws::new()?;
+    let h = Harness::ClaudeCode;
+    let (seed, ws) = (f.config(h), f.ws.to_str().ok_or("utf8")?);
+    private(&seed, serde_json::to_vec(&json!({"hasCompletedOnboarding": false, "ratio": 1.5, "projects": {ws: {"hasTrustDialogAccepted": false}}}))?)?;
+    assert_eq!(code(&f.trust_policy(h, false).err().ok_or("explicit false must refuse")?), "path_escape_refused");
+    assert!(f.trust_policy(h, true)?.written);
+    let merged: Value = serde_json::from_slice(&fs::read(&seed)?)?;
+    assert_eq!(merged, json!({"hasCompletedOnboarding": false, "ratio": 1.5, "projects": {ws: {"hasTrustDialogAccepted": true}}}));
+    let (bytes, inode) = (fs::read(&seed)?, fs::metadata(&seed)?.ino());
+    assert!(!f.trust_policy(h, false)?.written);
+    assert_eq!((fs::read(&seed)?, fs::metadata(&seed)?.ino()), (bytes, inode));
+    let entry = "managed .claude.json projects entry is not an object";
+    let bad = [
+        ("[]".to_owned(), "managed .claude.json is not an object"),
+        ("{\"projects\":[]}".to_owned(), entry),
+        (serde_json::to_string(&json!({"projects": {ws: true}}))?, entry),
+        ("{\"a\":1,\"a\":2}".to_owned(), "managed .claude.json repeats a key"),
+        ("{\"projects\":{\"/o\":{\"k\":[{\"x\":1e3,\"x\":2}]}}}".to_owned(), "managed .claude.json repeats a key"),
+    ];
+    for (body, why) in bad {
+        private(&seed, &body)?;
+        assert_eq!(code(&f.trust(h, &f.ws).err().ok_or("must refuse")?), why, "{body}");
+        assert_eq!(fs::read_to_string(&seed)?, body);
+    }
+    Ok(())
+}
+
+// Claim (HW-ENV-010, codex_cli): a duplicate root key, table header or key in one table, an empty
+// value, a non-string or badly escaped `trust_level` refuse with bytes kept, while repeated
+// `[[array]]` elements are admitted (positive control). Every TOML string form decoding to
+// `trusted` is a no-op keeping bytes and inode; a decoded `untrusted` refuses without `upgrade`.
+#[test]
+fn workspace_pre_trust_codex_decodes_trust_and_refuses_duplicates() -> Result {
+    let f = Ws::new()?;
+    let h = Harness::CodexCli;
+    let (config, key) = (f.config(h), codex_key(&f.ws)?);
+    let (twice, string) = ("codex config defines a key or table twice", "codex trust_level is not a TOML string");
+    let refusals = [
+        ("model = \"a\"\nmodel = \"b\"\n".to_owned(), twice),
+        ("[tui]\nx = 1\n[tui]\n".to_owned(), twice),
+        ("[tui]\nx = 1\nx = 2\n".to_owned(), twice),
+        ("foo = \n".to_owned(), "unreadable TOML"),
+        ("foo = # nothing\n".to_owned(), "unreadable TOML"),
+        ("tui = { mode = 1, mode = 2 }\n".to_owned(), "unreadable TOML"),
+        ("tui = { mode = }\n".to_owned(), "unreadable TOML"),
+        (format!("{key}\ntrust_level = 1\n"), string),
+        (format!("{key}\ntrust_level = true\n"), string),
+        (format!("{key}\ntrust_level = [\"trusted\"]\n"), string),
+        (format!("{key}\ntrust_level = \"tr\\qusted\"\n"), string),
+    ];
+    for (body, why) in refusals {
+        private(&config, &body)?;
+        assert_eq!(code(&f.trust(h, &f.ws).err().ok_or("must refuse")?), why, "{body}");
+        assert_eq!(fs::read_to_string(&config)?, body);
+    }
+    private(&config, "[[arr]]\nname = \"a\"\n[[arr]]\nname = \"b\"\n")?;
+    assert!(f.trust(h, &f.ws)?.written);
+    for level in ["\"\"\"trusted\"\"\"", "\"\"\"\ntrusted\"\"\"", "'''trusted'''", "'trusted'", "\"tr\\u0075sted\""] {
+        let body = format!("{key}\ntrust_level = {level} # kept\n");
+        private(&config, &body)?;
+        let inode = fs::metadata(&config)?.ino();
+        assert!(!f.trust_policy(h, false)?.written, "{level}");
+        assert_eq!((fs::read_to_string(&config)?, fs::metadata(&config)?.ino()), (body, inode));
+    }
+    for level in ["\"untrusted\"", "'''untrusted'''", "\"\\u0075ntrusted\""] {
+        let body = format!("{key}\ntrust_level = {level}\n");
+        private(&config, &body)?;
+        assert_eq!(code(&f.trust_policy(h, false).err().ok_or("explicit untrusted must refuse")?), "path_escape_refused");
+        assert_eq!(fs::read_to_string(&config)?, body);
+        assert!(f.trust_policy(h, true)?.written);
+        assert_eq!(fs::read_to_string(&config)?, format!("{key}\ntrust_level = \"trusted\"\n"));
+    }
+    Ok(())
+}
+
+// Claim (HW-ENV-010): two threads pre-trusting workspaces A and B at once in the same managed home
+// both survive in `.claude.json` and `config.toml` (the exclusive `.workspace-trust.lock` serializes
+// the read-modify-write); a re-run of either writes nothing. Limit: a lost update is a race, so
+// every round starts from an absent config to widen the window.
+#[test]
+fn workspace_pre_trust_concurrent_writers_keep_both_workspaces() -> Result {
+    let f = Ws::new()?;
+    for h in [Harness::ClaudeCode, Harness::CodexCli] {
+        for _ in 0..16 {
+            let _ = fs::remove_file(f.config(h));
+            let barrier = std::sync::Barrier::new(2);
+            let results: Vec<std::result::Result<bool, String>> = std::thread::scope(|scope| {
+                let runs: Vec<_> = [&f.ws, &f.sibling]
+                    .map(|ws| {
+                        let barrier = &barrier;
+                        let f = &f;
+                        scope.spawn(move || {
+                            barrier.wait();
+                            f.trust(h, ws).map(|report| report.written).map_err(|e| e.to_string())
+                        })
+                    })
+                    .into_iter()
+                    .collect();
+                runs.into_iter().map(|run| run.join().unwrap_or_else(|_| Err("panic".into()))).collect()
+            });
+            assert_eq!(results, vec![Ok(true), Ok(true)], "{h:?}");
+            for ws in [&f.ws, &f.sibling] {
+                assert!(!f.trust(h, ws)?.written, "{h:?} lost {ws:?}");
+            }
+        }
+    }
     Ok(())
 }

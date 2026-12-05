@@ -183,7 +183,7 @@ pub(crate) fn reject_symlinks(path: &Path) -> Result<(), ProfileError> {
         Err(e) => Err(e.into()),
     }
 }
-fn open_regular(path: &Path, create: bool) -> Result<File, ProfileError> {
+pub(crate) fn open_regular(path: &Path, create: bool) -> Result<File, ProfileError> {
     use nix::{
         fcntl::{OFlag, openat},
         sys::stat::{Mode, fstat},
@@ -196,12 +196,23 @@ fn open_regular(path: &Path, create: bool) -> Result<File, ProfileError> {
     } else {
         OFlag::O_RDONLY
     };
-    let fd = Descriptor(openat(
-        Some(dir.0),
-        name,
-        flags | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
-        Mode::from_bits_truncate(0o600),
-    )?);
+    let mut attempts = 0u8;
+    let raw = loop {
+        match openat(
+            Some(dir.0),
+            name,
+            flags | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
+            Mode::from_bits_truncate(0o600),
+        ) {
+            // Darwin/APFS can return spurious ENOENT when two threads race O_CREAT|O_NOFOLLOW.
+            Err(nix::errno::Errno::ENOENT) if create && attempts < 4 => {
+                attempts += 1;
+                std::thread::yield_now();
+            }
+            other => break other?,
+        }
+    };
+    let fd = Descriptor(raw);
     let meta = fstat(fd.0)?;
     if meta.st_mode & nix::libc::S_IFMT != nix::libc::S_IFREG
         || meta.st_uid != nix::unistd::Uid::effective().as_raw()

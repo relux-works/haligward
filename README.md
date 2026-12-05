@@ -279,9 +279,31 @@ for live schema discovery, validation, and top-level, environment, or runtime
 configuration edits. Start with `haligward-configurator guide` (or
 `--json`); everyday read-only host discovery remains `haligward runtime guide`.
 
-Profile listing, environment status and resolution without `--repair` only read
-existing local state. They do not create the builtin `default` profile, acquire
-sources, run implicit vendor release probes or recover pending mutations.
+`haligward env resolve --profile <name> --harness <id> --workspace <dir>`,
+`haligward run <harness> --workspace <dir>` and `haligward up` (for a saved
+seat's working directory) pre-trust exactly one canonical directory in the
+managed harness config: `projects."<dir>".hasTrustDialogAccepted` in Claude
+Code's `.claude.json` and `[projects."<dir>"] trust_level = "trusted"` in
+Codex's `config.toml`. Writes are atomic `0o600` under an exclusive
+`.workspace-trust.lock` in the managed home, keep every other key, table and
+project (Claude's `hasCompletedOnboarding` included), and a re-run writes
+nothing; Antigravity and Kimi Code are only validated. `/`, broad system roots,
+the temp root and its ancestors, `$HOME` and the passwd home, their ancestors,
+the `.haligward`/`.archon`/`.curator` tiers, the managed home (also when reached
+through a firmlink or bind mount), mount roots, directories not owned by the
+current user or writable by group or others, missing or non-directory paths,
+`..` and symlinked paths refuse with `path_escape_refused`, and so does a trust
+config readable or writable by group or others. A config with duplicate keys or
+a non-object/non-string trust entry refuses. `env resolve` and `run` upgrade an
+explicitly untrusted entry; `up` refuses it and checks every seat before it
+writes any. `env resolve --workspace` reports `workspace_trust` (`workspace`,
+`written`, `config`, `dry_run`). With `--dry-run` the workspace is validated but
+nothing is written.
+
+Profile listing, environment status and resolution without `--workspace` or
+`--repair` only read existing local state. They do not create the builtin
+`default` profile, acquire sources, run implicit vendor release probes or
+recover pending mutations.
 Unobserved vendor releases remain `unknown`. Repair previews (`--repair --dry-run`)
 also leave state unchanged and report missing local inputs. Initialize or update
 profiles through an explicit mutating operation such as `profile use default`

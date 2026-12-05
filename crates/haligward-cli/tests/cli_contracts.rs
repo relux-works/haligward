@@ -1631,3 +1631,110 @@ fn range_mcp_check_and_resolve_format_usage_contracts() -> Result {
     assert!(help.contains("profile mcp <status|install|repair>") && help.contains("--env HARNESS"), "{help}");
     Ok(())
 }
+
+// ---- HW-ENV-010 workspace pre-trust through `run` and `up` ----
+/// A `0o755` workspace beside the fixture home, its canonical text and (on macOS) the `/var` alias
+/// spelling of the same directory, so callers prove the CLI forwards the canonical path.
+fn trust_workspace(f: &Fixture) -> Result<(PathBuf, String)> {
+    let ws = f.root.join("workspace");
+    fs::create_dir_all(&ws)?;
+    fs::set_permissions(&ws, fs::Permissions::from_mode(0o755))?;
+    let alias = ws.strip_prefix("/private").ok().filter(|_| cfg!(target_os = "macos")).map(|rest| Path::new("/").join(rest));
+    Ok((ws.clone(), utf8(&alias.unwrap_or(ws))?.to_owned()))
+}
+fn seat(f: &Fixture, spec: Value) -> Result {
+    let store = haligward_shell::launch::SeatStore::new(f.state().join("sanctuary"));
+    Ok(store.write_launch(&haligward_wire::providers_wire::LaunchSpec::parse(&serde_json::to_vec(&spec)?)?)?)
+}
+fn refusal(out: &Output) -> Result<(Option<i32>, Value)> {
+    Ok((out.status.code(), serde_json::from_slice::<Value>(&out.stderr)?.get("error").cloned().unwrap_or_default()))
+}
+
+// Claim (HW-ENV-010): a real `run codex --workspace <alias>` starts the child in the canonical
+// directory (`pwd -P` equals it) and leaves exactly one trusted `[projects."<canonical>"]` table
+// in the managed `config.toml` (`0o600`, with a `0o600` trust lock); `env resolve --workspace`
+// then reports `workspace_trust` as a satisfied no-op, and refuses (exit 4) a directory that is the
+// ambient `HOME` while `--home` differs, which it admits once `HOME` is the fixture home.
+#[test]
+fn run_workspace_enters_and_pre_trusts_the_canonical_directory() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.providers()?;
+    f.install()?;
+    let (ws, spelled) = trust_workspace(&f)?;
+    script(&f.root.join("child"), "#!/bin/sh\npwd -P > \"$CHILD_LOG\"\n")?;
+    f.ok(&["run", "codex", "--profile", "starter", "--workspace", &spelled])?;
+    assert_eq!(fs::read_to_string(f.root.join("child-log"))?, format!("{}\n", ws.display()));
+    let home = f.state().join("environments/starter/codex_cli");
+    let config = home.join("config.toml");
+    assert_eq!(fs::read_to_string(&config)?, format!("[projects.\"{}\"]\ntrust_level = \"trusted\"\n", utf8(&ws)?));
+    for path in [&config, &home.join(".workspace-trust.lock")] {
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
+    }
+    let reply = f.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--workspace", &spelled])?;
+    let trust = json!({"workspace": ws, "written": false, "config": config, "dry_run": false});
+    assert_eq!((reply.get("trusted_workspace"), reply.get("workspace_trust")), (Some(&json!(ws)), Some(&trust)));
+    // An ambient `HOME` other than `--home` is never trusted; the same directory is admitted otherwise.
+    let ambient = f.root.join("ambient");
+    fs::create_dir(&ambient)?;
+    fs::set_permissions(&ambient, fs::Permissions::from_mode(0o755))?;
+    let args = ["--dry-run", "env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--workspace", utf8(&ambient)?];
+    f.ok(&args)?;
+    let (code, error) = refusal(&f.command().env("HOME", &ambient).args(args).output()?)?;
+    assert_eq!((code, error.get("code")), (Some(4), Some(&json!("path_escape_refused"))));
+    Ok(())
+}
+
+// Claim (HW-ENV-010): `up` checks every seat before it trusts any. A second seat with `cwd: "/"`
+// (exit 4, `path_escape_refused`, the seat named in the detail) leaves the first seat's
+// `.claude.json` byte-identical and calls no provider; a seat with `cwd: "/"` and no environment
+// refuses too; a seat whose Codex entry is explicitly `untrusted` refuses with its config intact,
+// though `env resolve --workspace` may upgrade it (positive control). `--dry-run up` forwards the
+// canonical `cwd` and writes nothing; a real `up` then trusts it and keeps `hasCompletedOnboarding`.
+#[test]
+fn up_checks_every_seat_before_trusting_any() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["claude_code", "codex_cli"])?;
+    f.providers()?;
+    f.install()?;
+    let (ws, spelled) = trust_workspace(&f)?;
+    let spec = |name: &str, harness: &str, environment: Option<&str>, cwd: &str| {
+        seat(&f, json!({"version":"launch-spec/v1","seat":name,"harness":harness,"environment":environment,"cwd":cwd}))
+    };
+    spec("alpha", "claude_code", Some("starter"), &spelled)?;
+    spec("beta", "claude_code", Some("starter"), "/")?;
+    spec("gamma", "claude_code", None, "/")?;
+    let claude = f.state().join("environments/starter/claude_code/.claude.json");
+    let before = fs::read(&claude)?;
+    let session_log = f.root.join("provider-log/session-up");
+    let (code, error) = refusal(&f.run(&["up", "--all"])?)?;
+    assert_eq!((code, error.get("code")), (Some(4), Some(&json!("path_escape_refused"))));
+    assert!(error.get("detail").and_then(Value::as_str).is_some_and(|d| d.starts_with("seat beta:")), "{error}");
+    assert_eq!(fs::read(&claude)?, before);
+    assert!(!session_log.exists());
+    let (code, error) = refusal(&f.run(&["up", "gamma"])?)?;
+    assert_eq!((code, error.get("code")), (Some(4), Some(&json!("path_escape_refused"))));
+
+    f.ok(&["--dry-run", "up", "alpha"])?;
+    let input: Value = serde_json::from_slice(&fs::read(&session_log)?)?;
+    assert_eq!(input.pointer("/launch_specs/0/cwd"), Some(&json!(ws)));
+    assert_eq!(fs::read(&claude)?, before);
+    f.ok(&["up", "alpha"])?;
+    let trusted: Value = serde_json::from_slice(&fs::read(&claude)?)?;
+    let onboarding = serde_json::from_slice::<Value>(&before)?.get("hasCompletedOnboarding").cloned();
+    assert_eq!(trusted.get("hasCompletedOnboarding").cloned(), onboarding);
+    assert_eq!(trusted.pointer("/projects").and_then(|p| p.get(utf8(&ws).ok()?)), Some(&json!({"hasTrustDialogAccepted": true})));
+
+    let codex = f.state().join("environments/starter/codex_cli/config.toml");
+    let untrusted = format!("[projects.\"{}\"]\ntrust_level = \"untrusted\"\n", utf8(&ws)?);
+    fs::write(&codex, &untrusted)?;
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o600))?;
+    spec("delta", "codex_cli", Some("starter"), &spelled)?;
+    let (code, error) = refusal(&f.run(&["up", "delta"])?)?;
+    assert_eq!((code, error.get("code")), (Some(4), Some(&json!("path_escape_refused"))));
+    assert_eq!(fs::read_to_string(&codex)?, untrusted);
+    let reply = f.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--workspace", &spelled])?;
+    assert_eq!(reply.pointer("/workspace_trust/written"), Some(&json!(true)));
+    assert_eq!(fs::read_to_string(&codex)?, untrusted.replace("\"untrusted\"", "\"trusted\""));
+    Ok(())
+}

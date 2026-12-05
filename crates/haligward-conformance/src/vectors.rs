@@ -16,6 +16,53 @@ pub struct Suite {
     pub description: String,
     pub requirements: Vec<String>,
     pub vectors: Vec<Vector>,
+    /// `HW-ENV-010` workspace pre-trust vectors (`dir053-parity.json` only). They need a real
+    /// filesystem fixture, so `conf015` replays them against the shell writer, not `replay_case`.
+    #[serde(default)]
+    pub workspace_pre_trust: Vec<WorkspacePreTrustVector>,
+}
+
+/// One `HW-ENV-010` pre-trust vector. Strings carry the fixture tokens `$WS`, `$SIBLING`, `$HOME`,
+/// `$ROOT`, `$FILE`, `$LEAF` and `$MID`, which the replay replaces with real paths.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspacePreTrustVector {
+    pub id: String,
+    pub refs: Vec<String>,
+    /// Canonical harness id (`claude_code`, `codex_cli`, ...).
+    pub harness: String,
+    pub workspace: String,
+    /// The managed trust config before the call (written `0o600`); `null` leaves it absent.
+    pub initial: Option<String>,
+    pub expect: PreTrustExpect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum PreTrustVerdict {
+    Admit,
+    Refuse,
+}
+
+/// The claims of one pre-trust vector; an absent claim asserts nothing.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreTrustExpect {
+    pub verdict: PreTrustVerdict,
+    /// Admission: whether the config was written (`false` also pins its bytes and inode).
+    #[serde(default)]
+    pub written: Option<bool>,
+    /// Admission: the exact config bytes afterwards.
+    #[serde(default)]
+    pub config: Option<String>,
+    /// Admission: the config afterwards, compared as JSON.
+    #[serde(default)]
+    pub config_json: Option<Value>,
+    /// Admission: paths the decoded config must not trust.
+    #[serde(default)]
+    pub untrusted: Vec<String>,
+    /// Refusal: the stable error code.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

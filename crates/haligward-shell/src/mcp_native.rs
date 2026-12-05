@@ -6,7 +6,7 @@
 use crate::{
     ShellError,
     homes::harness_env_spec,
-    profiles::{ProfileError, atomic_write, private_dir, read_file, reject_symlinks},
+    profiles::{ProfileError, atomic_write, private_dir, read_file, refusal, reject_symlinks},
 };
 use haligward_core::{CoreError, Harness};
 use haligward_wire::{
@@ -323,6 +323,10 @@ pub(crate) fn toml_statements(t: &[u8]) -> Result<Vec<Stmt>, ProfileError> {
                 }
                 let value = ws(t, next + 1, false);
                 i = scan(t, value, b"\n#")?;
+                // `key =` with nothing (or only a comment) after it is not TOML.
+                if t.get(value..i).is_none_or(|v| v.iter().all(|c| *c == b'\r')) {
+                    return Err(bad());
+                }
                 Kind::KeyValue(path, value)
             }
         };
@@ -466,6 +470,258 @@ pub(crate) fn codex_native_store(config: Option<&[u8]>) -> Result<&'static str, 
     }
     Ok("file")
 }
+/// Decodes the TOML string spanning exactly `t[start..end]` (basic, literal or either multi-line
+/// form, with the basic escapes); any other value, escape or bare control character refuses.
+fn toml_string_value(t: &[u8], start: usize, end: usize) -> Result<String, ProfileError> {
+    let q = *t.get(start).ok_or_else(bad)?;
+    if !matches!(q, b'"' | b'\'') || skip_string(t, start)? != end {
+        return Err(bad());
+    }
+    let n = if t.get(start..start + 3) == Some(&[q, q, q][..]) { 3 } else { 1 };
+    let raw = std::str::from_utf8(t.get(start + n..end.saturating_sub(n)).ok_or_else(bad)?).map_err(|_| bad())?;
+    let raw = if n == 3 { raw.strip_prefix("\r\n").or_else(|| raw.strip_prefix('\n')).unwrap_or(raw) } else { raw };
+    if raw.chars().any(|c| c.is_control() && c != '\t' && !(n == 3 && matches!(c, '\n' | '\r'))) {
+        return Err(bad());
+    }
+    if q == b'\'' {
+        return Ok(raw.to_owned());
+    }
+    let (mut out, mut chars) = (String::new(), raw.chars().peekable());
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next().ok_or_else(bad)? {
+            e @ ('"' | '\\') => out.push(e),
+            'b' => out.push('\u{8}'),
+            't' => out.push('\t'),
+            'n' => out.push('\n'),
+            'f' => out.push('\u{c}'),
+            'r' => out.push('\r'),
+            e @ ('u' | 'U') => {
+                let len = if e == 'u' { 4 } else { 8 };
+                let hex: String = chars.by_ref().take(len).collect();
+                let code = u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == len && hex.chars().all(|h| h.is_ascii_hexdigit()));
+                out.push(code.and_then(char::from_u32).ok_or_else(bad)?);
+            }
+            // A multi-line line-ending backslash trims the whitespace through the next content.
+            w if n == 3 && w.is_ascii_whitespace() => {
+                let mut newline = w == '\n';
+                while let Some(w) = chars.next_if(char::is_ascii_whitespace) {
+                    newline |= w == '\n';
+                }
+                if !newline {
+                    return Err(bad());
+                }
+            }
+            _ => return Err(bad()),
+        }
+    }
+    Ok(out)
+}
+/// Validates inline tables (`{ k = v, ... }`) and arrays (`[ ... ]`) inside a TOML value span:
+/// rejects empty member values and duplicate keys within any inline table.
+fn validate_toml_value(t: &[u8], start: usize, end: usize) -> Result<(), ProfileError> {
+    let i = ws(t, start, true);
+    if i >= end {
+        return Err(bad());
+    }
+    match t.get(i) {
+        Some(b'{') => {
+            let mut j = ws(t, i + 1, true);
+            let mut seen = BTreeSet::<Vec<String>>::new();
+            while j < end && t.get(j) != Some(&b'}') {
+                let (path, next) = key_path(t, j)?;
+                if next >= end || t.get(next) != Some(&b'=') || !seen.insert(path) {
+                    return Err(bad());
+                }
+                let val_start = ws(t, next + 1, true);
+                let val_end = scan(t, val_start, b",}")?;
+                if val_end > end {
+                    return Err(bad());
+                }
+                let trimmed = val_end - t.get(val_start..val_end).ok_or_else(bad)?.iter().rev().take_while(|c| b" \t\r\n".contains(c)).count();
+                validate_toml_value(t, val_start, trimmed)?;
+                j = ws(t, val_end, true);
+                if t.get(j) == Some(&b',') {
+                    j = ws(t, j + 1, true);
+                } else if t.get(j) != Some(&b'}') {
+                    return Err(bad());
+                }
+            }
+            if t.get(j) != Some(&b'}') {
+                return Err(bad());
+            }
+            Ok(())
+        }
+        Some(b'[') => {
+            let mut j = ws(t, i + 1, true);
+            while j < end && t.get(j) != Some(&b']') {
+                if t.get(j) == Some(&b'#') {
+                    j = ws(t, scan(t, j, b"\n")?, true);
+                    continue;
+                }
+                let elem_end = scan(t, j, b",]")?;
+                if elem_end > end {
+                    return Err(bad());
+                }
+                let trimmed = elem_end - t.get(j..elem_end).ok_or_else(bad)?.iter().rev().take_while(|c| b" \t\r\n".contains(c)).count();
+                if trimmed > j {
+                    validate_toml_value(t, j, trimmed)?;
+                }
+                j = ws(t, elem_end, true);
+                if t.get(j) == Some(&b',') {
+                    j = ws(t, j + 1, true);
+                } else if t.get(j) != Some(&b']') {
+                    return Err(bad());
+                }
+            }
+            if t.get(j) != Some(&b']') {
+                return Err(bad());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+/// Refuses a key or table header defined twice in one table (including inside inline tables) or an
+/// inline table with an empty value; each `[[array]]` element opens a fresh scope below its path.
+fn toml_unique_keys(t: &[u8]) -> Result<(), ProfileError> {
+    let (mut seen, mut scope) = (BTreeSet::<Vec<String>>::new(), Vec::new());
+    for stmt in toml_statements(t)? {
+        let fresh = match stmt.kind {
+            Kind::Table(path) if t.get(ws(t, stmt.start, false)..).is_some_and(|rest| rest.starts_with(b"[[")) => {
+                seen.retain(|p| !(p.len() > path.len() && p.starts_with(&path)));
+                scope = path;
+                true
+            }
+            Kind::Table(path) => {
+                scope = path;
+                seen.insert(scope.clone())
+            }
+            Kind::KeyValue(path, value) => {
+                let end = scan(t, value, b"\n#")?;
+                let trimmed = end - t.get(value..end).ok_or_else(bad)?.iter().rev().take_while(|c| b" \t\r".contains(c)).count();
+                validate_toml_value(t, value, trimmed)?;
+                seen.insert([scope.as_slice(), path.as_slice()].concat())
+            }
+            Kind::Blank => true,
+        };
+        if !fresh {
+            return Err(ProfileError::Invalid("codex config defines a key or table twice"));
+        }
+    }
+    Ok(())
+}
+/// All `[projects."<path>"]` keys whose `trust_level` decodes to `"untrusted"`.
+pub(crate) fn codex_untrusted_projects(t: &[u8]) -> Result<Vec<String>, ProfileError> {
+    let mut out = Vec::new();
+    let mut table: Option<Vec<String>> = None;
+    for stmt in toml_statements(t)? {
+        match stmt.kind {
+            Kind::Table(path) => table = Some(path),
+            Kind::KeyValue(path, value) => {
+                if let Some(scope) = table.as_deref()
+                    && scope.len() == 2
+                    && first(scope) == Some("projects")
+                    && path.as_slice() == ["trust_level"]
+                    && let Some(project) = scope.get(1)
+                {
+                    let end = scan(t, value, b"\n#")?;
+                    let end = end - t.get(value..end).ok_or_else(bad)?.iter().rev().take_while(|c| b" \t\r".contains(c)).count();
+                    if let Ok(decoded) = toml_string_value(t, value, end)
+                        && decoded == "untrusted"
+                    {
+                        out.push(project.clone());
+                    }
+                }
+            }
+            Kind::Blank => {}
+        }
+    }
+    Ok(out)
+}
+/// `HW-ENV-010`: an entry the operator explicitly marked untrusted is only upgraded on request.
+pub(crate) fn explicitly_untrusted() -> ProfileError {
+    refusal(CoreError::PathEscapeRefused, "workspace is explicitly untrusted in the managed config")
+}
+/// `HW-ENV-010`: the end of the single `[projects."<cwd>"]` header and its `trust_level` value span
+/// with the decoded string. Any other carrier of the entry — a root `projects` key, an inline or
+/// dotted entry under `[projects]`, `[[projects...]]`, a duplicate header or key anywhere, a
+/// non-string `trust_level` — has no certified table span and refuses.
+type TrustSite = (Option<usize>, Option<(usize, usize, String)>);
+fn codex_trust_site(t: &[u8], cwd: &str) -> Result<TrustSite, ProfileError> {
+    let sealed = || ProfileError::Invalid("codex project trust entry has no certified table span");
+    let entry = |path: &[String]| path.len() == 2 && first(path) == Some("projects") && path.get(1).is_some_and(|k| k == cwd);
+    toml_unique_keys(t)?;
+    let (mut header, mut level, mut table) = (None, None, None::<Vec<String>>);
+    for stmt in toml_statements(t)? {
+        match stmt.kind {
+            Kind::Table(path) => {
+                let array = t.get(ws(t, stmt.start, false)..).is_some_and(|rest| rest.starts_with(b"[["));
+                let sub_trust = path.len() >= 3
+                    && first(&path) == Some("projects")
+                    && path.get(1).is_some_and(|k| k == cwd)
+                    && path.get(2).is_some_and(|k| k == "trust_level");
+                if first(&path) == Some("projects") && array
+                    || sub_trust
+                    || entry(path.as_slice()) && header.replace(stmt.end).is_some()
+                {
+                    return Err(sealed());
+                }
+                table = Some(path);
+            }
+            Kind::KeyValue(path, value) => match table.as_deref() {
+                None if first(&path) == Some("projects") => return Err(sealed()),
+                Some(scope) if scope.len() == 1 && first(scope) == Some("projects") && first(&path) == Some(cwd) => return Err(sealed()),
+                Some(scope) if entry(scope) && first(&path) == Some("trust_level") => {
+                    if path.len() != 1 || level.is_some() {
+                        return Err(sealed());
+                    }
+                    let end = scan(t, value, b"\n#")?;
+                    let end = end - t.get(value..end).ok_or_else(bad)?.iter().rev().take_while(|c| b" \t\r".contains(c)).count();
+                    let decoded = toml_string_value(t, value, end).map_err(|_| ProfileError::Invalid("codex trust_level is not a TOML string"))?;
+                    level = Some((value, end, decoded));
+                }
+                _ => {}
+            },
+            Kind::Blank => {}
+        }
+    }
+    Ok((header, level))
+}
+/// `HW-ENV-010`: trusts exactly `cwd` in a Codex `config.toml`, keeping every other byte: an
+/// existing `trust_level` value is replaced in place (an explicit `"untrusted"` only when
+/// `upgrade_untrusted`), a header lacking it gains the key, and an absent entry is appended. A
+/// decoded `"trusted"` returns the input unchanged. Returns `(changed, bytes)`; the output is
+/// re-scanned before use.
+pub(crate) fn upsert_codex_project_trust(doc: &[u8], cwd: &str, upgrade_untrusted: bool) -> Result<(bool, Vec<u8>), ProfileError> {
+    let splice = |at: usize, end: usize, text: &str| -> Result<Vec<u8>, ProfileError> {
+        Ok([doc.get(..at).ok_or_else(bad)?, text.as_bytes(), doc.get(end..).ok_or_else(bad)?].concat())
+    };
+    let next = match codex_trust_site(doc, cwd)? {
+        (_, Some((_, _, level))) if level == "trusted" => return Ok((false, doc.to_vec())),
+        (_, Some((_, _, level))) if level == "untrusted" && !upgrade_untrusted => return Err(explicitly_untrusted()),
+        (_, Some((start, end, _))) => splice(start, end, "\"trusted\"")?,
+        (Some(at), None) => {
+            let lf = if doc.get(..at).is_some_and(|head| head.ends_with(b"\n")) { "" } else { "\n" };
+            splice(at, at, &format!("{lf}trust_level = \"trusted\"\n"))?
+        }
+        (None, None) => {
+            let mut out = doc.to_vec();
+            // One blank line separates the appended table from a non-empty document.
+            let gap = if out.is_empty() || out.ends_with(b"\n\n") { 0 } else if out.ends_with(b"\n") { 1 } else { 2 };
+            out.extend(std::iter::repeat_n(b'\n', gap));
+            out.extend_from_slice(format!("[projects.{}]\ntrust_level = \"trusted\"\n", toml_string(cwd)).as_bytes());
+            out
+        }
+    };
+    match codex_trust_site(&next, cwd)? {
+        (Some(_), Some((_, _, level))) if level == "trusted" => Ok((true, next)),
+        _ => Err(ProfileError::Invalid("codex project trust did not certify")),
+    }
+}
 
 // ---- JSON member scanner over already-validated documents. ----
 struct Member {
@@ -539,6 +795,36 @@ fn json_object(b: &[u8], i: usize) -> Result<(Vec<Member>, usize), ProfileError>
             _ => return Err(unreadable()),
         }
     }
+}
+/// Refuses a JSON document holding a duplicate object key at any depth; values (floats included)
+/// are only delimited, so the bytes must already parse.
+pub(crate) fn json_unique_keys(b: &[u8]) -> Result<(), ProfileError> {
+    fn value(b: &[u8], i: usize) -> Result<usize, ProfileError> {
+        let i = jws(b, i);
+        match b.get(i) {
+            Some(b'{') => {
+                let (members, close) = json_object(b, i)?;
+                members.iter().try_for_each(|m| value(b, m.value.0).map(drop))?;
+                Ok(close + 1)
+            }
+            Some(b'[') => {
+                let mut j = jws(b, i + 1);
+                if b.get(j) == Some(&b']') {
+                    return Ok(j + 1);
+                }
+                loop {
+                    j = jws(b, value(b, j)?);
+                    match b.get(j) {
+                        Some(b',') => j += 1,
+                        Some(b']') => return Ok(j + 1),
+                        _ => return Err(unreadable()),
+                    }
+                }
+            }
+            _ => json_value_end(b, i),
+        }
+    }
+    if jws(b, value(b, 0)?) == b.len() { Ok(()) } else { Err(unreadable()) }
 }
 fn json_entries(b: &[u8]) -> Result<BTreeMap<String, Option<Vec<u8>>>, ProfileError> {
     json_ccj::validate(b)?;
