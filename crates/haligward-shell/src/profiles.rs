@@ -1,17 +1,23 @@
 //! Profile closure resolution, content-addressed storage and journaled publication.
 #![forbid(unsafe_code)]
-use crate::{ShellError, config_store::ConfigStore, gitops, homes, providers::ProviderRunner};
-use haligward_core::{self as core, CoreError, ObservationKind, Posture, PublicationPhase, SkillRuntimeMode};
+use crate::{
+    ShellError,
+    config_store::ConfigStore,
+    gitops, homes,
+    mcp_native::{self, McpBatch, McpBatchReport, McpPolicy, McpRow, McpServerSpec},
+    providers::ProviderRunner,
+};
+use haligward_core::{self as core, CoreError, Harness, ObservationKind, Posture, PublicationPhase, SkillRuntimeMode};
 use haligward_wire::{
     WireError,
     config::MachineConfig,
     context::{
-        self, ContextLock, ContextManifest, FileSelection, LockMember, Precedence,
-        QuickValidateExit, SkillFile, SkillFilter,
+        self, ContextLock, ContextManifest, ContextPackage, FileSelection, LockMember, Precedence,
+        QuickValidateExit, SkillFile, SkillFilter, TransitiveSystemPolicy,
     },
-    ident::{ProfileId, RepoRelPath, SourceId},
+    ident::{HarnessExt, ProfileId, RepoRelPath, SourceId},
     json_ccj::{self, sha256_hex, tree_hash},
-    providers_wire::{RuntimeCapabilities, RuntimeInterpreter, SkillMode, SkillRuntimeExecRequest, SkillRuntimeExecResponse},
+    providers_wire::{HomePlanRequest, RuntimeCapabilities, RuntimeInterpreter, SkillMode, SkillRuntimeExecRequest, SkillRuntimeExecResponse},
     skill::{CommandDiag, CompiledDriver, ManifestSource, SkillCapabilities, SkillCommandKind, SkillInstallMode},
     skill::{SkillInterpreter, SkillRequirement, SkillRuntimeSpec},
     sshsig::{PublicKey, parse_public_key},
@@ -44,7 +50,7 @@ pub enum ProfileError {
     Shell(Box<ShellError>),
 }
 /// A core refusal carrying the detail of the one site that refused it.
-fn refusal(error: CoreError, detail: impl Into<String>) -> ProfileError {
+pub(crate) fn refusal(error: CoreError, detail: impl Into<String>) -> ProfileError {
     ProfileError::Shell(Box::new(ShellError::from(error).with_detail(detail)))
 }
 fn shell(error: ShellError) -> ProfileError {
@@ -252,6 +258,21 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ProfileError
 pub(crate) fn durable_rename(source: &Path, target: &Path) -> Result<(), ProfileError> {
     reject_symlinks(source)?;
     reject_symlinks(target)?;
+    rename_at(source, target)
+}
+/// A credential passthrough link moves as itself: `renameat` never follows the final component
+/// and [`directory`] refuses links in every parent.
+fn rename_entry(source: &Path, target: &Path, link: bool) -> Result<(), ProfileError> {
+    if link { rename_at(source, target) } else { durable_rename(source, target) }
+}
+/// Presence without following a final link (a dangling passthrough link is present).
+fn present(path: &Path, link: bool) -> Result<bool, ProfileError> {
+    if link {
+        return Ok(fs::symlink_metadata(path).is_ok());
+    }
+    Ok(path.try_exists()?)
+}
+fn rename_at(source: &Path, target: &Path) -> Result<(), ProfileError> {
     let from = directory(
         source
             .parent()
@@ -287,6 +308,9 @@ pub struct InstallRequest {
     pub source: String,
     /// Local repositories require the configured signing authority for this identity.
     pub source_id: String,
+    /// `refs/tags/*`, `refs/heads/*`, a full object id, or `range:<semver>`/`range:latest`
+    /// (`gitops::RANGE_PREFIX`), re-resolved on every sync. Ignored by an unsigned permissive
+    /// local path install, which pins `state_sha256` instead.
     pub ref_spec: String,
     pub directory: String,
     pub config: MachineConfig,
@@ -300,6 +324,17 @@ pub struct InstallReport {
     pub emitted_order: Vec<String>,
     /// Declared skill commands, reported and never installed (`HW-SKILL-002`).
     pub skill_commands: Vec<CommandDiag>,
+    /// `context_system_module_dropped` diagnostics under `transitive_system_modules: drop`.
+    pub warnings: Vec<String>,
+    /// Built-in native MCP rows of the admitted stdio `requires.mcp` servers (`HW-PARITY-005`).
+    pub mcp: Vec<McpRow>,
+}
+/// `profile mcp` actions over an installed profile's locked `mcp` members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpAction {
+    Status,
+    Install,
+    Repair,
 }
 /// `haligward skill exec` inputs. None of them carries authority (`HW-CORE-011`): the script,
 /// its digest, interpreter and capabilities all come from the installed lock's pinned commit.
@@ -371,6 +406,9 @@ pub struct ProfileManager {
     pub home: PathBuf,
     /// Source of the opt-in `providers.skill_runtime` decision; without one every skill is inert.
     pub store: Option<ConfigStore>,
+    /// Operator home holding the native harness directories (credential passthrough and seed
+    /// sources); defaults to the parent of `home`, so a temporary manager never reads `$HOME`.
+    pub native_home: Option<PathBuf>,
 }
 struct Member {
     lock: LockMember,
@@ -386,6 +424,9 @@ struct Closure<'a> {
     active: BTreeSet<String>,
     edges: u32,
     weights: Value,
+    /// Explicit `requires.contexts.<name>.weight` per member key, with its requirer; the raw value
+    /// is range-checked by `weigh`.
+    edge_weights: BTreeMap<String, Vec<(String, Value)>>,
     diags: Vec<CommandDiag>,
 }
 fn value_string<'a>(v: &'a Value, key: &str, context: &str) -> Result<&'a str, ProfileError> {
@@ -550,15 +591,14 @@ fn trust(
 ) -> Result<(Posture, bool, bool, Vec<PublicKey>), ProfileError> {
     let raw = config.raw();
     let posture = config_posture(config)?;
-    let allowed = raw
-        .get("allowed_sources")
-        .and_then(Value::as_array)
-        .is_some_and(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .any(|prefix| source.matches_prefix(prefix))
-        });
+    // `HW-PARITY-006` (`P1-4`): an empty or absent allowlist admits every source only when permissive.
+    let allowed = match raw.get("allowed_sources").and_then(Value::as_array) {
+        Some(items) if !items.is_empty() => items
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|prefix| source.matches_prefix(prefix)),
+        _ => matches!(posture, Posture::Permissive),
+    };
     let env = raw.get("environments").unwrap_or(&Value::Null);
     let explicit = env.get("require_source_signers").and_then(Value::as_bool);
     let required =
@@ -569,6 +609,9 @@ fn trust(
         .and_then(|v| v.get(source.as_str()))
         .and_then(Value::as_array)
     {
+        if signers.is_empty() {
+            return Err(CoreError::SourceSignersMissing.into());
+        }
         for signer in signers {
             if signer.get("type").and_then(Value::as_str) != Some("ssh") {
                 return Err(CoreError::SignerAlgUnsupported.into());
@@ -603,7 +646,7 @@ fn open_source(
     }
     let repo = gitops::fetch_or_open_repo(&gitops::repo_cache_dir(home, source), raw, source)?;
     gitops::verify_cached_origin(&repo, source)?;
-    let resolved = gitops::resolve_commit(&repo, reference)?;
+    let resolved = gitops::resolve_reference(&repo, reference)?;
     gitops::verify_git_object_trust(
         &repo,
         &resolved,
@@ -613,6 +656,188 @@ fn open_source(
         &signers,
     )?;
     Ok((repo, resolved.commit))
+}
+/// `HW-PARITY-006` (`P1-3`/`P1-4`): an unsigned `state_sha256` path package is admitted only after
+/// full source admission, under `permissive`, with no signer required or configured for its
+/// identity. A refused admission (`source_not_allowed`, `source_signers_missing`) propagates; with
+/// signers the signed local Git route applies instead.
+fn path_admitted(config: &MachineConfig, source: &SourceId) -> Result<bool, ProfileError> {
+    let (posture, allowed, required, signers) = trust(config, source)?;
+    Ok(matches!(posture, Posture::Permissive) && allowed && !required && signers.is_empty())
+}
+/// The working tree of an unsigned path package. `.git` is never content; links, special files,
+/// depth and size overflow refuse like any managed surface.
+fn path_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>, total: &mut usize, depth: u32) -> Result<(), ProfileError> {
+        if depth > 64 {
+            return Err(CoreError::PathDepthExceeded.into());
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            if entry.file_name() == ".git" {
+                continue;
+            } else if kind.is_dir() {
+                walk(root, &path, out, total, depth + 1)?;
+            } else if kind.is_file() {
+                let relative = path.strip_prefix(root).map_err(|_| ProfileError::Invalid("path package"))?;
+                let relative = relative.to_str().ok_or(ProfileError::Invalid("path package UTF-8"))?;
+                RepoRelPath::parse(relative)?;
+                let bytes = read_file(&path)?;
+                *total = total.saturating_add(bytes.len());
+                if out.len() >= 16384 || *total > 64 * 1024 * 1024 {
+                    return Err(CoreError::ClosureBudgetExceeded.into());
+                }
+                out.insert(relative.to_owned(), bytes);
+            } else {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+        }
+        Ok(())
+    }
+    let mut files = BTreeMap::new();
+    walk(root, root, &mut files, &mut 0, 0)?;
+    Ok(files)
+}
+/// One requirement selector: exact `revision`, `refs/tags/*` `tag`, or a SemVer `range`.
+fn declared_reference(declaration: &Value) -> Result<Option<String>, ProfileError> {
+    let text = |key| declaration.get(key).map(|v| v.as_str().ok_or(ProfileError::Invalid("ref")));
+    match (text("revision"), text("tag"), text("range")) {
+        (Some(revision), None, None) => Ok(Some(revision?.to_owned())),
+        (None, Some(tag), None) if tag.as_ref().is_ok_and(|t| t.starts_with("refs/tags/")) => Ok(Some(tag?.to_owned())),
+        (None, Some(_), None) => Err(ProfileError::Invalid("tag requires refs/tags/")),
+        (None, None, Some(range)) => Ok(Some(format!("{}{}", gitops::RANGE_PREFIX, range?))),
+        (None, None, None) => Ok(None),
+        _ => Err(ProfileError::Invalid("ambiguous revision and tag")),
+    }
+}
+/// One class character (Go `getEsc`): `\c`, or any character except an unescaped `-` or `]`.
+fn class_char(p: &[char]) -> Option<(char, &[char])> {
+    match p.split_first()? {
+        ('\\', rest) => rest.split_first().map(|(c, rest)| (*c, rest)),
+        ('-' | ']', _) => None,
+        (c, rest) => Some((*c, rest)),
+    }
+}
+/// A non-empty `[...]` body after `[`: whether `c` is in it and the pattern after `]`. Only `^`
+/// negates (matching Go `filepath.Match`, where `!` is literal); `lo-hi` is an inclusive range.
+fn glob_class(p: &[char], c: char) -> Option<(bool, &[char])> {
+    let (negated, mut p) = match p.split_first() {
+        Some(('^', rest)) => (true, rest),
+        _ => (false, p),
+    };
+    let (mut hit, mut first) = (false, true);
+    loop {
+        if let Some((']', rest)) = p.split_first()
+            && !first
+        {
+            return Some((hit != negated, rest));
+        }
+        let (lo, rest) = class_char(p)?;
+        let (hi, rest) = match rest.split_first() {
+            Some(('-', rest)) => class_char(rest)?,
+            _ => (lo, rest),
+        };
+        (hit, first, p) = (hit || (lo..=hi).contains(&c), false, rest);
+    }
+}
+/// Go `filepath.Match` grammar for `source:` revocations: `*` spans no `/`, `?` is one non-`/`
+/// character, `[...]` a character class and `\c` the literal `c`. The pattern is pre-validated.
+fn glob(p: &[char], t: &[char]) -> bool {
+    match (p.split_first(), t.split_first()) {
+        (None, _) => t.is_empty(),
+        (Some(('*', rest)), next) => glob(rest, t) || next.is_some_and(|(c, tail)| *c != '/' && glob(p, tail)),
+        (Some(('?', rest)), Some((c, tail))) => *c != '/' && glob(rest, tail),
+        (Some(('[', rest)), Some((c, tail))) => glob_class(rest, *c).is_some_and(|(hit, rest)| hit && glob(rest, tail)),
+        (Some(('\\', rest)), Some((c, tail))) => rest.split_first().is_some_and(|(e, rest)| e == c && glob(rest, tail)),
+        (Some((e, rest)), Some((c, tail))) => e == c && glob(rest, tail),
+        (Some(_), None) => false,
+    }
+}
+/// Go `ErrBadPattern` cases: an unterminated or empty class, a bare `-`/`]` inside a class, or a
+/// trailing `\`.
+fn glob_valid(p: &[char]) -> bool {
+    match p.split_first() {
+        None => true,
+        Some(('[', rest)) => glob_class(rest, '\0').is_some_and(|(_, rest)| glob_valid(rest)),
+        Some(('\\', rest)) => rest.split_first().is_some_and(|(_, rest)| glob_valid(rest)),
+        Some((_, rest)) => glob_valid(rest),
+    }
+}
+/// `HW-PARITY-004` (`P0-4`): `audit.revocations` refuses a member when an entry names its content
+/// hash (`sha256:<hex>` or bare hex, any listed tree hash), its commit, or `source:<glob>` over any
+/// of its identities: the canonical source, a raw clone URL, and for a path package its local id,
+/// path and state hash (Go `RevocationFor`). A malformed glob refuses instead of matching nothing.
+/// Object entries carry `sha256`/`digest`/`commit`/`source`, optionally narrowed by `name`.
+fn check_revoked(config: &MachineConfig, kind: &str, name: &str, sources: &[&str], commit: &str, hashes: &[String]) -> Result<(), ProfileError> {
+    let entries = config.raw().pointer("/audit/revocations").and_then(Value::as_array);
+    let patterns = entries.into_iter().flatten().filter_map(|e| match e {
+        Value::String(entry) => entry.trim().strip_prefix("source:"),
+        _ => e.get("source").and_then(Value::as_str),
+    });
+    for pattern in patterns {
+        if !glob_valid(&pattern.trim().chars().collect::<Vec<_>>()) {
+            return Err(refusal(CoreError::InvalidKnobValue, "audit.revocations holds a malformed source: glob"));
+        }
+    }
+    let hit = |entry: &str| match entry.trim().strip_prefix("source:") {
+        Some(pattern) => {
+            let pattern: Vec<char> = pattern.trim().chars().collect();
+            sources.iter().filter(|s| !s.is_empty()).any(|s| glob(&pattern, &s.chars().collect::<Vec<_>>()))
+        }
+        None => {
+            let wanted = entry.trim().trim_start_matches("sha256:").to_ascii_lowercase();
+            !wanted.is_empty()
+                && (hashes.iter().any(|h| h.trim_start_matches("sha256:") == wanted) || wanted == commit)
+        }
+    };
+    for entry in entries.into_iter().flatten() {
+        let revoked = match entry {
+            Value::String(entry) => hit(entry),
+            Value::Object(fields) => {
+                let field = |key| fields.get(key).and_then(Value::as_str);
+                field("name").is_none_or(|n| n == name)
+                    && (["sha256", "digest", "commit"].into_iter().filter_map(field).any(&hit)
+                        || field("source").is_some_and(|p| hit(&format!("source:{p}"))))
+            }
+            _ => false,
+        };
+        if revoked {
+            let detail = format!("{kind} package '{name}' is revoked by audit.revocations");
+            return Err(shell(ShellError::from(WireError::PackageRevoked).with_detail(detail)));
+        }
+    }
+    Ok(())
+}
+/// `audit.revocations` over one installed member: its source identities (canonical, the raw clone
+/// URLs in `raws`, and for a path member the local id and state hash), its commit, its stored
+/// content digest (a skill's selected files) and `extra` hashes.
+fn check_member_revoked(
+    config: &MachineConfig,
+    member: &LockMember,
+    metadata: Option<&Metadata>,
+    raws: &BTreeMap<String, BTreeSet<String>>,
+    extra: &[String],
+) -> Result<(), ProfileError> {
+    let path = member.commit.is_empty();
+    let id = if path { metadata.map_or("", |m| m.source_id.as_str()) } else { member.source.as_str() };
+    let state = format!("sha256:{}", member.state_sha256);
+    let mut sources = vec![id];
+    sources.extend(raws.get(id).into_iter().flatten().map(String::as_str));
+    let mut hashes = extra.to_vec();
+    hashes.extend(metadata.and_then(|m| m.stores.get(&format!("{}:{}", member.kind, member.name))).map(|key| format!("sha256:{key}")));
+    if path {
+        sources.extend([member.state_sha256.as_str(), state.as_str()]);
+        hashes.push(state.clone());
+    }
+    check_revoked(config, &member.kind, &member.name, &sources, &member.commit, &hashes)
+}
+/// A core refusal re-issued with the detail of the installed member it concerns.
+fn member_refusal(error: ProfileError, detail: &str) -> ProfileError {
+    match error {
+        ProfileError::Core(error) => refusal(error, detail),
+        other => other,
+    }
 }
 /// A pinned skill subtree, Git executable bits kept as provenance only.
 fn skill_tree(repo: &Path, commit: &str, directory: &str) -> Result<BTreeMap<String, SkillFile>, ProfileError> {
@@ -683,6 +908,8 @@ struct Pin<'a> {
     source: &'a SourceId,
     commit: &'a str,
     repo: &'a Path,
+    /// The clone URL or path as written, a revocation identity beside the canonical source.
+    raw: &'a str,
 }
 impl Closure<'_> {
     fn visit(
@@ -691,59 +918,95 @@ impl Closure<'_> {
         expected_name: Option<&str>,
         pin: Pin<'_>,
         consumer: Option<&str>,
-        requirement: &Value,
     ) -> Result<String, ProfileError> {
-        let Pin {
-            directory,
-            source,
-            commit,
-            repo,
-        } = pin;
+        if let Some(name) = self.admit_context(expected_name, &pin, consumer)? {
+            return Ok(name);
+        }
+        // Everything not needed across the recursion lives in helper frames (closure depth 256).
+        let member = self.read_context(expected_name, &pin, consumer)?;
+        let name = member.lock.name.clone();
+        let key = format!("context:{name}");
+        if self.active.contains(&key) {
+            core::check_cycle_detected(0, 1)?;
+        }
+        self.active.insert(key.clone());
+        if consumer.is_none() {
+            self.weights = member.manifest.get("weights").cloned().unwrap_or(json!({}));
+        }
+        if let Some(requires) = member.manifest.get("requires").and_then(Value::as_object) {
+            for (family, declarations) in requires {
+                for (child, declaration) in declarations
+                    .as_object()
+                    .ok_or(ProfileError::Invalid("requires"))?
+                {
+                    let (source, commit, repo, raw) = self.resolve_child(home, &name, &pin, child, declaration)?;
+                    let directory = declaration.get("directory").and_then(Value::as_str).unwrap_or("");
+                    let child_pin = Pin { directory, source: &source, commit: &commit, repo: &repo, raw: &raw };
+                    match family.as_str() {
+                        "contexts" => {
+                            if let Some(weight) = declaration.get("weight") {
+                                let entry = self.edge_weights.entry(format!("context:{child}"));
+                                entry.or_default().push((name.clone(), weight.clone()));
+                            }
+                            self.visit(home, Some(child), child_pin, Some(&name))?;
+                        }
+                        "skills" => self.skill(child, child_pin, &name, declaration)?,
+                        _ => self.mcp(child, child_pin, &name)?,
+                    }
+                }
+            }
+        }
+        self.active.remove(&key);
+        self.members.insert(key, member);
+        Ok(name)
+    }
+    /// Budget, cycle and same-pin admission; `Some` when the named member is already resolved.
+    fn admit_context(&mut self, expected_name: Option<&str>, pin: &Pin<'_>, consumer: Option<&str>) -> Result<Option<String>, ProfileError> {
+        let (source, commit) = (pin.source, pin.commit);
         if let Some(expected) = expected_name {
             ProfileId::parse(expected)?;
-            let key = format!("context:{expected}");
-            if self.active.contains(&key) {
+            if self.active.contains(&format!("context:{expected}")) {
                 core::check_cycle_detected(0, 1)?;
             }
             self.edges += u32::from(consumer.is_some());
-            core::admit_member_pin(
-                source == &self.source,
-                0,
-                0,
-                u64::from(source != &self.source),
-                u64::from(commit != self.commit),
-                (self.members.len() + self.active.len() + 1) as u32,
-                self.edges,
-            )?;
-            if let Some(member) = self.members.get_mut(&key) {
-                if member.lock.source != source.as_str()
-                    || member.lock.commit != commit
-                    || member.lock.directory != directory
-                {
-                    return Err(CoreError::SameRepoCommitMismatch.into());
-                }
-                if let Some(parent) = consumer {
-                    member.lock.required_by.push(parent.into());
-                    member.lock.required_by.sort();
-                    member.lock.required_by.dedup();
-                }
-                return Ok(expected.to_owned());
-            }
-        } else {
-            core::admit_member_pin(
-                source == &self.source,
-                0,
-                0,
-                u64::from(source != &self.source),
-                u64::from(commit != self.commit),
-                (self.members.len() + self.active.len() + 1) as u32,
-                self.edges,
-            )?;
         }
-        let files: BTreeMap<_, _> = gitops::extract_tree_files(repo, commit, directory)?
-            .into_iter()
-            .map(|(p, b)| (p.to_string(), b))
-            .collect();
+        core::admit_member_pin(
+            source == &self.source,
+            0,
+            0,
+            u64::from(source != &self.source),
+            u64::from(commit != self.commit),
+            (self.members.len() + self.active.len() + 1) as u32,
+            self.edges,
+        )?;
+        let Some(member) = expected_name.and_then(|e| self.members.get_mut(&format!("context:{e}"))) else {
+            return Ok(None);
+        };
+        if member.lock.source != source.as_str() || member.lock.commit != commit || member.lock.directory != pin.directory {
+            return Err(CoreError::SameRepoCommitMismatch.into());
+        }
+        if let Some(parent) = consumer {
+            member.lock.required_by.push(parent.into());
+            member.lock.required_by.sort();
+            member.lock.required_by.dedup();
+        }
+        Ok(Some(member.lock.name.clone()))
+    }
+    /// One context package read, validated, revocation-checked and locked. An empty commit is an
+    /// unsigned `state_sha256` path package rooted at `repo` (`P1-3`).
+    fn read_context(&self, expected_name: Option<&str>, pin: &Pin<'_>, consumer: Option<&str>) -> Result<Member, ProfileError> {
+        let Pin { directory, source, commit, repo, raw: clone_url } = *pin;
+        let files: BTreeMap<_, _> = if commit.is_empty() {
+            if !directory.is_empty() {
+                RepoRelPath::parse(directory)?;
+            }
+            path_tree(&repo.join(directory))?
+        } else {
+            gitops::extract_tree_files(repo, commit, directory)?
+                .into_iter()
+                .map(|(p, b)| (p.to_string(), b))
+                .collect()
+        };
         let manifest = ContextManifest::parse(
             files
                 .get("agent-context.json")
@@ -752,141 +1015,57 @@ impl Closure<'_> {
         let root = consumer.is_none();
         core::check_non_root_weights(root, manifest.raw().get("weights").is_some())?;
         manifest.validate_root(root)?;
-        let name = value_string(manifest.raw(), "name", "agent-context.json")?.to_owned();
+        let raw = manifest.raw().clone();
+        let name = value_string(&raw, "name", "agent-context.json")?.to_owned();
         ProfileId::parse(&name)?;
-        if let Some(expected) = expected_name
-            && name != expected
-        {
+        if expected_name.is_some_and(|expected| name != expected) {
             return Err(ProfileError::Invalid("context name mismatch"));
         }
-        let key = format!("context:{name}");
-        if self.active.contains(&key) {
-            core::check_cycle_detected(0, 1)?;
-        }
-        self.active.insert(key.clone());
-        if root {
-            self.weights = manifest.raw().get("weights").cloned().unwrap_or(json!({}));
-        }
-        let raw = manifest.raw().clone();
-        if let Some(requires) = raw.get("requires").and_then(Value::as_object) {
-            for (family, declarations) in requires {
-                for (child, declaration) in declarations
-                    .as_object()
-                    .ok_or(ProfileError::Invalid("requires"))?
-                {
-                    let same = declaration
-                        .get("git")
-                        .and_then(Value::as_str)
-                        .is_none_or(|s| s == "self");
-                    let child_directory = declaration
-                        .get("directory")
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if let Some(tag) = declaration.get("tag") {
-                        if !tag
-                            .as_str()
-                            .is_some_and(|value| value.starts_with("refs/tags/"))
-                        {
-                            return Err(ProfileError::Invalid("tag requires refs/tags/"));
-                        }
-                        if declaration.get("revision").is_some() {
-                            return Err(ProfileError::Invalid("ambiguous revision and tag"));
-                        }
-                    }
-
-                    let (child_source, child_commit, child_repo) = if same {
-                        if let Some(selected) = declaration
-                            .get("revision")
-                            .or_else(|| declaration.get("tag"))
-                        {
-                            let selected = gitops::resolve_commit(
-                                repo,
-                                selected.as_str().ok_or(ProfileError::Invalid("ref"))?,
-                            )?;
-                            if selected.commit != commit {
-                                return Err(CoreError::SameRepoCommitMismatch.into());
-                            }
-                        }
-                        if declaration.get("range").is_some() {
-                            return Err(ProfileError::Invalid("relative ranges unsupported"));
-                        }
-                        (source.clone(), commit.to_owned(), repo.to_owned())
-                    } else {
-                        let url = value_string(declaration, "git", "requires declaration")?;
-                        let id = SourceId::parse(url)?;
-                        let reference = declaration
-                            .get("revision")
-                            .or_else(|| declaration.get("tag"))
-                            .and_then(Value::as_str)
-                            .ok_or(ProfileError::Invalid("explicit revision or tag required"))?;
-                        let (repo, pin) =
-                            open_source(home, url, &id, reference, &self.request.config)?;
-                        (id, pin, repo)
-                    };
-                    match family.as_str() {
-                        "contexts" => {
-                            self.visit(
-                                home,
-                                Some(child),
-                                Pin {
-                                    directory: child_directory,
-                                    source: &child_source,
-                                    commit: &child_commit,
-                                    repo: &child_repo,
-                                },
-                                Some(&name),
-                                declaration,
-                            )?;
-                        }
-                        "skills" => self.skill(
-                            child,
-                            Pin {
-                                directory: child_directory,
-                                source: &child_source,
-                                commit: &child_commit,
-                                repo: &child_repo,
-                            },
-                            &name,
-                            declaration,
-                        )?,
-                        _ => {
-                            return Err(ProfileError::Invalid(
-                                "MCP materialization requires a provider",
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        let weight = self
-            .weights
-            .get(&name)
-            .and_then(Value::as_i64)
-            .or_else(|| requirement.get("weight").and_then(Value::as_i64))
-            .or_else(|| raw.get("weight").and_then(Value::as_i64))
-            .unwrap_or(0);
-        let member = LockMember {
+        let content = tree_hash(&files, 2)?;
+        let path = commit.is_empty();
+        let locked_source = if path { String::new() } else { source.to_string() };
+        let state = content.strip_prefix("sha256:").ok_or(ProfileError::Invalid("store digest"))?;
+        // A path member's identities include its local id, path and state hash (`P1-3`).
+        let sources = if path { vec![source.as_str(), clone_url, state, content.as_str()] } else { vec![source.as_str(), clone_url] };
+        check_revoked(&self.request.config, "context", &name, &sources, commit, std::slice::from_ref(&content))?;
+        // Effective weights are settled by `weigh` once the closure is complete.
+        let lock = LockMember {
             kind: "context".into(),
-            name: name.clone(),
-            source: source.to_string(),
-            directory: directory.into(),
+            name,
+            source: locked_source,
+            directory: if path { String::new() } else { directory.into() },
             version: value_string(&raw, "version", "agent-context.json")?.into(),
             commit: commit.into(),
-            state_sha256: String::new(),
-            weight,
+            state_sha256: if path { state.into() } else { String::new() },
+            weight: raw.get("weight").and_then(Value::as_i64).unwrap_or(0),
             required_by: consumer.into_iter().map(str::to_owned).collect(),
             overlay: false,
         };
-        self.active.remove(&key);
-        self.members.insert(
-            key,
-            Member {
-                lock: member,
-                files,
-                manifest: raw,
-            },
-        );
-        Ok(name)
+        Ok(Member { lock, files, manifest: raw })
+    }
+    /// The pin of one `requires` entry: a relative selector (a SemVer range included) must name
+    /// the parent's own commit; an external one is opened under full source trust.
+    fn resolve_child(&self, home: &Path, parent: &str, pin: &Pin<'_>, child: &str, declaration: &Value) -> Result<(SourceId, String, PathBuf, String), ProfileError> {
+        let same = declaration.get("git").and_then(Value::as_str).is_none_or(|s| s == "self");
+        let reference = declared_reference(declaration)?;
+        if !same {
+            let url = value_string(declaration, "git", "requires declaration")?;
+            let id = SourceId::parse(url)?;
+            let reference = reference.ok_or(ProfileError::Invalid("explicit revision, tag or range required"))?;
+            let (repo, commit) = open_source(home, url, &id, &reference, &self.request.config)?;
+            return Ok((id, commit, repo, url.to_owned()));
+        }
+        if pin.commit.is_empty() {
+            return Err(ProfileError::Detail(format!(
+                "unsigned path package '{parent}' requires '{child}' from itself; name an explicit git source"
+            )));
+        }
+        if let Some(reference) = &reference
+            && gitops::resolve_reference(pin.repo, reference)?.commit != pin.commit
+        {
+            return Err(CoreError::SameRepoCommitMismatch.into());
+        }
+        Ok((pin.source.clone(), pin.commit.to_owned(), pin.repo.to_owned(), pin.raw.to_owned()))
     }
     fn skill(
         &mut self,
@@ -896,12 +1075,7 @@ impl Closure<'_> {
         declaration: &Value,
     ) -> Result<(), ProfileError> {
         ProfileId::parse(name)?;
-        let Pin {
-            directory,
-            source,
-            commit,
-            repo,
-        } = pin;
+        let Pin { directory, source, commit, repo, raw: clone_url } = pin;
         self.edges += 1;
         core::admit_member_pin(
             source == &self.source,
@@ -914,6 +1088,11 @@ impl Closure<'_> {
         )?;
         let files = skill_tree(repo, commit, directory)?;
         let (raw, spec) = skill_declaration(&files, Some(name))?;
+        // `HW-PARITY-006` (`P1-10`): a skill-to-skill dependency is never silently dropped.
+        if raw.pointer("/dependencies/skills").and_then(Value::as_object).is_some_and(|d| !d.is_empty()) {
+            let detail = format!("skill '{name}' declares dependencies.skills, which is not supported");
+            return Err(shell(ShellError::from(WireError::UnsupportedSkillDependency).with_detail(detail)));
+        }
         let requirement = SkillRequirement::parse(declaration)?;
         if let Some(missing) = requirement.commands.iter().find(|c| !spec.commands.iter().any(|s| &&s.name == c)) {
             return Err(ProfileError::Detail(format!(
@@ -958,6 +1137,9 @@ impl Closure<'_> {
                 ))
             })
             .collect::<Result<_, ProfileError>>()?;
+        let whole: BTreeMap<_, _> = files.iter().map(|(p, f)| (p.clone(), f.bytes.clone())).collect();
+        let hashes = [tree_hash(&selected_files, 2)?, tree_hash(&whole, 2)?];
+        check_revoked(&self.request.config, "skill", name, &[source.as_str(), clone_url], commit, &hashes)?;
         let records: Vec<_> = selected
             .iter()
             .map(|path| {
@@ -1014,9 +1196,148 @@ impl Closure<'_> {
         Ok(())
     }
 }
+impl Closure<'_> {
+    /// `HW-PARITY-005` (`P1-1`): an admitted `requires.mcp` package becomes a pinned `mcp` lock
+    /// member whose tree is stored for the native writers; allowlist and revocations apply first.
+    fn mcp(&mut self, name: &str, pin: Pin<'_>, consumer: &str) -> Result<(), ProfileError> {
+        ProfileId::parse(name)?;
+        let Pin { directory, source, commit, repo, raw: clone_url } = pin;
+        self.edges += 1;
+        core::admit_member_pin(
+            source == &self.source,
+            0,
+            0,
+            u64::from(source != &self.source),
+            u64::from(commit != self.commit),
+            (self.members.len() + self.active.len() + 1) as u32,
+            self.edges,
+        )?;
+        let config = self.request.config.raw();
+        let allowlist: Vec<_> = config
+            .pointer("/environments/mcp_package_allowlist")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let refused = if allowlist.is_empty() {
+            matches!(config_posture(&self.request.config)?, Posture::Hardened)
+                .then_some("the hardened posture requires a non-empty environments.mcp_package_allowlist")
+        } else {
+            (!allowlist.iter().any(|prefix| source.matches_prefix(prefix)))
+                .then_some("its source is outside environments.mcp_package_allowlist")
+        };
+        if let Some(reason) = refused {
+            let detail = format!("mcp package '{name}' refused: {reason}");
+            return Err(shell(ShellError::from(WireError::McpPolicyRefused).with_detail(detail)));
+        }
+        let files: BTreeMap<_, _> = gitops::extract_tree_files(repo, commit, directory)?
+            .into_iter()
+            .map(|(p, b)| (p.to_string(), b))
+            .collect();
+        let invalid = |what: &str| ProfileError::Detail(format!("mcp package '{name}' agent-mcp.json: {what}"));
+        let manifest = json_ccj::parse(files.get("agent-mcp.json").ok_or_else(|| invalid("missing"))?)?;
+        if manifest.get("name").and_then(Value::as_str) != Some(name) {
+            return Err(invalid("name must match the requires.mcp key"));
+        }
+        manifest.get("schema_version").and_then(Value::as_u64).ok_or_else(|| invalid("schema_version is required"))?;
+        let version = manifest.get("version").and_then(Value::as_str).ok_or_else(|| invalid("version is required"))?;
+        let server = manifest.get("server").ok_or_else(|| invalid("server is required"))?;
+        let field = |key| server.get(key).and_then(Value::as_str).unwrap_or("");
+        let admitted = match field("transport") {
+            "stdio" => {
+                let command = field("command");
+                !command.is_empty() && command.len() <= 255 && !matches!(command, "." | "..") && !command.contains(['/', '\\', '\0'])
+            }
+            "http" => field("url").strip_prefix("https://").is_some_and(|rest| !rest.contains(['@', '?', '#']) && !rest.is_empty()),
+            _ => false,
+        };
+        if !admitted {
+            return Err(invalid("server must be stdio with a bare command or http with an https URL"));
+        }
+        check_revoked(&self.request.config, "mcp", name, &[source.as_str(), clone_url], commit, &[tree_hash(&files, 2)?])?;
+        let key = format!("mcp:{name}");
+        if let Some(prior) = self.members.get_mut(&key) {
+            if prior.files != files || prior.lock.source != source.as_str() || prior.lock.commit != commit || prior.lock.directory != directory {
+                return Err(ProfileError::Invalid("conflicting mcp package"));
+            }
+            prior.lock.required_by.push(consumer.into());
+            prior.lock.required_by.sort();
+            prior.lock.required_by.dedup();
+            return Ok(());
+        }
+        let lock = LockMember {
+            kind: "mcp".into(),
+            name: name.into(),
+            source: source.to_string(),
+            directory: directory.into(),
+            version: version.into(),
+            commit: commit.into(),
+            state_sha256: String::new(),
+            weight: 0,
+            required_by: vec![consumer.into()],
+            overlay: false,
+        };
+        self.members.insert(key, Member { lock, files, manifest });
+        Ok(())
+    }
+    /// `HW-PARITY-006` (`P1-5`): Go weight rules over the finished closure. Root `weights` keys
+    /// must name a member and must not repeat (case-folded) or restate a root edge weight; edge
+    /// weights that disagree refuse unless the root names the member; root weights win last. Every
+    /// root and edge weight must be an integer in `0..=2147483647` (`weight_invalid`).
+    fn weigh(&mut self, root: &str) -> Result<(), ProfileError> {
+        let diagnostic = |code: &str, detail: String| refusal(CoreError::InvalidKnobValue, format!("{code}: {detail}"));
+        let checked = |what: String, weight: &Value| {
+            let range = 0..=i64::from(i32::MAX);
+            let detail = || diagnostic("weight_invalid", format!("{what} must be an integer in 0..=2147483647"));
+            weight.as_i64().filter(|w| range.contains(w)).ok_or_else(detail)
+        };
+        let manifest = &self.members.get(&format!("context:{root}")).ok_or(ProfileError::Invalid("root member"))?.manifest;
+        let mut root_map = BTreeMap::new();
+        for declarations in manifest.get("requires").and_then(Value::as_object).into_iter().flat_map(|r| r.values()) {
+            for (child, declaration) in declarations.as_object().into_iter().flatten() {
+                if let Some(weight) = declaration.get("weight") {
+                    root_map.insert(child.clone(), checked(format!("requires weight of '{child}'"), weight)?);
+                }
+            }
+        }
+        let mut folded = BTreeSet::new();
+        for (name, weight) in self.weights.as_object().into_iter().flatten() {
+            if root_map.contains_key(name) || !folded.insert(name.to_lowercase()) {
+                return Err(diagnostic("weights_duplicate", format!("root weights name '{name}' more than once")));
+            }
+            if !self.members.values().any(|m| m.lock.name == *name) {
+                return Err(diagnostic("weight_unknown", format!("root weights name '{name}', which is not in the closure")));
+            }
+            root_map.insert(name.clone(), checked(format!("weight of '{name}'"), weight)?);
+        }
+        for (key, member) in &mut self.members {
+            let mut edges = Vec::new();
+            for (requirer, weight) in self.edge_weights.get(key).into_iter().flatten() {
+                let what = format!("weight of '{}' required by '{requirer}'", member.lock.name);
+                edges.push((requirer.clone(), checked(what, weight)?));
+            }
+            edges.sort();
+            if let Some((_, first)) = edges.first() {
+                if edges.iter().all(|(_, w)| w == first) {
+                    member.lock.weight = *first;
+                } else if !root_map.contains_key(&member.lock.name) {
+                    let requirers: Vec<_> = edges.iter().map(|(r, w)| format!("{r}={w}")).collect();
+                    let detail = format!("'{}' is required with different weights ({})", member.lock.name, requirers.join(", "));
+                    return Err(diagnostic("weight_conflict", detail));
+                }
+            }
+            if let Some(weight) = root_map.get(&member.lock.name) {
+                member.lock.weight = *weight;
+            }
+        }
+        Ok(())
+    }
+}
 impl ProfileManager {
     pub fn new(home: impl Into<PathBuf>) -> Self {
-        Self { home: home.into(), store: None }
+        Self { home: home.into(), store: None, native_home: None }
+    }
+    pub fn with_native_home(self, native_home: impl Into<PathBuf>) -> Self {
+        Self { native_home: Some(native_home.into()), ..self }
     }
     pub fn with_store(self, store: ConfigStore) -> Self {
         Self { store: Some(store), ..self }
@@ -1030,7 +1351,7 @@ impl ProfileManager {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
         nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusiveNonblock)
-            .map_err(|_| ProfileError::Invalid("profile publication busy"))
+            .map_err(|_| refusal(CoreError::ConfigPreimageChanged, "profile publication busy"))
     }
     pub fn install_profile(&self, req: InstallRequest) -> Result<InstallReport, ProfileError> {
         self.install_profile_inner(req, None)
@@ -1075,8 +1396,11 @@ impl ProfileManager {
             None
         };
         let source = SourceId::parse(&req.source_id)?;
-        let (repo, commit) =
-            open_source(&self.home, &req.source, &source, &req.ref_spec, &req.config)?;
+        let (repo, commit) = if gitops::is_local_source(&req.source) && path_admitted(&req.config, &source)? {
+            (fs::canonicalize(&req.source)?, String::new())
+        } else {
+            open_source(&self.home, &req.source, &source, &req.ref_spec, &req.config)?
+        };
         let mut closure = Closure {
             request: &req,
             store: self.store.as_ref(),
@@ -1086,6 +1410,7 @@ impl ProfileManager {
             active: BTreeSet::new(),
             edges: 0,
             weights: json!({}),
+            edge_weights: BTreeMap::new(),
             diags: Vec::new(),
         };
         let root_pkg = closure.visit(
@@ -1096,10 +1421,11 @@ impl ProfileManager {
                 source: &source,
                 commit: &commit,
                 repo: &repo,
+                raw: &req.source,
             },
             None,
-            &json!({}),
         )?;
+        closure.weigh(&root_pkg)?;
         let closure_members = closure.members;
         let closure_edges = closure.edges;
         let mut skill_commands = closure.diags;
@@ -1190,9 +1516,38 @@ impl ProfileManager {
             lock_sha256: hash.clone(),
             stores,
         };
-        let root_context = self.compose(&lock, &metadata)?;
+        let packages = self.packages(&lock, &metadata)?;
+        let warnings = admit_system_modules(&req.config, &lock, &packages, req.enabled_mask)?;
+        let contexts = self.render(&lock, &packages, req.enabled_mask)?;
         let skills = self.skills(&lock, &metadata)?;
-        let planned = self.publication_targets(&req.name, req.enabled_mask, Some(&lock))?;
+        let stage = self.home.join(".publication");
+        reject_symlinks(&stage)?;
+        private_dir(&stage)?;
+        atomic_write(&stage.join("profile/lock.json"), &lock_bytes)?;
+        atomic_write(&stage.join("profile/metadata.json"), &json_ccj::canonical(&metadata)?)?;
+        let native = self.native_home.clone().or_else(|| self.home.parent().map(Path::to_path_buf));
+        let live = self.home.join("environments").join(&req.name);
+        homes::materialize_staged(
+            (&stage.join("environment"), &live, native.as_deref()),
+            &req.name,
+            &lock,
+            &contexts,
+            &skills,
+            req.enabled_mask,
+            (&credential_stores(&req.config, &req.name), &per_harness(&req.config, "isolation", &req.name)),
+            self.managed_specs(req.enabled_mask).as_ref(),
+        )?;
+        let servers = closure_members
+            .values()
+            .filter(|m| m.lock.kind == "mcp")
+            .map(|m| mcp_native::server_from_manifest(&m.manifest, &m.lock.source, &tree_hash(&m.files, 2)?))
+            .filter(|s| s.as_ref().is_ok_and(|s| s.transport == "stdio") || s.is_err())
+            .collect::<Result<Vec<_>, _>>()?;
+        let (mcp, mcp_targets) = self.stage_mcp(&req.name, &req.config, req.enabled_mask, &servers, &stage)?;
+        let mut planned = self.publication_targets(&req.name, req.enabled_mask, Some(&stage))?;
+        for (path, source) in mcp_targets {
+            planned.insert(sha256_hex(path.as_bytes()), PublicationTarget { path, source: Some(source), link: false });
+        }
         for (key, target) in planned {
             if !targets.contains_key(&key)
                 && target.path.contains("/skills/")
@@ -1217,24 +1572,6 @@ impl ProfileManager {
             core::begin_publication(true, preimages.get(&key) == Some(&value))?;
             preimages.insert(key, value);
         }
-        let stage = self.home.join(".publication");
-        reject_symlinks(&stage)?;
-        private_dir(&stage)?;
-        atomic_write(&stage.join("profile/lock.json"), &lock_bytes)?;
-        atomic_write(
-            &stage.join("profile/metadata.json"),
-            &json_ccj::canonical(&metadata)?,
-        )?;
-        let credential_stores = credential_stores(&req.config, &req.name);
-        homes::materialize_managed_homes(
-            &stage.join("environment"),
-            &req.name,
-            &lock,
-            &root_context,
-            &skills,
-            req.enabled_mask,
-            &credential_stores,
-        )?;
         self.publish(&req.name, req.enabled_mask, targets, preimages)?;
         Ok(InstallReport {
             name: req.name,
@@ -1242,6 +1579,8 @@ impl ProfileManager {
             lock_sha256: hash,
             emitted_order: order.iter().map(|m| m.name.clone()).collect(),
             skill_commands,
+            warnings,
+            mcp,
         })
     }
     /// `HW-CORE-011`/`HW-SKILL-005`: runs one declared command of an installed skill. Authority is
@@ -1254,6 +1593,12 @@ impl ProfileManager {
         let locked = lock.members.iter().find(|m| m.kind == "skill" && m.name == input.skill);
         let member = locked.ok_or(ProfileError::Invalid("skill is not in the installed profile lock"))?;
         let config = effective_profile_config(&store.load_effective().map_err(shell)?.effective)?;
+        // `P0-4`: a revocation added after install stops execution: the granting consumers here,
+        // the skill by selected and whole-tree hash once its locked tree is read.
+        let raws = self.raw_sources(&input.profile, &lock, Some(&metadata))?;
+        for consumer in lock.members.iter().filter(|m| m.kind == "context" && member.required_by.contains(&m.name)) {
+            check_member_revoked(&config, consumer, Some(&metadata), &raws, &[])?;
+        }
         let member_repo = |m: &LockMember| -> Result<(SourceId, PathBuf), ProfileError> {
             let src = SourceId::parse(&m.source)?;
             let raw = if m.source == metadata.source_id { metadata.source.as_str() } else { m.source.as_str() };
@@ -1264,7 +1609,7 @@ impl ProfileManager {
         let verify_exec_trust = |repo: &Path, src: &SourceId, commit: &str, refs: &[&str]| -> bool {
             trust(&config, src).is_ok_and(|(_, allowed, _, signers)| {
                 refs.iter().any(|reference| {
-                    gitops::resolve_commit(repo, reference).is_ok_and(|resolved| {
+                    gitops::resolve_reference(repo, reference).is_ok_and(|resolved| {
                         resolved.commit == commit
                             && gitops::verify_git_object_trust(repo, &resolved, Posture::Hardened, allowed, true, &signers).is_ok()
                     })
@@ -1309,6 +1654,8 @@ impl ProfileManager {
         refs.extend(skill_tags.iter().map(String::as_str));
         let verified = consumer_verified && verify_exec_trust(&repo, &source, &member.commit, &refs);
         let files = skill_tree(&repo, &member.commit, &member.directory)?;
+        let whole: BTreeMap<_, _> = files.iter().map(|(p, f)| (p.clone(), f.bytes.clone())).collect();
+        check_member_revoked(&config, member, Some(&metadata), &raws, &[tree_hash(&whole, 2)?])?;
         let (_, spec) = skill_declaration(&files, Some(&input.skill))?;
         let command = spec.commands.iter().find(|c| c.name == input.command);
         let kind = &command.ok_or(ProfileError::Invalid("skill does not declare the command"))?.kind;
@@ -1463,7 +1810,7 @@ impl ProfileManager {
                         format!("refs/tags/{}", req.tag)
                     }
                 } else if !req.range.is_empty() {
-                    String::new()
+                    format!("{}{}", gitops::RANGE_PREFIX, req.range)
                 } else {
                     lock.members
                         .iter()
@@ -1495,50 +1842,230 @@ impl ProfileManager {
             )),
         }
     }
-    fn compose(&self, lock: &ContextLock, metadata: &Metadata) -> Result<Vec<u8>, ProfileError> {
-        let precedence = lock.precedence.clone().unwrap_or_default();
-        let mut rendered =
-            context::render_root_context_v2(lock, &lock.hash()?, &precedence)?.into_bytes();
-        let (winner, placement) = precedence.rules()?;
-        for member in context::emitted_order(&lock.members, winner, placement)? {
-            let files = self.read_store(
-                metadata
-                    .stores
-                    .get(&format!("context:{}", member.name))
-                    .ok_or(ProfileError::Invalid("context store missing"))?,
-            )?;
-            let manifest = ContextManifest::parse(
-                files
-                    .get("agent-context.json")
-                    .ok_or(ProfileError::Invalid("context manifest missing"))?,
-            )?;
-            if let Some(modules) = manifest
-                .raw()
-                .get("context")
-                .and_then(|v| v.get("modules"))
-                .and_then(Value::as_array)
-            {
-                for module in modules {
-                    let path = value_string(module, "path", "context.modules")?;
-                    RepoRelPath::parse(path)?;
-                    let bytes = files
-                        .get(&format!("context/{path}"))
-                        .or_else(|| files.get(path))
-                        .ok_or_else(|| {
-                            ProfileError::Detail(format!(
-                                "context '{}' missing module '{path}'",
-                                member.name
-                            ))
-                        })?;
-                    rendered.push(b'\n');
-                    rendered.extend(bytes);
-                    if rendered.last() != Some(&b'\n') {
-                        rendered.push(b'\n');
-                    }
+    /// Go `Package` per context member from the verified store; a module is read at
+    /// `context/<path>`, falling back to the package root.
+    fn packages(&self, lock: &ContextLock, metadata: &Metadata) -> Result<BTreeMap<String, ContextPackage>, ProfileError> {
+        let mut packages = BTreeMap::new();
+        for member in lock.members.iter().filter(|m| m.kind == "context") {
+            let key = metadata.stores.get(&format!("context:{}", member.name));
+            let files = self.read_store(key.ok_or(ProfileError::Invalid("context store missing"))?)?;
+            let manifest = files.get("agent-context.json").ok_or(ProfileError::Invalid("context manifest missing"))?;
+            let mut missing = None;
+            let package = ContextPackage::from_manifest(&ContextManifest::parse(manifest)?, |path| {
+                let bytes = files.get(&format!("context/{path}")).or_else(|| files.get(path)).cloned();
+                if bytes.is_none() {
+                    missing.get_or_insert_with(|| path.to_owned());
                 }
+                bytes
+            });
+            if let Some(path) = missing {
+                return Err(refusal(CoreError::EvidenceUnavailable, format!("context '{}' missing module '{path}'", member.name)));
+            }
+            packages.insert(member.name.clone(), package?);
+        }
+        Ok(packages)
+    }
+    /// `HW-PARITY-002`: Go `Monolithic` bytes per enabled harness, keyed by canonical name; a root
+    /// without a `context` section renders nothing (no root-context file is written).
+    fn render(&self, lock: &ContextLock, packages: &BTreeMap<String, ContextPackage>, mask: u32) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
+        let (hash, precedence) = (lock.hash()?, lock.precedence.clone().unwrap_or_default());
+        let mut rendered = BTreeMap::new();
+        for h in enabled_harnesses(mask) {
+            for (name, package) in packages {
+                for module in context::applicable_modules(package, "root", h) {
+                    context::validate_module_bytes(&module.bytes).map_err(|_| {
+                        let detail = format!("context '{name}' module '{}' must be UTF-8, LF-only, with exactly one trailing LF", module.path);
+                        refusal(CoreError::InvalidKnobValue, detail)
+                    })?;
+                }
+            }
+            if let Some(bytes) = context::render_monolithic_for_harness(lock, &hash, &precedence, h, packages)? {
+                rendered.insert(h.canonical().to_owned(), bytes);
             }
         }
         Ok(rendered)
+    }
+    /// Optional `providers.runtime_provider` `managed_spec` overrides, asked only when the role is
+    /// configured; an absent, failing or mismatched provider leaves the built-in table in force.
+    fn managed_specs(&self, mask: u32) -> Option<BTreeMap<String, Value>> {
+        let store = self.store.as_ref()?;
+        store.load_effective().ok()?.effective.raw().pointer("/providers/runtime_provider")?;
+        let runner = ProviderRunner::new(store.clone());
+        let specs: BTreeMap<_, _> = enabled_harnesses(mask)
+            .filter_map(|h| {
+                let request = HomePlanRequest { harness: h.canonical().into(), op: "managed_spec".into(), scope: None, form: None, probe_output: None };
+                runner.runtime_home_plan(&request).ok().map(|plan| (h.canonical().to_owned(), plan.result))
+            })
+            .collect();
+        (!specs.is_empty()).then_some(specs)
+    }
+    /// `HW-PARITY-005`: stdio `requires.mcp` servers planned against the live homes and ownership
+    /// records and staged for the same journaled publication, so S4, the allowlist and foreign
+    /// conflicts refuse before anything is published. Returns rows and `(target, source)` paths.
+    #[allow(clippy::type_complexity)]
+    fn stage_mcp(&self, name: &str, config: &MachineConfig, mask: u32, servers: &[McpServerSpec], stage: &Path) -> Result<(Vec<McpRow>, Vec<(String, String)>), ProfileError> {
+        if servers.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (harnesses, policy) = (enabled_harnesses(mask).collect::<Vec<_>>(), mcp_policy(config)?);
+        let env_root = self.home.join("environments").join(name);
+        let batch = McpBatch { manager_home: &self.home, env_root: &env_root, profile: name, harnesses: &harnesses, servers, policy: &policy, dry_run: false };
+        let (report, staged) = mcp_native::stage_install_mcp_batch(&batch, &stage.join("environment"), &stage.join("mcp"))?;
+        let relative = |path: &Path, base: &Path| -> Result<String, ProfileError> {
+            Ok(path.strip_prefix(base).ok().and_then(Path::to_str).ok_or(ProfileError::Invalid("MCP target path"))?.to_owned())
+        };
+        let targets = staged.iter().map(|(live, dest)| Ok((relative(live, &self.home)?, relative(dest, stage)?)));
+        Ok((report.rows, targets.collect::<Result<_, ProfileError>>()?))
+    }
+    /// `profile mcp status|install|repair`: the locked `mcp` members of an installed profile, each
+    /// revocation-checked against the live config, through the built-in native writers (S4,
+    /// `mcp_package_allowlist`, `passable_env_names`). `harnesses` must be enabled for the profile.
+    pub fn profile_mcp(
+        &self,
+        name: &str,
+        action: McpAction,
+        harnesses: Option<&[Harness]>,
+        config: &MachineConfig,
+        dry_run: bool,
+    ) -> Result<McpBatchReport, ProfileError> {
+        let config = effective_profile_config(config)?;
+        let _guard = if action == McpAction::Status || dry_run { None } else { Some(self.guard()?) };
+        if _guard.is_some() {
+            self.recover()?;
+        }
+        let (lock, metadata) = self.load(name)?;
+        let selected = match harnesses {
+            Some(list) => {
+                list.iter().try_for_each(|h| core::harness_effect_allowed(metadata.enabled_mask, *h))?;
+                list.to_vec()
+            }
+            None => enabled_harnesses(metadata.enabled_mask).collect(),
+        };
+        let raws = self.raw_sources(name, &lock, Some(&metadata))?;
+        let (mut servers, mut unqualified) = (Vec::new(), Vec::new());
+        for member in lock.members.iter().filter(|m| m.kind == "mcp") {
+            let key = metadata.stores.get(&format!("mcp:{}", member.name)).ok_or(ProfileError::Invalid("mcp store missing"))?;
+            let files = self.read_store(key)?;
+            check_member_revoked(&config, member, Some(&metadata), &raws, &[])?;
+            let manifest = json_ccj::parse(files.get("agent-mcp.json").ok_or(ProfileError::Invalid("agent-mcp.json missing"))?)?;
+            let server = mcp_native::server_from_manifest(&manifest, &member.source, &format!("sha256:{key}"))?;
+            // As at install, only stdio servers reach the native writers (`P1-1`).
+            if server.transport == "stdio" { servers.push(server) } else { unqualified.push(server) }
+        }
+        let policy = mcp_policy(&config)?;
+        let env_root = self.home.join("environments").join(name);
+        let batch = McpBatch { manager_home: &self.home, env_root: &env_root, profile: name, harnesses: &selected, servers: &servers, policy: &policy, dry_run };
+        let mut report = match action {
+            McpAction::Status => mcp_native::status_mcp_batch(&batch),
+            McpAction::Install => mcp_native::install_mcp_batch(&batch),
+            McpAction::Repair => mcp_native::repair_mcp_batch(&batch),
+        }?;
+        for server in &unqualified {
+            for h in selected.iter().filter(|h| server.environments.as_ref().is_none_or(|l| l.iter().any(|e| e == h.canonical()))) {
+                let path = homes::harness_env_spec(*h).mcp_path.into();
+                report.rows.push(McpRow { name: server.name.clone(), environment: h.canonical().into(), path, state: "unqualified".into() });
+            }
+        }
+        report.rows.sort_by(|a, b| (&a.name, &a.environment).cmp(&(&b.name, &b.environment)));
+        Ok(report)
+    }
+    /// Raw clone URLs per canonical source named by an installed closure: the install source (or
+    /// legacy `source.json`) and every explicit `requires.*.*.git` of a stored context manifest.
+    fn raw_sources(&self, profile: &str, lock: &ContextLock, metadata: Option<&Metadata>) -> Result<BTreeMap<String, BTreeSet<String>>, ProfileError> {
+        let mut raws: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let Some(metadata) = metadata else {
+            let legacy = self.home.join("profiles").join(profile).join("source.json");
+            if legacy.try_exists()?
+                && !fs::symlink_metadata(&legacy)?.file_type().is_symlink()
+                && let Ok(doc) = json_ccj::parse(&read_file(&legacy)?)
+                && let Some(url) = doc.get("source").and_then(Value::as_str)
+                && let Ok(id) = SourceId::parse(url)
+            {
+                raws.entry(id.to_string()).or_default().insert(url.to_owned());
+            }
+            return Ok(raws);
+        };
+        raws.entry(metadata.source_id.clone()).or_default().insert(metadata.source.clone());
+        for member in lock.members.iter().filter(|m| m.kind == "context") {
+            let key = metadata.stores.get(&format!("context:{}", member.name)).ok_or(ProfileError::Invalid("context store missing"))?;
+            let files = self.read_store(key)?;
+            let manifest = json_ccj::parse(files.get("agent-context.json").ok_or(ProfileError::Invalid("context manifest missing"))?)?;
+            let declarations = manifest.get("requires").and_then(Value::as_object).into_iter().flat_map(|r| r.values());
+            let urls = declarations.filter_map(Value::as_object).flat_map(|d| d.values()).filter_map(|d| d.get("git").and_then(Value::as_str));
+            for (url, id) in urls.filter_map(|url| SourceId::parse(url).ok().map(|id| (url, id))) {
+                raws.entry(id.to_string()).or_default().insert(url.to_owned());
+            }
+        }
+        Ok(raws)
+    }
+    /// `HW-PARITY-004`/`006`: re-admits an installed lock under the live effective policy before
+    /// `env resolve`/`launch` hand out a managed home. Any member `audit.revocations` names (incl.
+    /// whole-skill tree hashes and legacy `source.json` URLs) refuses `package_revoked`; hardened
+    /// refuses an unsigned path member; git members re-verify signatures against live signers when
+    /// cached and verification is active.
+    pub fn validate_installed_policy(&self, profile: &str, config: &MachineConfig) -> Result<(), ProfileError> {
+        let config = effective_profile_config(config)?;
+        let lock = self.load_lock(profile)?;
+        let meta_path = self.home.join("profiles").join(profile).join("metadata.json");
+        reject_symlinks(&meta_path)?;
+        let metadata = if meta_path.try_exists()? { Some(self.load(profile)?.1) } else { None };
+        let raws = self.raw_sources(profile, &lock, metadata.as_ref())?;
+        let cached_repo = |member: &LockMember| -> Option<(SourceId, PathBuf, bool)> {
+            let src = SourceId::parse(&member.source).ok()?;
+            let root_raw = metadata.as_ref().filter(|m| m.source_id == member.source).map(|m| m.source.as_str());
+            let raw = root_raw.unwrap_or(member.source.as_str());
+            let local = gitops::is_local_source(raw);
+            let repo = if local { gitops::local_cache_dir(&self.home, raw).ok()? } else { gitops::repo_cache_dir(&self.home, &src) };
+            repo.is_dir().then_some((src, repo, local))
+        };
+        for member in &lock.members {
+            let mut extra = Vec::new();
+            if member.kind == "skill" && !member.commit.is_empty()
+                && let Some((_, repo, _)) = cached_repo(member)
+                && let Ok(tree) = skill_tree(&repo, &member.commit, &member.directory)
+            {
+                let bytes: BTreeMap<_, _> = tree.into_iter().map(|(k, v)| (k, v.bytes)).collect();
+                if let Ok(whole) = tree_hash(&bytes, 2) { extra.push(whole); }
+            }
+            check_member_revoked(&config, member, metadata.as_ref(), &raws, &extra)?;
+        }
+        let hardened = matches!(config_posture(&config)?, Posture::Hardened);
+        for member in &lock.members {
+            let what = format!("installed {} package '{}'", member.kind, member.name);
+            if !member.commit.is_empty() {
+                let detail = format!("{what} is no longer admitted by the effective source policy");
+                let src = SourceId::parse(&member.source)?;
+                let (posture, allowed, required, signers) = trust(&config, &src).map_err(|e| member_refusal(e, &detail))?;
+                if (matches!(posture, Posture::Hardened) || required || !signers.is_empty())
+                    && let Some((_, repo, local)) = cached_repo(member)
+                {
+                    let root_ref = metadata.as_ref().filter(|m| m.source_id == member.source).map(|m| m.ref_spec.as_str());
+                    let refs = [Some(member.commit.as_str()), root_ref];
+                    let ok = refs.into_iter().flatten().any(|r| {
+                        gitops::resolve_commit(&repo, r).is_ok_and(|res| {
+                            res.commit == member.commit
+                                && gitops::verify_git_object_trust(&repo, &res, posture, allowed, required || local, &signers).is_ok()
+                        })
+                    });
+                    if !ok {
+                        return Err(refusal(CoreError::SignerNotAuthorized, detail));
+                    }
+                }
+                continue;
+            }
+            if hardened {
+                let detail = format!("{what} is an unsigned path package; the hardened posture admits signed sources only");
+                return Err(refusal(CoreError::HardenedFloorViolation, detail));
+            }
+            // A Go-era lock without metadata records no identity; the reserved local id stands in.
+            let legacy = format!("local.invalid/legacy/{}", member.name);
+            let id = SourceId::parse(metadata.as_ref().map_or(legacy.as_str(), |m| m.source_id.as_str()))?;
+            let detail = format!("{what} is an unsigned path package the effective source policy no longer admits");
+            if !path_admitted(&config, &id).map_err(|e| member_refusal(e, &detail))? {
+                return Err(refusal(CoreError::SignerNotAuthorized, detail));
+            }
+        }
+        Ok(())
     }
     fn skills(
         &self,
@@ -1649,13 +2176,21 @@ impl ProfileManager {
         let _ = sync_dir(&self.home.join("profiles"));
         Ok(())
     }
+    /// The document of the first enabled harness (`claude_code` when none is enabled).
     pub fn compose_profile(&self, name: &str) -> Result<Vec<u8>, ProfileError> {
-        let (l, m) = self.load(name)?;
-        self.compose(&l, &m)
+        let (_, metadata) = self.load(name)?;
+        let harness = enabled_harnesses(metadata.enabled_mask).next().unwrap_or(Harness::ClaudeCode);
+        self.compose_profile_for(name, harness)
+    }
+    /// Offline per-harness render from the verified store; empty when the root has no context.
+    pub fn compose_profile_for(&self, name: &str, harness: Harness) -> Result<Vec<u8>, ProfileError> {
+        let (lock, metadata) = self.load(name)?;
+        let packages = self.packages(&lock, &metadata)?;
+        Ok(self.render(&lock, &packages, core::harness_bit(harness))?.remove(harness.canonical()).unwrap_or_default())
     }
     pub fn profile_status(&self, name: &str) -> Result<ProfileStatus, ProfileError> {
         let (lock, metadata) = self.load(name)?;
-        let expected_context = self.compose(&lock, &metadata)?;
+        let expected_contexts = self.render(&lock, &self.packages(&lock, &metadata)?, metadata.enabled_mask)?;
         let expected_skills: BTreeMap<_, _> = self
             .skills(&lock, &metadata)?
             .into_iter()
@@ -1669,12 +2204,16 @@ impl ProfileManager {
         let mut homes = homes::inspect_managed_homes(&env_root, metadata.enabled_mask)?;
         let lock_digest = sha256_hex(&lock.canonical()?);
         for inspection in &mut homes.homes {
-            use haligward_wire::ident::HarnessExt;
             let h = core::Harness::parse(&inspection.harness)?;
             core::harness_effect_allowed(metadata.enabled_mask, h)?;
             let home = env_root.join(&inspection.harness);
             let (context_path, skills_path) = homes::layout(h);
-            if !read_file(&home.join(context_path)).is_ok_and(|bytes| bytes == expected_context) {
+            let context_matches = match (read_file(&home.join(context_path)), expected_contexts.get(&inspection.harness)) {
+                (Ok(bytes), Some(expected)) => &bytes == expected,
+                (Err(ProfileError::Io(e)), None) => e.kind() == std::io::ErrorKind::NotFound,
+                _ => false,
+            };
+            if !context_matches {
                 inspection
                     .drift
                     .push("root-context: differs from installed lock and store".into());
@@ -1732,7 +2271,6 @@ impl ProfileManager {
         let lock_digest = sha256_hex(&lock.canonical()?);
         for inspection in &mut homes.homes {
             let home = env_root.join(&inspection.harness);
-            use haligward_wire::ident::HarnessExt;
             let (_, skills_path) = homes::layout(core::Harness::parse(&inspection.harness)?);
             homes::locked_mode_drift(&lock, &home.join(skills_path), &mut inspection.drift);
             let marker = read_file(&home.join(".agent-environment.json"))
@@ -1801,6 +2339,8 @@ impl ProfileManager {
                 .ok_or(ProfileError::Invalid("graph identity"))?;
             let kind = if m.kind == "skill" {
                 "skill"
+            } else if m.kind == "mcp" {
+                "mcp-package"
             } else if m.name == lock.root {
                 "root-package"
             } else {
@@ -1826,7 +2366,7 @@ impl ProfileManager {
                     "skill".into(),
                     json!({"origin":"lock","materialization":"UNKNOWN"}),
                 );
-            } else {
+            } else if m.kind == "context" {
                 let index = order
                     .iter()
                     .position(|item| item.name == m.name)
@@ -1841,16 +2381,12 @@ impl ProfileManager {
                 let (parent_id, _) = identities
                     .get(&format!("context:{parent}"))
                     .ok_or(ProfileError::Invalid("graph parent"))?;
-                edges.push(json!({"from":parent_id,"to":node_id,"kind":if m.kind=="skill"{"requires-skill"}else{"requires-context"},"order":index}));
+                let kind = match m.kind.as_str() { "skill" => "requires-skill", "mcp" => "requires-mcp", _ => "requires-context" };
+                edges.push(json!({"from":parent_id,"to":node_id,"kind":kind,"order":index}));
             }
         }
         let mut environments = Vec::new();
-        for h in homes::CATALOG {
-            if core::harness_effect_allowed(enabled_mask, h).is_ok() {
-                use haligward_wire::ident::HarnessExt;
-                environments.push(h.canonical());
-            }
-        }
+        environments.extend(enabled_harnesses(enabled_mask).map(|h| h.canonical()));
         if environments.is_empty() {
             environments.push("none");
         }
@@ -1865,24 +2401,58 @@ impl ProfileManager {
         }))?)
     }
 }
+fn enabled_harnesses(mask: u32) -> impl Iterator<Item = Harness> {
+    homes::CATALOG.into_iter().filter(move |h| core::harness_effect_allowed(mask, *h).is_ok())
+}
+fn mcp_policy(config: &MachineConfig) -> Result<McpPolicy, ProfileError> {
+    let hardened = matches!(config_posture(config)?, Posture::Hardened);
+    Ok(McpPolicy::from_environments(config.raw().get("environments"), hardened))
+}
+/// `HW-PARITY-002` (E2): an applicable `class: "system"` module of a transitive, unwaived member
+/// refuses under `transitive_system_modules: error` (the hardened default) and is reported as
+/// `context_system_module_dropped` under `drop`; system modules never enter the monolithic file.
+fn admit_system_modules(
+    config: &MachineConfig,
+    lock: &ContextLock,
+    packages: &BTreeMap<String, ContextPackage>,
+    mask: u32,
+) -> Result<Vec<String>, ProfileError> {
+    let invalid = || refusal(CoreError::InvalidKnobValue, "environments.transitive_system_modules must be \"drop\" or \"error\"");
+    let policy = TransitiveSystemPolicy::from_config(config.raw()).map_err(|_| invalid())?;
+    let (precedence, waivers) = (lock.precedence.clone().unwrap_or_default(), context::system_module_waivers(config.raw()));
+    let mut dropped = BTreeSet::new();
+    for h in enabled_harnesses(mask) {
+        let check = |policy| context::check_system_modules_with_waivers(lock, &precedence, h, packages, policy, &waivers);
+        match check(policy) {
+            Ok(list) => dropped.extend(list.into_iter().map(|(m, p)| format!("context_system_module_dropped: {m} {p}"))),
+            Err(WireError::InvalidKnobValue) if policy == TransitiveSystemPolicy::Error => {
+                let (member, path) = check(TransitiveSystemPolicy::Drop)?.into_iter().next().unwrap_or_default();
+                let detail = format!(
+                    "context_system_module_transitive: transitive package '{member}' declares system module '{path}' for {}",
+                    h.canonical()
+                );
+                return Err(refusal(CoreError::HardenedFloorViolation, detail));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(dropped.into_iter().collect())
+}
 pub(crate) fn credential_stores(config: &MachineConfig, name: &str) -> BTreeMap<String, String> {
-    let mut stores = BTreeMap::new();
-    if let Some(all) = config
-        .raw()
-        .get("environments")
-        .and_then(|v| v.get("credential_store"))
-    {
-        for selector in ["*", name] {
-            if let Some(entries) = all.get(selector).and_then(Value::as_object) {
-                for (h, value) in entries {
-                    if let Some(value) = value.as_str() {
-                        stores.insert(h.clone(), value.into());
-                    }
-                }
+    per_harness(config, "credential_store", name)
+}
+/// `environments.<knob>.<profile|*>.<harness>`: the profile entry wins over `*` per harness.
+fn per_harness(config: &MachineConfig, knob: &str, name: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let all = config.raw().get("environments").and_then(|v| v.get(knob));
+    for selector in ["*", name] {
+        for (h, value) in all.and_then(|a| a.get(selector)).and_then(Value::as_object).into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                out.insert(h.clone(), value.into());
             }
         }
     }
-    stores
+    out
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1891,6 +2461,9 @@ struct PublicationTarget {
     /// Confined paths relative to the managed root, independent of current masks.
     path: String,
     source: Option<String>,
+    /// A recorded credential passthrough path: its symlink is hashed and moved as itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    link: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1903,25 +2476,21 @@ struct Journal {
     targets: BTreeMap<String, PublicationTarget>,
 }
 impl ProfileManager {
+    /// Live managed surfaces and passthrough links (removed unless republished) plus, with a
+    /// `stage`, every staged entry: context, marker, Claude settings, seeds, skills and links.
     fn publication_targets(
         &self,
         name: &str,
         mask: u32,
-        planned: Option<&ContextLock>,
+        stage: Option<&Path>,
     ) -> Result<BTreeMap<String, PublicationTarget>, ProfileError> {
         ProfileId::parse(name)?;
         let mut targets = BTreeMap::new();
-        let mut add = |path: String, source: Option<String>| {
-            targets.insert(
-                sha256_hex(path.as_bytes()),
-                PublicationTarget { path, source },
-            );
+        let mut add = |path: String, source: Option<String>, link: bool| {
+            targets.insert(sha256_hex(path.as_bytes()), PublicationTarget { path, source, link });
         };
         for file in ["lock.json", "metadata.json"] {
-            add(
-                format!("profiles/{name}/{file}"),
-                planned.map(|_| format!("profile/{file}")),
-            );
+            add(format!("profiles/{name}/{file}"), stage.map(|_| format!("profile/{file}")), false);
         }
         let old_skills: BTreeSet<_> = if self
             .home
@@ -1945,36 +2514,42 @@ impl ProfileManager {
                 Err(CoreError::HarnessDisabled) => continue,
                 Err(e) => return Err(e.into()),
             }
-            use haligward_wire::ident::HarnessExt;
             let harness = h.canonical();
             let base = format!("environments/{name}/{harness}");
             let home = self.home.join(&base);
             for path in homes::managed_paths(&home, h, &old_skills)? {
-                add(format!("{base}/{path}"), None);
+                add(format!("{base}/{path}"), None, false);
             }
-            if let Some(lock) = planned {
-                let (context, skills) = homes::layout(h);
-                let mut paths = vec![context.to_owned(), ".agent-environment.json".into()];
-                if matches!(h, core::Harness::ClaudeCode) {
-                    paths.extend(["settings.json".into(), ".claudememory.json".into()]);
+            let mut links: BTreeSet<String> = homes::live_links(&home)?.into_iter().collect();
+            for path in &links {
+                add(format!("{base}/{path}"), None, true);
+            }
+            let Some(stage) = stage else { continue };
+            let staged = stage.join("environment").join(harness);
+            links.extend(homes::live_links(&staged)?);
+            let (context, skills) = homes::layout(h);
+            let seeds = [context, ".agent-environment.json", "settings.json", ".claudememory.json", ".claude.json", "config.toml"];
+            let mut paths: BTreeSet<String> = seeds.into_iter().map(str::to_owned).chain(links.iter().cloned()).collect();
+            if staged.join(skills).is_dir() {
+                for entry in fs::read_dir(staged.join(skills))? {
+                    let entry = entry?.file_name().into_string().map_err(|_| ProfileError::Invalid("staged skill name"))?;
+                    paths.insert(format!("{skills}/{entry}"));
                 }
-                paths.extend(
-                    lock.members
-                        .iter()
-                        .filter(|m| m.kind == "skill")
-                        .map(|m| format!("{skills}/{}", m.name)),
-                );
-                for path in paths {
-                    add(
-                        format!("{base}/{path}"),
-                        Some(format!("environment/{harness}/{path}")),
-                    );
-                }
+            }
+            for path in paths.into_iter().filter(|p| fs::symlink_metadata(staged.join(p)).is_ok()) {
+                let link = links.contains(&path);
+                add(format!("{base}/{path}"), Some(format!("environment/{harness}/{path}")), link);
             }
         }
         Ok(targets)
     }
-    fn preimage(path: &Path) -> Result<Option<String>, ProfileError> {
+    fn preimage(path: &Path, link: bool) -> Result<Option<String>, ProfileError> {
+        if link && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            use std::os::unix::ffi::OsStrExt;
+            let parent = path.parent().ok_or(ProfileError::Invalid("link parent"))?;
+            directory(parent, false)?;
+            return Ok(Some(format!("link:{}", sha256_hex(fs::read_link(path)?.as_os_str().as_bytes()))));
+        }
         reject_symlinks(path)?;
         if !path.try_exists()? {
             return Ok(None);
@@ -1992,7 +2567,7 @@ impl ProfileManager {
     ) -> Result<BTreeMap<String, Option<String>>, ProfileError> {
         targets
             .iter()
-            .map(|(key, target)| Ok((key.clone(), Self::preimage(&self.home.join(&target.path))?)))
+            .map(|(key, target)| Ok((key.clone(), Self::preimage(&self.home.join(&target.path), target.link)?)))
             .collect()
     }
     fn publish(
@@ -2033,13 +2608,13 @@ impl ProfileManager {
                 let path = self.home.join(&target.path);
                 core::commit_staged_publication(
                     staged,
-                    journal.preimages.get(key) == Some(&Self::preimage(&path)?),
+                    journal.preimages.get(key) == Some(&Self::preimage(&path, target.link)?),
                 )?;
-                if path.try_exists()? {
-                    durable_rename(&path, &stage.join("backup").join(key))?;
+                if present(&path, target.link)? {
+                    rename_entry(&path, &stage.join("backup").join(key), target.link)?;
                 }
                 if let Some(source) = &target.source {
-                    durable_rename(&stage.join(source), &path)?;
+                    rename_entry(&stage.join(source), &path, target.link)?;
                 }
             }
             core::commit_staged_publication(staged, true)?;
@@ -2081,6 +2656,7 @@ impl ProfileManager {
                         PublicationTarget {
                             path: target,
                             source: None,
+                            link: false,
                         },
                     );
                 }
@@ -2093,7 +2669,8 @@ impl ProfileManager {
                 let environment = format!("environments/{}/", journal.name);
                 if !(target.path == profile
                     || target.path.starts_with(&format!("{profile}/"))
-                    || target.path.starts_with(&environment))
+                    || target.path.starts_with(&environment)
+                    || target.path.starts_with("mcp-native-v1/ownership/"))
                     || !seen.insert(&target.path)
                 {
                     return Err(ProfileError::Invalid("journal target path"));
@@ -2110,17 +2687,19 @@ impl ProfileManager {
             if matches!(phase, PublicationPhase::Recovered) {
                 private_dir(&stage.join("graveyard"))?;
                 for (key, target) in &journal.targets {
-                    let backup = stage.join("backup").join(key);
+                    let (backup, link) = (stage.join("backup").join(key), target.link);
                     let target = self.home.join(&target.path);
-                    reject_symlinks(&backup)?;
-                    reject_symlinks(&target)?;
-                    if backup.try_exists()? {
-                        if target.try_exists()? {
-                            durable_rename(&target, &stage.join("graveyard").join(key))?;
+                    if !link {
+                        reject_symlinks(&backup)?;
+                        reject_symlinks(&target)?;
+                    }
+                    if present(&backup, link)? {
+                        if present(&target, link)? {
+                            rename_entry(&target, &stage.join("graveyard").join(key), link)?;
                         }
-                        durable_rename(&backup, &target)?;
-                    } else if journal.preimages.get(key) == Some(&None) && target.try_exists()? {
-                        durable_rename(&target, &stage.join("graveyard").join(key))?;
+                        rename_entry(&backup, &target, link)?;
+                    } else if journal.preimages.get(key) == Some(&None) && present(&target, link)? {
+                        rename_entry(&target, &stage.join("graveyard").join(key), link)?;
                     }
                 }
             }
@@ -2132,5 +2711,55 @@ impl ProfileManager {
             sync_dir(&self.home)?;
         }
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{glob, glob_valid};
+    fn chars(text: &str) -> Vec<char> {
+        text.chars().collect()
+    }
+    fn matches(pattern: &str, text: &str) -> bool {
+        glob_valid(&chars(pattern)) && glob(&chars(pattern), &chars(text))
+    }
+
+    // Claim (P1, Go `filepath.Match`): `source:` globs support classes, ranges, `^` negation (`!`
+    // is a literal character inside `[...]`, matching Go `filepath.Match`), and `\` escapes per
+    // character; `*`/`?` never cross `/` (a class may match it, as in Go); and Go's
+    // `ErrBadPattern` cases are malformed. Each operator has a non-matching counterpart.
+    #[test]
+    fn source_globs_follow_the_go_match_grammar() {
+        for (pattern, text) in [
+            ("example.com/team/[ab]", "example.com/team/a"),
+            ("example.com/team/[a-c]x", "example.com/team/bx"),
+            ("example.com/team/[!a]", "example.com/team/!"),
+            ("example.com/team/[!a]", "example.com/team/a"),
+            ("example.com/team/[^a]", "example.com/team/b"),
+            ("example.com/\\*", "example.com/*"),
+            ("example.com/*/r", "example.com/t/r"),
+            ("a[/]b", "a/b"),
+            ("ex?mple", "example"),
+            ("[\\]]", "]"),
+            ("[a\\-z]", "-"),
+            ("[!]", "!"),
+        ] {
+            assert!(matches(pattern, text), "{pattern} vs {text}");
+        }
+        for (pattern, text) in [
+            ("example.com/team/[ab]", "example.com/team/c"),
+            ("example.com/team/[ab]", "example.com/team/ab"),
+            ("example.com/team/[!a]", "example.com/team/b"),
+            ("example.com/team/[^a]", "example.com/team/a"),
+            ("example.com/\\*", "example.com/x"),
+            ("example.com/*", "example.com/t/r"),
+            ("ex?mple", "ex/mple"),
+            ("[a-c]", "d"),
+            ("[a\\-z]", "m"),
+        ] {
+            assert!(!matches(pattern, text), "{pattern} vs {text}");
+        }
+        for bad in ["[", "[]", "[]a]", "[a", "[a-", "[-a]", "a\\", "[^]"] {
+            assert!(!glob_valid(&chars(bad)), "{bad}");
+        }
     }
 }

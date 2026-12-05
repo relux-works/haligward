@@ -138,6 +138,11 @@ fn entries(v: &Value, key: &str) -> Result<Vec<(String, Value)>> {
     let map = v.get(key).filter(|m| !m.is_null()).map(object).transpose()?;
     map.into_iter().flatten().map(|(k, v)| Ok((String::from(ProfileId::parse(k)?), v.clone()))).collect()
 }
+fn no_commands(v: &mut Value) {
+    if let Some(c) = v.get_mut("commands").filter(|c| c.as_array().is_some_and(Vec::is_empty)) {
+        *c = json!({});
+    }
+}
 fn roots(v: &Value, key: &str) -> Result<Vec<RepoRelPath>> {
     let mut out: Vec<RepoRelPath> = Vec::new();
     for root in v.get(key).map(array).transpose()?.into_iter().flatten() {
@@ -155,6 +160,14 @@ impl SkillRuntimeSpec {
         let (files, commands, dependency_commands, withheld) = (FileSelection::default(), Vec::new(), Vec::new(), Vec::new());
         let mut spec = Self { schema: 1, source, name: None, version: None, files, capabilities: None, commands, dependency_commands, withheld };
         object(v)?;
+        // A legacy empty `"commands": []` declares nothing, exactly like `{}`; a non-empty array
+        // is still refused by the object grammar below.
+        let mut owned = v.clone();
+        no_commands(&mut owned);
+        if let Some(deps) = owned.get_mut("dependencies") {
+            no_commands(deps);
+        }
+        let v = &owned;
         if source == ManifestSource::RuntimeJson {
             // `{commands: {name: path}}` script commands; a `.cmd` path also serves Windows.
             for (name, path) in entries(v, "commands")? {

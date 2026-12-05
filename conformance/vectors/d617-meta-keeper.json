@@ -1,10 +1,11 @@
 {
  "schema": "haligward-conformance-vectors/v1",
  "suite": "d617-meta-keeper",
- "description": "Multi-member meta-keeper-shaped profile: context-lock v1/v2/v4/v5/v6 read compatibility, .agent-environment markers v1..v4, curator-root-context-v2 header and weight-order rendering, and a v7 config.json preserved through Haligward edits.",
+ "description": "Multi-member meta-keeper-shaped profile: context-lock v1/v2/v4/v5/v6 read compatibility, .agent-environment markers v1..v4, curator-root-context-v2 header and weight-order rendering, a v7 config.json preserved through Haligward edits, and byte-identical compose_render documents (Go Monolithic oracle) with E2 transitive system-module admission.",
  "requirements": [
   "CONF-013",
-  "d617"
+  "d617",
+  "HW-PARITY-002"
  ],
  "vectors": [
   {
@@ -4357,6 +4358,2870 @@
      ]
     }
    ]
+  },
+  {
+   "id": "compose-render-claude-code-drops-transitive-system-module",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\nOps notes for claude_code.\n\n## Ops alpha\n\n- one\n- two\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "0885b7c45df9880dba6cd3dbc718abf3b621b63d0f438b9bb643997902f0ef3d",
+   "dropped": [
+    [
+     "keeper-extras",
+     "extras-system.md"
+    ]
+   ]
+  },
+  {
+   "id": "compose-render-codex-cli-selects-codex-modules",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "codex_cli",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-extras 0.9.0\n\nExtras for the codex harness only.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\n## Ops alpha\n\n- one\n- two\n\nOps notes for codex_cli.\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "8928f6f2d436535c2a91dd83c90166ddcb39ca3c08b45c0bc5240704f931cf41",
+   "dropped": []
+  },
+  {
+   "id": "compose-render-transitive-system-error-refused",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "transitive_system_modules": "error",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "compose-render-transitive-system-error-other-harness-admits",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "codex_cli",
+   "transitive_system_modules": "error",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-extras 0.9.0\n\nExtras for the codex harness only.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\n## Ops alpha\n\n- one\n- two\n\nOps notes for codex_cli.\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "8928f6f2d436535c2a91dd83c90166ddcb39ca3c08b45c0bc5240704f931cf41",
+   "dropped": []
+  },
+  {
+   "id": "compose-render-explicit-drop-matches-default",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "transitive_system_modules": "drop",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\nOps notes for claude_code.\n\n## Ops alpha\n\n- one\n- two\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "0885b7c45df9880dba6cd3dbc718abf3b621b63d0f438b9bb643997902f0ef3d",
+   "dropped": [
+    [
+     "keeper-extras",
+     "extras-system.md"
+    ]
+   ]
+  },
+  {
+   "id": "compose-render-allow-admits-transitive-system",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "transitive_system_modules": "allow",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\nOps notes for claude_code.\n\n## Ops alpha\n\n- one\n- two\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "0885b7c45df9880dba6cd3dbc718abf3b621b63d0f438b9bb643997902f0ef3d",
+   "dropped": []
+  },
+  {
+   "id": "compose-render-lower-weight-winner-last-reverses-chapters",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "precedence": {
+    "winner": "lower-weight",
+    "placement": "winner-last"
+   },
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nprecedence: winner=lower-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\nOps notes for claude_code.\n\n## Ops alpha\n\n- one\n- two\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n",
+   "expected_sha256": "443fa15126d0ff970813d362620983cb958efdc26e3548c2f5a18682bf99ea7c",
+   "dropped": [
+    [
+     "keeper-extras",
+     "extras-system.md"
+    ]
+   ]
+  },
+  {
+   "id": "compose-render-umbrella-root-writes-nothing",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0"
+     },
+     "files": {}
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": null,
+   "dropped": [
+    [
+     "keeper-extras",
+     "extras-system.md"
+    ]
+   ]
+  },
+  {
+   "id": "compose-render-module-crlf-refused",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\r\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "compose-render-module-double-trailing-lf-refused",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "compose-render-module-missing-trailing-lf-refused",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "no trailing newline",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Refuse",
+    "code": "invalid_knob_value"
+   }
+  },
+  {
+   "id": "compose-render-unselected-module-bytes-never-checked",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "codex_cli",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "no trailing newline",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base.md": "# Keeper base\n\nShared baseline.\n",
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expected_text": "<!--\ncurator-root-context-v2\nroot: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111\nmember: meta-keeper 1.0.0 commit 1111111111111111111111111111111111111111 weight 10\nmember: keeper-security 2.0.0-rc.1 commit 1111111111111111111111111111111111111111 weight 50 overlay\nmember: keeper-extras 0.9.0 commit 1111111111111111111111111111111111111111 weight 60\nmember: keeper-ops 0.4.1 commit 1111111111111111111111111111111111111111 weight 75\nmember: keeper-base 1.2.0 commit 1111111111111111111111111111111111111111 weight 100\nprecedence: winner=higher-weight placement=winner-last\nlock: sha256:6b01976b41064922b895b3b77bd13ff1be6d47950b30f189d25861829b5bfc3c\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n\n---\n\n## Context: meta-keeper 1.0.0\n\n# Meta keeper\n\nRoot guidance for every harness.\n\n---\n\n## Context: keeper-extras 0.9.0\n\nExtras for the codex harness only.\n\n---\n\n## Context: keeper-ops 0.4.1\n\n## Ops zeta\n\nManifest order wins over path order.\n\n## Ops alpha\n\n- one\n- two\n\nOps notes for codex_cli.\n\n---\n\n## Context: keeper-base 1.2.0\n\n# Keeper base\n\nShared baseline.\n\nTools shared by claude_code and codex_cli.\n",
+   "expected_sha256": "8928f6f2d436535c2a91dd83c90166ddcb39ca3c08b45c0bc5240704f931cf41",
+   "dropped": []
+  },
+  {
+   "id": "compose-render-module-file-missing-closes",
+   "refs": [
+    "d617",
+    "HW-PARITY-002"
+   ],
+   "kind": "compose_render",
+   "lock": {
+    "schema_version": 4,
+    "hash_version": 2,
+    "root": "meta-keeper",
+    "members": [
+     {
+      "kind": "context",
+      "name": "keeper-base",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-base",
+      "version": "1.2.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 100,
+      "required_by": [
+       "keeper-ops",
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-extras",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-extras",
+      "version": "0.9.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 60,
+      "required_by": [
+       "keeper-ops"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-ops",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-ops",
+      "version": "0.4.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 75,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": false
+     },
+     {
+      "kind": "context",
+      "name": "keeper-security",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/keeper-security",
+      "version": "2.0.0-rc.1",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 50,
+      "required_by": [
+       "meta-keeper"
+      ],
+      "overlay": true
+     },
+     {
+      "kind": "context",
+      "name": "meta-keeper",
+      "source": "gitlab.example.net/group/sub/repo",
+      "directory": "contexts/meta-keeper",
+      "version": "1.0.0",
+      "commit": "1111111111111111111111111111111111111111",
+      "weight": 10,
+      "required_by": [],
+      "overlay": false
+     }
+    ],
+    "precedence": {
+     "winner": "higher-weight",
+     "placement": "winner-last"
+    },
+    "codex_settings": {},
+    "codex_settings_contributions": []
+   },
+   "harness": "claude_code",
+   "packages": {
+    "meta-keeper": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "meta-keeper",
+      "version": "1.0.0",
+      "context": {
+       "modules": [
+        {
+         "path": "root.md"
+        },
+        {
+         "path": "system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "root.md": "# Meta keeper\n\nRoot guidance for every harness.\n",
+      "system.md": "Root system prompt: admitted, never part of the monolithic document.\n"
+     }
+    },
+    "keeper-security": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-security",
+      "version": "2.0.0-rc.1",
+      "context": {
+       "modules": [
+        {
+         "path": "security-system.md",
+         "class": "system"
+        }
+       ]
+      }
+     },
+     "files": {
+      "security-system.md": "Overlay system prompt: direct, admitted.\n"
+     }
+    },
+    "keeper-extras": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-extras",
+      "version": "0.9.0",
+      "context": {
+       "modules": [
+        {
+         "path": "extras.md",
+         "environments": [
+          "codex_cli"
+         ]
+        },
+        {
+         "path": "extras-system.md",
+         "class": "system",
+         "environments": [
+          "claude_code"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "extras.md": "Extras for the codex harness only.\n",
+      "extras-system.md": "Transitive system prompt that must never reach a harness unadmitted.\n"
+     }
+    },
+    "keeper-ops": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-ops",
+      "version": "0.4.1",
+      "context": {
+       "modules": [
+        {
+         "path": "ops/zeta.md"
+        },
+        {
+         "path": "ops/claude.md",
+         "environments": [
+          "claude_code"
+         ]
+        },
+        {
+         "path": "ops/alpha.md"
+        },
+        {
+         "path": "ops/codex.md",
+         "environments": [
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "ops/zeta.md": "## Ops zeta\n\nManifest order wins over path order.\n",
+      "ops/claude.md": "Ops notes for claude_code.\n",
+      "ops/alpha.md": "## Ops alpha\n\n- one\n- two\n",
+      "ops/codex.md": "Ops notes for codex_cli.\n"
+     }
+    },
+    "keeper-base": {
+     "manifest": {
+      "schema_version": 1,
+      "name": "keeper-base",
+      "version": "1.2.0",
+      "context": {
+       "modules": [
+        {
+         "path": "base.md"
+        },
+        {
+         "path": "base-tools.md",
+         "environments": [
+          "claude_code",
+          "codex_cli"
+         ]
+        }
+       ]
+      }
+     },
+     "files": {
+      "base-tools.md": "Tools shared by claude_code and codex_cli.\n"
+     }
+    }
+   },
+   "expect": {
+    "verdict": "Close",
+    "code": "evidence_unavailable"
+   }
   }
  ]
 }

@@ -3,17 +3,18 @@
 use crate::{
     loc, mock,
     outcome::{Expect, check_outcome, outcome},
-    vectors::{GuardFile, OrderMember, PrecedenceSpec, SourceParse},
+    vectors::{ComposePackage, GuardFile, OrderMember, PrecedenceSpec, Presence, SourceParse},
 };
 use haligward_core as hc;
 use haligward_wire::{
     WireError,
     context::{
-        ContextLock, ContextManifest, EnvMarker, FileSelection, LockMember, Precedence,
-        QuickValidateExit, SkillFile, SkillFilter, SkillManifest, emitted_order, quick_validate,
-        render_root_context_v2,
+        ContextLock, ContextManifest, ContextPackage, EnvMarker, FileSelection, LockMember,
+        Precedence, QuickValidateExit, SkillFile, SkillFilter, SkillManifest,
+        TransitiveSystemPolicy, check_system_modules, emitted_order, quick_validate,
+        render_monolithic_for_harness, render_root_context_v2,
     },
-    ident::SourceId,
+    ident::{HarnessExt, SourceId},
     json_ccj,
     providers_wire::{SkillRuntimeCapabilities, SkillRuntimeExecRequest},
     skill::{ManifestSource, SkillInstallMode, SkillRuntimeSpec},
@@ -228,6 +229,79 @@ pub fn context_manifest(manifest: &Value, is_root: bool, expect: &Expect) -> Res
         return Err("core and wire disagree on non-root weights".into());
     }
     Ok(())
+}
+
+/// Inputs of one `compose_render` vector.
+pub struct ComposeCase<'a> {
+    pub lock: &'a Value,
+    pub precedence: Option<&'a PrecedenceSpec>,
+    pub harness: &'a str,
+    pub policy: Option<&'a str>,
+    pub packages: &'a BTreeMap<String, ComposePackage>,
+}
+
+type Composed = (Vec<(String, String)>, Option<Vec<u8>>);
+
+fn compose(case: &ComposeCase<'_>) -> Result<Result<Composed, WireError>, String> {
+    let policy = match case.policy {
+        None | Some("drop") => TransitiveSystemPolicy::Drop,
+        Some("error") => TransitiveSystemPolicy::Error,
+        Some("allow") => TransitiveSystemPolicy::Allow,
+        Some(other) => return Err(format!("unknown transitive_system_modules {other:?}")),
+    };
+    let lock = ContextLock::parse(&bytes_of(case.lock)?).map_err(|e| format!("lock refused: {}", e.code()))?;
+    let hash = lock.hash().map_err(|e| format!("hash: {}", e.code()))?;
+    let precedence = match case.precedence {
+        Some(s) => Precedence { winner: s.winner.clone(), placement: s.placement.clone() },
+        None => lock.precedence.clone().unwrap_or_default(),
+    };
+    let harness = hc::Harness::parse(case.harness).map_err(|e| format!("harness: {}", e.code()))?;
+    let mut packages = BTreeMap::new();
+    for (name, p) in case.packages {
+        let built = ContextManifest::parse(&bytes_of(&p.manifest)?).and_then(|m| {
+            ContextPackage::from_manifest(&m, |path| p.files.get(path).map(|t| t.clone().into_bytes()))
+        });
+        match built {
+            Ok(pkg) => packages.insert(name.clone(), pkg),
+            Err(e) => return Ok(Err(e)),
+        };
+    }
+    Ok(check_system_modules(&lock, &precedence, harness, &packages, policy).and_then(|dropped| {
+        Ok((dropped, render_monolithic_for_harness(&lock, &hash, &precedence, harness, &packages)?))
+    }))
+}
+
+/// `HW-PARITY-002`: the rendered bytes, the "no document" case and the dropped system modules
+/// equal the pinned Go oracle output; the pinned digest is re-derived from the pinned text.
+pub fn compose_render(
+    case: &ComposeCase<'_>,
+    expected_text: &Presence<String>,
+    expected_sha256: Option<&str>,
+    dropped: &[(String, String)],
+    expect: &Expect,
+) -> Result<(), String> {
+    let result = compose(case)?;
+    check_outcome(&outcome(&result), expect)?;
+    let Ok((got_dropped, document)) = result else { return Ok(()) };
+    if got_dropped != dropped {
+        return Err(format!("dropped {got_dropped:?} != pinned {dropped:?}"));
+    }
+    match (expected_text, &document) {
+        (Presence::Omitted, _) => Err("admitting compose_render vector pins no expected_text".into()),
+        (Presence::Null, None) => Ok(()),
+        (Presence::Null, Some(_)) => Err("a document was rendered where none is pinned".into()),
+        (Presence::Value(_), None) => Err("no document was rendered".into()),
+        (Presence::Value(want), Some(got)) => {
+            let digest = hex::encode(Sha256::digest(want.as_bytes()));
+            if expected_sha256.is_some_and(|pinned| pinned != digest) {
+                return Err(format!("pinned sha256 does not match the pinned text ({digest})"));
+            }
+            if got.as_slice() != want.as_bytes() {
+                return Err(format!("rendered bytes differ:\n{}", String::from_utf8_lossy(got)));
+            }
+            Ok(())
+        }
+    }
 }
 
 pub fn skill_manifest(manifest: &Value, expect: &Expect) -> Result<(), String> {
@@ -564,4 +638,39 @@ pub fn skill_advertised(args: &Value) -> WireOp {
     Ok(decoded
         .advertised_mask()
         .map(|adv| json!({"advertised": adv, "enforceable": decoded.enforceable_mask()})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{paths, vectors::{Case, load_suite}};
+
+    // Claim: the compose_render checker passes the pinned d617 vector and fails each planted
+    // violation with its own reason: one changed byte, a wrong digest, a wrong dropped list, an
+    // omitted or null expectation for a written document, and a wrong verdict.
+    #[test]
+    fn compose_render_checker_detects_planted_violations() -> Result<(), String> {
+        let suite = load_suite(&paths::vectors_dir().join("d617-meta-keeper.json")).map_err(|e| format!("{e:#}"))?;
+        let found = suite.vectors.iter().find_map(|v| match &v.case {
+            Case::ComposeRender { lock, precedence, harness, transitive_system_modules, packages, expected_text: Presence::Value(text), expected_sha256, dropped, expect } if !dropped.is_empty() => {
+                Some((ComposeCase { lock, precedence: precedence.as_ref(), harness, policy: transitive_system_modules.as_deref(), packages }, text, expected_sha256, dropped, expect))
+            }
+            _ => None,
+        });
+        let (case, text, sha, dropped, expect) = found.ok_or("no admitting compose_render vector with dropped modules")?;
+        compose_render(&case, &Presence::Value(text.clone()), sha.as_deref(), dropped, expect)?;
+        let fails = |text: Presence<String>, sha: Option<&str>, dropped: &[(String, String)], expect: &Expect, why: &str| {
+            match compose_render(&case, &text, sha, dropped, expect) {
+                Err(e) if e.contains(why) => Ok(()),
+                other => Err(format!("planted violation {why:?} not detected: {other:?}")),
+            }
+        };
+        fails(Presence::Value(format!("{text} ")), None, dropped, expect, "rendered bytes differ")?;
+        fails(Presence::Value(text.clone()), Some(&"0".repeat(64)), dropped, expect, "pinned sha256")?;
+        fails(Presence::Value(text.clone()), None, &[], expect, "dropped")?;
+        fails(Presence::Omitted, None, dropped, expect, "pins no expected_text")?;
+        fails(Presence::Null, None, dropped, expect, "none is pinned")?;
+        let refuse = Expect { verdict: "Refuse".into(), code: Some("invalid_knob_value".into()), value: None };
+        fails(Presence::Value(text.clone()), None, dropped, &refuse, "expected Refuse")
+    }
 }

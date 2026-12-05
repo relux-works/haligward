@@ -85,6 +85,29 @@ pub fn replay_case(vector: &Vector, ctx: &Ctx) -> Result<(), String> {
             precedence.as_ref(),
             upgrade,
         ),
+        Case::ComposeRender {
+            lock,
+            precedence,
+            harness,
+            transitive_system_modules,
+            packages,
+            expected_text,
+            expected_sha256,
+            dropped,
+            expect,
+        } => wire_cases::compose_render(
+            &wire_cases::ComposeCase {
+                lock,
+                precedence: precedence.as_ref(),
+                harness,
+                policy: transitive_system_modules.as_deref(),
+                packages,
+            },
+            expected_text,
+            expected_sha256.as_deref(),
+            dropped,
+            expect,
+        ),
         Case::ContextManifest {
             manifest,
             is_root,
@@ -275,7 +298,7 @@ pub fn gate4(ctx: &Ctx) -> Report {
             "gate4",
             "loc-measured",
             &format!(
-                "production core={} shell={} std_side={} lean={} total={} (ceilings core<=7490 shell<=9640 total<=20930); tests={} (spec figure 4000, reported); grand_total={} (ceiling 24930); conformance_runner={} (not counted)",
+                "production core={} shell={} std_side={} lean={} total={} (ceilings core<=7490 shell<=9640 total<=20930); tests={} (ceiling 14000); grand_total={} (ceiling 34930); conformance_runner={} (not counted)",
                 m.core,
                 m.shell,
                 m.std_side(),

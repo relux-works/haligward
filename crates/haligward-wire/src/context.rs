@@ -472,6 +472,179 @@ pub fn render_root_context_v2(
     out.push_str(&format!("precedence: winner={} placement={}\nlock: {}\ngenerated: Haligward environments revision 1 (.spec/SPEC-COMPILED.md)\nnotice: generated file; direct edits are unsupported and are detected as drift; update the source profile repository or its composed profiles instead\n-->\n",precedence.winner,precedence.placement,lock_hash));
     Ok(out)
 }
+/// Go `ValidateModuleBytes`: UTF-8, LF-only, non-empty, exactly one trailing LF.
+pub fn validate_module_bytes(payload: &[u8]) -> Result<()> {
+    if std::str::from_utf8(payload).is_err()
+        || payload.contains(&b'\r')
+        || !payload.ends_with(b"\n")
+        || payload.ends_with(b"\n\n")
+    {
+        return Err(WireError::InvalidKnobValue);
+    }
+    Ok(())
+}
+/// Go `ChapterPart`: `---` LF LF `## Context: <name> <version>` LF.
+pub fn chapter_part(member: &LockMember) -> Vec<u8> {
+    format!("---\n\n## Context: {} {}\n", member.name, member.version).into_bytes()
+}
+/// One declared module of a context member with its exact bytes; `class` `""` means `root`,
+/// empty `environments` means every harness (a declared selector is never empty).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextModule {
+    pub path: String,
+    pub class: String,
+    pub environments: Vec<String>,
+    pub bytes: Vec<u8>,
+}
+/// Go `Package`: `has_context` is false for a pure umbrella without a `context` section.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ContextPackage {
+    pub has_context: bool,
+    pub modules: Vec<ContextModule>,
+}
+impl ContextPackage {
+    /// Modules in manifest order; `read` returns the bytes of `context/<path>`.
+    pub fn from_manifest(
+        manifest: &ContextManifest,
+        mut read: impl FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Result<Self> {
+        let Some(context) = manifest.raw().get("context") else {
+            return Ok(Self::default());
+        };
+        let mut modules = Vec::new();
+        for m in array(member(context, "modules")?)? {
+            let path = string(member(m, "path")?)?.to_owned();
+            let class = m.get("class").map(string).transpose()?.unwrap_or("root").to_owned();
+            let mut environments = Vec::new();
+            for e in m.get("environments").map(array).transpose()?.into_iter().flatten() {
+                environments.push(string(e)?.to_owned());
+            }
+            let bytes = read(&path).ok_or(WireError::EvidenceUnavailable)?;
+            modules.push(ContextModule { path, class, environments, bytes });
+        }
+        Ok(Self { has_context: true, modules })
+    }
+}
+/// `environments.transitive_system_modules`: the config spells exactly `drop` or `error`
+/// (Go parity); `Allow` is the programmatic opt-in that admits every transitive package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitiveSystemPolicy {
+    Drop,
+    Error,
+    Allow,
+}
+impl TransitiveSystemPolicy {
+    /// Absent selects `error` under hardened posture and `drop` otherwise.
+    pub fn from_config(config: &Value) -> Result<Self> {
+        match config.get("environments").and_then(|e| e.get("transitive_system_modules")) {
+            None if config.get("security_posture").and_then(Value::as_str) == Some("hardened") => {
+                Ok(Self::Error)
+            }
+            None => Ok(Self::Drop),
+            Some(v) => match v.as_str() {
+                Some("drop") => Ok(Self::Drop),
+                Some("error") => Ok(Self::Error),
+                _ => Err(WireError::InvalidKnobValue),
+            },
+        }
+    }
+}
+/// `environments.system_module_waivers[].package`: transitive packages admitted by name.
+pub fn system_module_waivers(config: &Value) -> BTreeSet<String> {
+    let waivers = config.get("environments").and_then(|e| e.get("system_module_waivers"));
+    waivers.and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|w| w.get("package").and_then(Value::as_str).map(str::to_owned))
+        .collect()
+}
+/// Go `Applicable`: modules of `class` that apply to `harness`, in manifest order.
+pub fn applicable_modules<'a>(pkg: &'a ContextPackage, class: &str, harness: Harness) -> Vec<&'a ContextModule> {
+    let (class, id) = (if class.is_empty() { "root" } else { class }, harness.canonical());
+    pkg.modules
+        .iter()
+        .filter(|m| m.class == class || (m.class.is_empty() && class == "root"))
+        .filter(|m| m.environments.is_empty() || m.environments.iter().any(|e| e == id))
+        .collect()
+}
+/// Go `Monolithic`: `None` when the root declares no context; otherwise the header, then per
+/// member with applicable root modules its chapter part and validated modules, joined by LF.
+pub fn render_monolithic_for_harness(
+    lock: &ContextLock,
+    lock_hash: &str,
+    precedence: &Precedence,
+    harness: Harness,
+    packages: &BTreeMap<String, ContextPackage>,
+) -> Result<Option<Vec<u8>>> {
+    if !packages.get(&lock.root).ok_or(WireError::EvidenceUnavailable)?.has_context {
+        return Ok(None);
+    }
+    let mut parts = vec![render_root_context_v2(lock, lock_hash, precedence)?.into_bytes()];
+    let (w, p) = precedence.rules()?;
+    for member in emitted_order(&lock.members, w, p)? {
+        let pkg = packages.get(&member.name).ok_or(WireError::EvidenceUnavailable)?;
+        let modules = applicable_modules(pkg, "root", harness);
+        if !modules.is_empty() {
+            parts.push(chapter_part(&member));
+        }
+        for m in modules {
+            validate_module_bytes(&m.bytes)?;
+            parts.push(m.bytes.clone());
+        }
+    }
+    Ok(Some(parts.join(&b'\n')))
+}
+/// Go `DirectSet`: the root, active overlays, and members the root or an overlay requires.
+fn direct_set(lock: &ContextLock) -> BTreeSet<&str> {
+    let contexts = || lock.members.iter().filter(|m| m.kind == "context");
+    let overlays: BTreeSet<&str> = contexts().filter(|m| m.overlay).map(|m| m.name.as_str()).collect();
+    let mut direct = overlays.clone();
+    direct.insert(lock.root.as_str());
+    for m in contexts() {
+        if m.required_by.iter().any(|r| *r == lock.root || overlays.contains(r.as_str())) {
+            direct.insert(m.name.as_str());
+        }
+    }
+    direct
+}
+/// E2 admission without waivers; see [`check_system_modules_with_waivers`].
+pub fn check_system_modules(
+    lock: &ContextLock,
+    precedence: &Precedence,
+    harness: Harness,
+    packages: &BTreeMap<String, ContextPackage>,
+    policy: TransitiveSystemPolicy,
+) -> Result<Vec<(String, String)>> {
+    check_system_modules_with_waivers(lock, precedence, harness, packages, policy, &BTreeSet::new())
+}
+/// Go `ClassifySystemModules`: applicable `system` modules of transitive, unwaived members in
+/// emitted order. `Drop` returns them as `(member, path)` diagnostics, `Error` refuses when any
+/// exists, `Allow` admits them all.
+pub fn check_system_modules_with_waivers(
+    lock: &ContextLock,
+    precedence: &Precedence,
+    harness: Harness,
+    packages: &BTreeMap<String, ContextPackage>,
+    policy: TransitiveSystemPolicy,
+    waivers: &BTreeSet<String>,
+) -> Result<Vec<(String, String)>> {
+    lock.validate()?;
+    let (w, p) = precedence.rules()?;
+    let direct = direct_set(lock);
+    let mut dropped = Vec::new();
+    for member in emitted_order(&lock.members, w, p)? {
+        let pkg = packages.get(&member.name).ok_or(WireError::EvidenceUnavailable)?;
+        if direct.contains(member.name.as_str()) || waivers.contains(&member.name) {
+            continue;
+        }
+        for m in applicable_modules(pkg, "system", harness) {
+            dropped.push((member.name.clone(), m.path.clone()));
+        }
+    }
+    match policy {
+        TransitiveSystemPolicy::Error if !dropped.is_empty() => Err(WireError::InvalidKnobValue),
+        TransitiveSystemPolicy::Allow => Ok(Vec::new()),
+        _ => Ok(dropped),
+    }
+}
 
 macro_rules! document {
     ($name:ident, $validate:ident) => {
@@ -568,8 +741,16 @@ fn validate_context(v: &Value) -> Result<()> {
                 enumeration(c, "root|system")?;
             }
             if let Some(envs) = m.get("environments") {
+                // Go `identifierList(raw, true)`: a declared selector is non-empty and unique.
+                let mut seen = BTreeSet::new();
                 for e in array(envs)? {
                     Harness::parse(string(e)?)?;
+                    if !seen.insert(string(e)?) {
+                        return Err(WireError::InvalidKnobValue);
+                    }
+                }
+                if seen.is_empty() {
+                    return Err(WireError::InvalidKnobValue);
                 }
             }
         }
@@ -817,6 +998,11 @@ fn validate_marker(v: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+/// Managed-home marker writer version: `7` for a Codex home carrying `codex_seed_record`,
+/// otherwise `3`; the reader keeps `1..=4 | 7`.
+pub const fn preferred_marker_version(has_codex_seed: bool) -> u16 {
+    if has_codex_seed { 7 } else { 3 }
 }
 impl EnvMarker {
     /// Current requested writer is v4, retaining the v3 hash-v2 field grammar.

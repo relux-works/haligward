@@ -1,8 +1,9 @@
 //! Bounded Git object reads. Trust decisions belong to the core and SSHSIG codec.
 #![forbid(unsafe_code)]
-use crate::profiles::ProfileError;
-use haligward_core::{Posture, SigAlg, evaluate_source_trust, path_confinement_step};
+use crate::profiles::{ProfileError, refusal};
+use haligward_core::{CoreError, Posture, SigAlg, evaluate_source_trust, path_confinement_step};
 use haligward_wire::{
+    WireError,
     ident::{RepoRelPath, SourceId, repo_cache_key},
     sshsig::{self, PublicKey, SignerAlg, SshSig},
 };
@@ -227,7 +228,7 @@ fn git_exec(
         }
         if start.elapsed() > timeout {
             guard.stop();
-            return Err(ProfileError::Invalid("git timeout"));
+            return Err(refusal(CoreError::EvidenceUnavailable, "git timeout"));
         }
         thread::sleep(Duration::from_millis(5));
     };
@@ -240,10 +241,13 @@ fn git_exec(
                 .and_then(|result| result),
         );
     }
-    if !status.success() {
-        return Err(ProfileError::Invalid("git command failed"));
-    }
     let mut results = results.into_iter();
+    if !status.success() {
+        let stderr = results.nth(1).and_then(Result::ok).unwrap_or_default();
+        let code = status.code().map_or_else(|| "signal".into(), |c| c.to_string());
+        let detail = format!("git failed (exit {code}): {}", sanitize_git_stderr(&stderr));
+        return Err(refusal(CoreError::EvidenceUnavailable, detail.trim_end_matches([':', ' '])));
+    }
     let stdout = results
         .next()
         .ok_or(ProfileError::Invalid("git stdout"))??;
@@ -251,6 +255,58 @@ fn git_exec(
         .next()
         .ok_or(ProfileError::Invalid("git stderr"))??;
     Ok(stdout)
+}
+/// A URL word without its `?query`/`#fragment` and with any userinfo, found by the last `@`
+/// before the query (a password may hold an unencoded `/`), replaced by `***`. The URL ends at a
+/// quote or angle bracket, which is kept.
+fn redact_url(scheme: &str, rest: &str) -> String {
+    let trimmed = rest.trim_end_matches(['\'', '"', '<', '>', '`', ':', ';', ',', ')', ']']);
+    let suffix = rest.strip_prefix(trimmed).unwrap_or_default();
+    let url = trimmed.split(['?', '#']).next().unwrap_or_default();
+    match url.rsplit_once('@') {
+        Some((_, host)) => {
+            let host = host.trim_end_matches(['\'', '"', '<', '>', '`', ':', ';', ',', ')', ']']);
+            format!("{scheme}://***@{host}{suffix}")
+        }
+        None => format!("{scheme}://{url}{suffix}"),
+    }
+}
+/// `HW-PARITY-007` (`P2`): Git stderr reduced to at most 240 printable ASCII characters, with URL
+/// userinfo, query and fragment, `Authorization` values (with or without a space after the colon),
+/// bearer values and token-shaped words redacted before it reaches any diagnostic.
+pub fn sanitize_git_stderr(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    // Words still to redact after an authorization header or credential scheme word.
+    let mut pending = 0u8;
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| {
+            let lower = word.to_ascii_lowercase();
+            let bare = lower.trim_start_matches(['\'', '"', '(', '<']);
+            let after = pending > 0;
+            pending = pending.saturating_sub(1);
+            if let Some((_, value)) = bare.split_once("authorization:") {
+                // `Authorization: <scheme> <credential>`, or `Authorization:<scheme> <credential>`.
+                pending = if value.is_empty() { 2 } else { 1 };
+                return "[redacted]".into();
+            }
+            if ["bearer", "basic", "token"].contains(&bare) {
+                pending = pending.max(1);
+            }
+            if let Some((scheme, rest)) = word.split_once("://") {
+                return if after { "[redacted]".into() } else { redact_url(scheme, rest) };
+            }
+            let token_shaped = word.len() >= 32
+                && !word.contains('/')
+                && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=+.".contains(&b));
+            let secret_prefix = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xox", "x-access-token"]
+                .iter()
+                .any(|prefix| bare.starts_with(prefix));
+            let secret_pair = ["token=", "password=", "passwd=", "secret=", "sig=", "signature=", "key="].iter().any(|k| bare.contains(k));
+            if after || token_shaped || secret_prefix || secret_pair { "[redacted]".into() } else { word.to_owned() }
+        })
+        .collect();
+    words.join(" ").chars().filter(|c| matches!(c, ' '..='~')).take(240).collect()
 }
 fn bounded_pipe(reader: impl Read) -> Result<Vec<u8>, ProfileError> {
     let mut bytes = Vec::new();
@@ -543,6 +599,191 @@ pub fn resolve_commit(repo_dir: &Path, ref_spec: &str) -> Result<ResolvedGitRef,
         raw_object,
     })
 }
+/// `InstallRequest::ref_spec` and `requires.*.range` spelling of a SemVer selector (`HW-PARITY-006`).
+pub const RANGE_PREFIX: &str = "range:";
+/// Exact references resolve as before; `range:<expr>` selects the highest satisfying SemVer tag.
+pub fn resolve_reference(repo_dir: &Path, reference: &str) -> Result<ResolvedGitRef, ProfileError> {
+    match reference.strip_prefix(RANGE_PREFIX) {
+        Some(range) => resolve_semver_range(repo_dir, range),
+        None => resolve_commit(repo_dir, reference),
+    }
+}
+/// SemVer 2.0 precedence over `MAJOR.MINOR.PATCH[-pre]`; build metadata is never a candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SemVer {
+    core: [u64; 3],
+    pre: Vec<PreId>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PreId {
+    Num(u64),
+    Alpha(String),
+}
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.core, self.pre.is_empty(), &self.pre).cmp(&(other.core, other.pre.is_empty(), &other.pre))
+    }
+}
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+/// One coerced comparator: `want` ordering (or equality when `inclusive`) against `version`.
+struct Comparator {
+    want: std::cmp::Ordering,
+    inclusive: bool,
+    version: SemVer,
+}
+fn number(part: &str) -> Option<u64> {
+    let canonical = part == "0" || !part.starts_with('0');
+    (canonical && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok())?
+}
+fn prerelease(text: &str) -> Option<Vec<PreId>> {
+    text.split('.')
+        .map(|id| match id {
+            "" => None,
+            _ if id.bytes().all(|b| b.is_ascii_digit()) => number(id).map(PreId::Num),
+            _ if id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(PreId::Alpha(id.into())),
+            _ => None,
+        })
+        .collect()
+}
+fn parse_semver(text: &str) -> Option<SemVer> {
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, prerelease(pre)?),
+        None => (text, Vec::new()),
+    };
+    let mut parts = core.split('.').map(number);
+    let version = SemVer { core: [parts.next()??, parts.next()??, parts.next()??], pre };
+    parts.next().is_none().then_some(version)
+}
+/// The node-semver subset of the Go resolver: `=`, `<`, `<=`, `>`, `>=`, `^`, `~`, x-ranges.
+/// `None` is the any-comparator; exclusive upper bounds are `<X.Y.Z-0`.
+fn primitive(text: &str) -> Option<Vec<Option<Comparator>>> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let op = ["<=", ">=", "<", ">", "=", "^", "~"].into_iter().find(|op| text.starts_with(op)).unwrap_or("");
+    let rest = text.strip_prefix(op)?;
+    let rest = rest.strip_prefix('v').unwrap_or(rest);
+    let (core, pre) = match rest.split_once('-') {
+        Some((core, pre)) => (core, prerelease(pre)?),
+        None => (rest, Vec::new()),
+    };
+    let mut nums = Vec::new();
+    let mut wild = false;
+    for (index, part) in core.split('.').enumerate() {
+        if index > 2 {
+            return None;
+        }
+        if matches!(part, "*" | "x" | "X") {
+            wild = true;
+        } else if wild {
+            number(part)?;
+        } else {
+            nums.push(number(part)?);
+        }
+    }
+    let at = |n: usize| nums.get(n).copied().unwrap_or(0);
+    if nums.is_empty() {
+        return (!matches!(op, ">" | "<") && pre.is_empty()).then(|| vec![None]);
+    }
+    if !pre.is_empty() && nums.len() != 3 {
+        return None;
+    }
+    let (major, minor, patch) = (at(0), at(1), at(2));
+    let (has_minor, has_patch) = (nums.len() > 1, nums.len() > 2);
+    let full = SemVer { core: [major, minor, patch], pre };
+    let stable = |core| SemVer { core, pre: Vec::new() };
+    let bound = |core| SemVer { core, pre: vec![PreId::Num(0)] };
+    let c = |want, inclusive, version| Some(Comparator { want, inclusive, version });
+    let next_major = [major.checked_add(1)?, 0, 0];
+    let next_minor = [major, minor.checked_add(1)?, 0];
+    Some(match op {
+        "" | "=" if has_patch => vec![c(Equal, true, full)],
+        "" | "=" => vec![c(Greater, true, full), c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
+        ">=" => vec![c(Greater, true, full)],
+        ">" if has_patch => vec![c(Greater, false, full)],
+        ">" => vec![c(Greater, true, stable(if has_minor { next_minor } else { next_major }))],
+        "<" if has_patch => vec![c(Less, false, full)],
+        "<" => vec![c(Less, false, bound([major, if has_minor { minor } else { 0 }, 0]))],
+        "<=" if has_patch => vec![c(Less, true, full)],
+        "<=" => vec![c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
+        "^" => {
+            let upper = if major != 0 || !has_minor {
+                next_major
+            } else if minor != 0 || !has_patch {
+                [0, minor.checked_add(1)?, 0]
+            } else {
+                [0, 0, patch.checked_add(1)?]
+            };
+            vec![c(Greater, true, full), c(Less, false, bound(upper))]
+        }
+        _ => vec![c(Greater, true, full), c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
+    })
+}
+/// `||`-joined sets of space- or comma-separated comparators; `latest` spells `*`.
+fn parse_range(text: &str) -> Option<Vec<Vec<Option<Comparator>>>> {
+    if text.is_empty() || text.trim() != text || text.contains(['\t', '\r', '\n']) {
+        return None;
+    }
+    if text == "latest" {
+        return Some(vec![vec![None]]);
+    }
+    text.split("||")
+        .map(|set| {
+            let parts: Vec<_> = set.split([' ', ',']).filter(|p| !p.is_empty()).collect();
+            let sets = parts.into_iter().map(primitive).collect::<Option<Vec<_>>>()?;
+            (!sets.is_empty()).then(|| sets.into_iter().flatten().collect())
+        })
+        .collect()
+}
+/// A prerelease satisfies a set only when one of its comparators names a prerelease of the same
+/// `MAJOR.MINOR.PATCH`, so `*`/`latest` select the highest stable tag.
+fn satisfies(range: &[Vec<Option<Comparator>>], version: &SemVer) -> bool {
+    range.iter().any(|set| {
+        let matched = set.iter().flatten().all(|c| {
+            let order = version.cmp(&c.version);
+            order == c.want || c.inclusive && order == std::cmp::Ordering::Equal
+        });
+        matched
+            && (version.pre.is_empty()
+                || set.iter().flatten().any(|c| !c.version.pre.is_empty() && c.version.core == version.core))
+    })
+}
+/// `HW-PARITY-006` (`P1-2`): the highest tag (optional `v`, preferred on a tie) satisfying
+/// `range`, pinned through `resolve_commit` so the lock records its exact commit and signed tags
+/// keep their name binding. `latest` alone falls back to the default branch when the repository
+/// carries no SemVer tag at all; any other unmatched range refuses.
+pub fn resolve_semver_range(repo_dir: &Path, range: &str) -> Result<ResolvedGitRef, ProfileError> {
+    verify_origin(repo_dir)?;
+    let printable: String = range.chars().filter(|c| matches!(c, ' '..='~')).take(80).collect();
+    let parsed = parse_range(range)
+        .ok_or_else(|| refusal(CoreError::InvalidKnobValue, format!("invalid semver range '{printable}'")))?;
+    let listing = text(git(Some(repo_dir), &["tag", "--list"])?)?;
+    let mut tagged = false;
+    let mut best: Option<(SemVer, bool, &str)> = None;
+    for tag in listing.lines() {
+        let Some(version) = parse_semver(tag.strip_prefix('v').unwrap_or(tag)) else {
+            continue;
+        };
+        tagged = true;
+        let prefixed = tag.starts_with('v');
+        if satisfies(&parsed, &version) && best.as_ref().is_none_or(|(v, p, _)| (&version, prefixed) > (v, *p)) {
+            best = Some((version, prefixed, tag));
+        }
+    }
+    match best {
+        Some((_, _, tag)) => resolve_commit(repo_dir, &format!("refs/tags/{tag}")),
+        None if range == "latest" && !tagged => {
+            let head = text(git(Some(repo_dir), &["symbolic-ref", "--quiet", "HEAD"])?)?;
+            resolve_commit(repo_dir, &head)
+        }
+        None => Err(refusal(
+            CoreError::InvalidKnobValue,
+            format!("range_conflict: no version tag satisfies '{printable}'"),
+        )),
+    }
+}
 pub fn verify_git_object_trust(
     repo_dir: &Path,
     resolved: &ResolvedGitRef,
@@ -565,16 +806,28 @@ pub fn verify_git_object_trust(
     let headers = object_headers(&raw)?;
     let lines: Vec<_> = headers.split(|b| *b == b'\n').collect();
     let mut binding = !resolved.is_tag;
+    // A configured signer policy for the source demands a verified signature even when the
+    // posture and `require_source_signers` leave signatures optional.
+    let require_signers = require_signers || !trusted_signers.is_empty();
+    // `HW-PARITY-003`: with no signer authority in play nothing is parsed, so PGP/x509-signed
+    // objects install as unsigned; once verification is active only SSHSIG is a format.
+    let verifying = matches!(posture, Posture::Hardened) || require_signers;
+    const SSH_ARMOR: &[u8] = b"-----BEGIN SSH SIGNATURE-----";
     let signed = if resolved.is_tag {
         let target = tag_target(&raw, resolved.expected_tag.as_deref())?;
         binding = target == resolved.commit;
         let has_signature = raw
             .windows(b"-----BEGIN ".len())
             .any(|w| w == b"-----BEGIN ");
-        if has_signature {
-            Some(sshsig::extract_git_tag_signed_payload_and_target(&raw, target)?.0)
-        } else {
+        let ssh_armor = raw
+            .windows(SSH_ARMOR.len() + 2)
+            .any(|w| w.strip_prefix(b"\n").and_then(|w| w.strip_suffix(b"\n")) == Some(SSH_ARMOR));
+        if !verifying || !has_signature {
             None
+        } else if !ssh_armor {
+            return Err(WireError::UnsupportedSignatureFormat.into());
+        } else {
+            Some(sshsig::extract_git_tag_signed_payload_and_target(&raw, target)?.0)
         }
     } else {
         let signatures: Vec<_> = lines
@@ -594,8 +847,14 @@ pub fn verify_git_object_trust(
                 "git signature header does not match object format",
             ));
         }
-        if signatures.is_empty() {
+        let armor = lines.iter().find_map(|line| {
+            line.strip_prefix(expected)
+                .and_then(|value| value.strip_prefix(b" "))
+        });
+        if signatures.is_empty() || !verifying {
             None
+        } else if armor != Some(SSH_ARMOR) {
+            return Err(WireError::UnsupportedSignatureFormat.into());
         } else {
             Some(sshsig::extract_git_commit_signed_payload(&raw)?)
         }

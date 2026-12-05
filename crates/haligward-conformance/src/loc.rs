@@ -72,14 +72,14 @@ pub struct Ceilings {
 }
 
 impl Ceilings {
-    /// Ceilings fixed by `HW-CORE-002`.
+    /// Ceilings fixed by `HW-CORE-002` and amended for test suites by `SPEC-024` `HW-PARITY-008`.
     pub const SPEC: Self = Self {
         total: 20_930,
         core: 7_490,
         shell: 9_640,
         lean: 3_800,
-        tests: 4_000,
-        grand_total: 24_930,
+        tests: 14_000,
+        grand_total: 34_930,
     };
 }
 
@@ -305,7 +305,7 @@ pub fn gate(root: &Path, ceilings: Ceilings) -> Vec<(String, Result<(), String>)
 ///
 /// `HW-SKILL-006`: no `script_worker` exception exists; the closed skill mode is spelled
 /// `ScriptV1` in Rust and `"script-worker-v1"` only as a wire literal.
-pub const COMPAT_EXCEPTIONS: [(&str, &str); 2] = [
+pub const COMPAT_EXCEPTIONS: [(&str, &str); 5] = [
     // Legacy config knob kept readable; not a package subsystem.
     ("", "mcp_package_allowlist"),
     // A local flag in the config edit path, unrelated to the stripped runtime store.
@@ -313,6 +313,11 @@ pub const COMPAT_EXCEPTIONS: [(&str, &str); 2] = [
         "crates/haligward-shell/src/config_store.rs",
         "runtime_store_written",
     ),
+    // Built-in native credential directory name for Antigravity (`SPEC-024` `HW-PARITY-001`).
+    ("crates/haligward-shell/src/homes.rs", "gemini"),
+    // Security Audit S4 forbidden MCP env-name blocklist entries (`SPEC-024` `HW-PARITY-005`).
+    ("crates/haligward-shell/src/mcp_native.rs", "npm_config"),
+    ("crates/haligward-shell/src/mcp_native.rs", "gemini_api_key"),
 ];
 
 /// Whether `word`, seen in the file at `path`, is a scoped compatibility word.

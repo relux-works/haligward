@@ -1117,8 +1117,11 @@ fn publication_preview_and_use_fail_without_partial_mutations() -> Result {
         .write(true)
         .open(f.state().join(".publication-lock"))?;
     lock.lock()?;
-    f.refused(&["--dry-run", "profile", "sync", "starter"], "invalid_knob_value")?;
-    f.refused(&["profile", "use", "starter"], "invalid_knob_value")?;
+    // HW-PARITY-007: a busy publication closes with config_preimage_changed (exit 3), never usage.
+    for args in [&["--dry-run", "profile", "sync", "starter"][..], &["profile", "use", "starter"]] {
+        f.refused(args, "config_preimage_changed")?;
+        assert_eq!(f.run(args)?.status.code(), Some(3), "{args:?}");
+    }
     assert_eq!(fs::read(f.config())?, before);
     assert!(!f.state().join("current").exists());
     drop(lock);
@@ -1588,13 +1591,43 @@ fn bug008_skill_bearing_roles_nameless_manifest_and_hw_core_003_diagnostics() ->
         "--revision",
         &missing_rev,
     ])?;
-    assert_eq!(missing.status.code(), Some(2));
+    // HW-PARITY-007: a module absent from the pinned tree is missing evidence (Close, exit 3).
+    assert_eq!(missing.status.code(), Some(3));
     let err: Value = serde_json::from_slice(&missing.stderr)?;
+    assert_eq!(err.pointer("/error/code"), Some(&json!("evidence_unavailable")));
     assert!(
         err.pointer("/error/detail")
             .and_then(Value::as_str)
             .is_some_and(|d| d.contains("STACK_RUST.md") && d.contains("ap-cap-stack-rust")),
         "unexpected error: {err}"
     );
+    Ok(())
+}
+
+// Claim (P1-2, P1-9, P2): the new selectors and views are wired with usage-class exits only for
+// usage faults: an empty `--range` or `--range` with `--tag` exits 2 before any source is read, an
+// unknown `profile mcp` action exits 2, `env status --check` on clean (empty) homes exits 0 with
+// `"ok": true`, and `env resolve --format` names the shell/env forms in its help. Limit: drift,
+// selector resolution and the shell/env lines over real homes are proven in `e2e_cli`.
+#[test]
+fn range_mcp_check_and_resolve_format_usage_contracts() -> Result {
+    let f = Fixture::new()?;
+    let missing = f.root.join("missing");
+    let source = utf8(&missing)?;
+    for (args, code) in [
+        (vec!["profile", "install", source, "--range", ""], "invalid_knob_value"),
+        (vec!["profile", "install", source, "--range", "^1.0.0", "--tag", "v1.0.0"], "duplicate_argument"),
+        (vec!["profile", "mcp", "rebuild", "starter"], "invalid_knob_value"),
+    ] {
+        let out = f.run(&args)?;
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(serde_json::from_slice::<Value>(&out.stderr)?.pointer("/error/code"), Some(&json!(code)), "{args:?}");
+    }
+    assert_eq!(f.ok(&["env", "status", "--check"])?.get("ok"), Some(&json!(true)));
+    assert!(!f.state().exists());
+    let help = String::from_utf8(f.run(&["help", "env", "resolve"])?.stdout)?;
+    assert!(help.contains("--format compact|json|shell|env") && help.contains("export VAR='...'"), "{help}");
+    let help = String::from_utf8(f.run(&["help", "profile", "mcp"])?.stdout)?;
+    assert!(help.contains("profile mcp <status|install|repair>") && help.contains("--env HARNESS"), "{help}");
     Ok(())
 }

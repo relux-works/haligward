@@ -1,8 +1,10 @@
 //! Real black-box E2E (`CONF-014`): the compiled `haligward` and `haligward-skill-runtime`
 //! binaries against an ephemeral Ed25519-signed Git repository and an isolated `$HOME`.
 #![forbid(unsafe_code)]
+use haligward_shell::homes::{CATALOG, harness_env_spec};
+use haligward_wire::ident::HarnessExt;
 use serde_json::{Value, json};
-use std::{error::Error, fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output}};
+use std::{collections::BTreeMap, error::Error, fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output}};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const SKILL_RUNNER: &str = env!("CARGO_BIN_EXE_haligward-skill-runtime");
 const HARNESSES: [&str; 4] = ["antigravity", "claude_code", "codex_cli", "kimi_code"];
@@ -248,6 +250,21 @@ fn skill_exec_runs_only_locked_signed_runtime_commands() -> Result {
         assert_eq!((reply.pointer("/exec/stdout"), reply.pointer("/exec/exit_code")), (Some(&json!(expected)), Some(&json!(0))));
         assert!(!e.root.join("project/pwn").exists());
     }
+    // P0-4: a revocation added after install stops execution — the skill by its selected or
+    // whole-tree hash, or its granting consumer by source — where the same command just ran.
+    let meta = read_json(&e.root.join("home/.haligward/profiles/starter/metadata.json"))?;
+    let selected = meta.pointer("/stores/skill:worker").and_then(Value::as_str).ok_or("worker store")?.to_owned();
+    let worker_dir = e.root.join("repo/skills/worker");
+    let mut listed = Vec::new();
+    files(&worker_dir, &worker_dir, &mut listed)?;
+    let tree = listed.iter().map(|(path, _)| Ok((path.clone(), fs::read(worker_dir.join(path))?))).collect::<Result<BTreeMap<_, _>>>()?;
+    let whole = haligward_wire::json_ccj::tree_hash(&tree, 2)?;
+    assert_ne!(whole, format!("sha256:{selected}"));
+    for entry in [format!("sha256:{selected}"), whole, "source:local.invalid/*/repo".to_owned()] {
+        e.config(json!({"/providers/skill_runtime": runner, "/script_interpreters": pins, "/audit": {"revocations": [entry]}}))?;
+        failed(e.exec("worker", "lint", &argv)?, 4, "package_revoked")?;
+    }
+    e.config(json!({"/providers/skill_runtime": runner, "/script_interpreters": pins}))?;
     let verified = e.cmd(&["skill", "exec", "--skill", "worker", "--command", "run", "--verified"]).output()?;
     assert!(String::from_utf8_lossy(&verified.stderr).contains("unknown flag '--verified'"));
     refused(e.exec("worker", "gocli", &[])?, "unsupported_executable_skill", 1284)?;
@@ -280,5 +297,431 @@ fn skill_exec_runs_only_locked_signed_runtime_commands() -> Result {
     fs::write(&meta_path, serde_json::to_vec(&meta)?)?;
     e.config(json!({"/providers/skill_runtime": runner, "/script_interpreters": pins}))?;
     refused(e.exec("inert", "run", &[])?, "unsupported_executable_skill", 1284)?;
+    Ok(())
+}
+
+// ---- SPEC-024 parity (P0/P1/P2) over the compiled CLI ----------------------------------------
+
+/// A failure exits `exit` with nothing on stdout and the closed `code` on stderr; returns the detail.
+fn failed(out: Output, exit: i32, code: &str) -> Result<String> {
+    assert_eq!((out.status.code(), out.stdout.is_empty()), (Some(exit), true), "{}", String::from_utf8_lossy(&out.stderr));
+    let err: Value = serde_json::from_slice(&out.stderr)?;
+    assert_eq!(err.pointer("/error/code"), Some(&json!(code)), "{err}");
+    Ok(err.pointer("/error/detail").and_then(Value::as_str).unwrap_or_default().to_owned())
+}
+fn put(path: &Path, body: &str) -> Result {
+    fs::create_dir_all(path.parent().ok_or("parent")?)?;
+    Ok(fs::write(path, body)?)
+}
+fn read_json(path: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+fn ctx(name: &str, modules: Value, requires: Value) -> String {
+    json!({"schema_version":2,"name":name,"version":"1.0.0","context":{"modules":modules},"requires":requires}).to_string()
+}
+fn env_dir(e: &E2e, profile: &str) -> PathBuf {
+    e.root.join("home/.haligward/environments").join(profile)
+}
+fn install(e: &E2e, name: &str, extra: &[&str]) -> Result<Output> {
+    let repo = e.root.join("repo");
+    let base = ["profile", "install", repo.to_str().ok_or("utf8")?, "--name", name];
+    Ok(e.cmd(&[&base[..], extra].concat()).output()?)
+}
+fn compose(e: &E2e, name: &str, harness: &str) -> Result<String> {
+    Ok(e.ok(&["profile", "compose", name, "--harness", harness])?.as_str().ok_or("document")?.to_owned())
+}
+/// `(environment, state)` of every `mcp` row in a CLI reply.
+fn states(reply: &Value, key: &str) -> Vec<(String, String)> {
+    let rows = reply.get(key).and_then(Value::as_array).into_iter().flatten();
+    rows.map(|r| [r.get("environment"), r.get("state")].map(|v| v.and_then(Value::as_str).unwrap_or_default().to_owned()).into()).collect()
+}
+
+// Claim (P0-1, P1-9, P2): with native files under the isolated `$HOME`, `profile install` links
+// (never copies) the Antigravity token from the built-in `.gemini` dir, the four Kimi files and the
+// Codex `auth.json`; seeds Codex `config.toml` once (Seed C: native `[mcp_servers]`/`[projects]`
+// stripped, marker v7) and Claude `.claude.json`; every other marker is v3, never v4. Tool edits to
+// both seeds survive `sync`, a `--dry-run` sync changes no live lock, `env resolve` prints the
+// selector plus the forced Antigravity token storage as `shell`/`env` lines, and `profile remove`
+// drops the managed links but never the native files. Limit: Claude has no macOS link by design.
+#[test]
+fn native_credentials_link_and_seeds_provision_once() -> Result {
+    let e = E2e::new()?;
+    seed(&e, "context")?;
+    e.config(json!({}))?;
+    let native = e.root.join("home");
+    let links = [
+        ("antigravity", "antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/antigravity-oauth-token"),
+        ("codex_cli", "auth.json", ".codex/auth.json"),
+        ("kimi_code", "credentials", ".kimi-code/credentials"),
+        ("kimi_code", "config.toml", ".kimi-code/config.toml"),
+        ("kimi_code", "region", ".kimi-code/region"),
+        ("kimi_code", "device_id", ".kimi-code/device_id"),
+    ];
+    for (_, _, target) in links {
+        put(&native.join(target), target)?;
+    }
+    let codex_native = "model = \"m1\"\n\n[mcp_servers.native]\ncommand = \"native-mcp\"\n\n[projects.\"/w\"]\ntrust_level = \"trusted\"\n";
+    put(&native.join(".codex/config.toml"), codex_native)?;
+    let installed = e.ok(&["profile", "install", e.root.join("repo").to_str().ok_or("utf8")?, "--name", "starter"])?;
+    let env = env_dir(&e, "starter");
+    let linked = || -> Result {
+        for (h, rel, target) in links {
+            let path = env.join(h).join(rel);
+            assert!(fs::symlink_metadata(&path)?.file_type().is_symlink(), "{h}/{rel}");
+            assert_eq!(fs::read_link(&path)?, native.join(target));
+        }
+        Ok(())
+    };
+    linked()?;
+    let codex = fs::read_to_string(env.join("codex_cli/config.toml"))?;
+    assert!(codex.starts_with("model = \"m1\"\n") && !codex.contains("mcp_servers") && !codex.contains("projects"), "{codex}");
+    for h in HARNESSES {
+        let marker = read_json(&env.join(h).join(".agent-environment.json"))?;
+        assert_eq!(marker.get("version"), Some(&json!(if h == "codex_cli" { 7 } else { 3 })), "{h}");
+    }
+    let codex_marker = read_json(&env.join("codex_cli/.agent-environment.json"))?;
+    assert_eq!(codex_marker.get("codex_seed_record"), Some(&json!({"revision":"C","native_mcp_servers":["native"]})));
+    let agy_marker = read_json(&env.join("antigravity/.agent-environment.json"))?;
+    assert_eq!(agy_marker.pointer("/passthrough/0/path"), Some(&json!("antigravity-cli/antigravity-oauth-token")));
+    let mut claude = read_json(&env.join("claude_code/.claude.json"))?;
+    assert_eq!(claude.get("hasCompletedOnboarding"), Some(&json!(true)));
+    let versions = e.ok(&["env", "status", "--profile", "starter"])?;
+    let homes = versions.get("homes").and_then(Value::as_array).ok_or("homes")?;
+    assert!(homes.iter().all(|h| h.get("marker_version") != Some(&json!(4))) && homes.len() == 4);
+    fs::write(env.join("codex_cli/config.toml"), format!("{codex}approval = \"never\"\n"))?;
+    claude.as_object_mut().ok_or("claude")?.insert("toolOwned".into(), json!(1));
+    fs::write(env.join("claude_code/.claude.json"), serde_json::to_vec(&claude)?)?;
+    e.commit(&[("ROOT.md", "Root chapter, revised.\n".into(), 0o644)])?;
+    let dry = e.ok(&["--dry-run", "profile", "sync", "starter"])?;
+    assert_eq!(dry.get("dry_run"), Some(&json!(true)));
+    assert_ne!(dry.get("lock_sha256"), installed.get("lock_sha256"));
+    assert_eq!(e.ok(&["profile", "status", "starter"])?.get("lock_sha256"), installed.get("lock_sha256"));
+    let synced = e.ok(&["profile", "sync", "starter"])?;
+    assert_eq!(synced.get("lock_sha256"), dry.get("lock_sha256"));
+    assert!(fs::read_to_string(env.join("codex_cli/config.toml"))?.ends_with("approval = \"never\"\n"));
+    assert_eq!(read_json(&env.join("claude_code/.claude.json"))?.get("toolOwned"), Some(&json!(1)));
+    linked()?;
+    let resolve = |format: &str| -> Result<Vec<String>> {
+        let out = e.cmd(&["env", "resolve", "--profile", "starter", "--harness", "antigravity", "--format", format]).output()?;
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        Ok(String::from_utf8(out.stdout)?.lines().map(str::to_owned).collect())
+    };
+    let home = env.join("antigravity");
+    let home = home.to_str().ok_or("utf8")?;
+    let shell = ["export AGY_CLI_FORCE_FILE_TOKEN_STORAGE='true'".to_owned(), format!("export ANTIGRAVITY_HOME='{home}'")];
+    assert_eq!(resolve("shell")?, shell);
+    assert_eq!(resolve("env")?, ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true".to_owned(), format!("ANTIGRAVITY_HOME={home}")]);
+    let json_reply = e.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--format", "json"])?;
+    assert_eq!(json_reply.get("env"), Some(&json!({"CODEX_HOME": env.join("codex_cli")})));
+    failed(e.cmd(&["env", "resolve", "--profile", "starter", "--harness", "antigravity", "--format", "yaml"]).output()?, 2, "invalid_knob_value")?;
+    e.ok(&["profile", "remove", "starter", "--confirm"])?;
+    for (h, rel, target) in links {
+        assert!(fs::symlink_metadata(env.join(h).join(rel)).is_err(), "{h}/{rel}");
+        assert_eq!(fs::read_to_string(native.join(target))?, target);
+    }
+    assert_eq!(fs::read_to_string(native.join(".codex/config.toml"))?, codex_native);
+    Ok(())
+}
+
+// Claim (P0-2): install renders one E2 document per harness: an `environments` selector reaches
+// only the named harnesses, each member with applicable modules opens with its `## Context: <name>
+// <version>` ChapterPart, `class: system` bytes never reach a document, and every live context file
+// equals `profile compose --harness`. A transitive (non-direct) system module refuses
+// `hardened_floor_violation` under the hardened default before anything is published, while
+// `transitive_system_modules: "drop"` installs and reports it in `warnings`; a CRLF module refuses.
+#[test]
+fn per_harness_documents_and_transitive_system_modules() -> Result {
+    let e = E2e::new()?;
+    let modules = json!([{"path":"ROOT.md"},{"path":"CLAUDE_ONLY.md","environments":["claude_code"]},{"path":"CODEX_ONLY.md","environments":["codex_cli","kimi_code"]}]);
+    e.commit(&[
+        ("agent-context.json", ctx("starter", modules, json!({"contexts":{"child":{"directory":"ctx/child"}}})), 0o644),
+        ("ROOT.md", "Root chapter.\n".into(), 0o644),
+        ("CLAUDE_ONLY.md", "Claude only.\n".into(), 0o644),
+        ("CODEX_ONLY.md", "Codex only.\n".into(), 0o644),
+        ("ctx/child/agent-context.json", ctx("child", json!([{"path":"CHILD.md"}]), json!({"contexts":{"deep":{"directory":"ctx/deep"}}})), 0o644),
+        ("ctx/child/CHILD.md", "Child chapter.\n".into(), 0o644),
+        ("ctx/deep/agent-context.json", ctx("deep", json!([{"path":"DEEP.md"},{"path":"SYS.md","class":"system"}]), json!({})), 0o644),
+        ("ctx/deep/DEEP.md", "Deep chapter.\n".into(), 0o644),
+        ("ctx/deep/SYS.md", "System rule.\n".into(), 0o644),
+    ])?;
+    e.config(json!({}))?;
+    let detail = failed(install(&e, "starter", &[])?, 4, "hardened_floor_violation")?;
+    assert!(detail.starts_with("context_system_module_transitive: transitive package 'deep' declares system module 'SYS.md'"), "{detail}");
+    assert!(!e.root.join("home/.haligward/profiles/starter").exists() && !env_dir(&e, "starter").exists());
+    e.config(json!({"/environments/transitive_system_modules": "drop"}))?;
+    let installed = e.ok(&["profile", "install", e.root.join("repo").to_str().ok_or("utf8")?, "--name", "starter"])?;
+    assert_eq!(installed.get("warnings"), Some(&json!(["context_system_module_dropped: deep SYS.md"])));
+    for h in CATALOG {
+        let doc = compose(&e, "starter", h.canonical())?;
+        assert_eq!(doc, fs::read_to_string(env_dir(&e, "starter").join(h.canonical()).join(harness_env_spec(h).context_path))?);
+        for (name, body) in [("starter", "Root chapter."), ("child", "Child chapter."), ("deep", "Deep chapter.")] {
+            assert!(doc.contains(&format!("---\n\n## Context: {name} 1.0.0\n\n{body}\n")), "{}: {doc}", h.canonical());
+        }
+        assert_eq!(doc.contains("Claude only."), h.canonical() == "claude_code");
+        assert_eq!(doc.contains("Codex only."), ["codex_cli", "kimi_code"].contains(&h.canonical()));
+        assert!(!doc.contains("System rule."));
+    }
+    e.commit(&[("ctx/child/CHILD.md", "Child chapter.\r\n".into(), 0o644)])?;
+    let detail = failed(e.cmd(&["profile", "sync", "starter"]).output()?, 4, "invalid_knob_value")?;
+    assert!(detail.contains("'CHILD.md' must be UTF-8, LF-only"), "{detail}");
+    assert!(compose(&e, "starter", "claude_code")?.contains("Child chapter.\n"));
+    Ok(())
+}
+
+// Claim (P0-3, P0-4, P1-3, P1-4): a PGP-armored commit refuses `unsupported_signature_format`
+// (Close, exit 3) under hardened signer policy while the SSH-signed head installs (control).
+// Unwired knobs (`audit_registries`, non-empty `projects`, `audit.source_policy`) fail closed with
+// exit 2; a `source:` revocation glob over the source refuses `package_revoked` (exit 4) and a
+// non-matching glob admits. An empty `allowed_sources` refuses `source_not_allowed` under hardened
+// and admits under permissive. Without signers, a permissive local directory installs as an
+// unsigned path member pinned by `state_sha256` only after full source admission: an explicit
+// `require_source_signers: true` refuses `source_signers_missing` and an allowlist without its
+// identity `source_not_allowed`. `env resolve` re-admits the installed member, so the same profile
+// resolves under permissive and refuses `hardened_floor_violation` once the config is hardened;
+// hardened refuses a new install of it `source_signers_missing`.
+// Limit: the permissive pass of an unparsed PGP signature needs no signer authority, which the CLI
+// always enforces for local Git sources, so that half is covered in `profile_homes`.
+#[test]
+fn trust_knob_allowlist_and_path_policies_fail_closed() -> Result {
+    let e = E2e::new()?;
+    seed(&e, "context")?;
+    let tree = e.git(&["rev-parse", "HEAD^{tree}"])?;
+    let head = e.git(&["rev-parse", "HEAD"])?;
+    let unsigned = e.git(&["commit-tree", &tree, "-p", &head, "-m", "web merge"])?;
+    let armor = "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n\n";
+    let raw = e.git(&["cat-file", "commit", &unsigned])?.replacen("\n\n", armor, 1) + "\n";
+    fs::write(e.root.join("pgp-object"), raw)?;
+    let object = e.git(&["hash-object", "-w", "-t", "commit", e.root.join("pgp-object").to_str().ok_or("utf8")?])?;
+    e.git(&["update-ref", "refs/heads/pgp", &object])?;
+    e.config(json!({}))?;
+    failed(install(&e, "pgp", &["--ref", "refs/heads/pgp"])?, 3, "unsupported_signature_format")?;
+    assert!(!e.root.join("home/.haligward/profiles/pgp").exists());
+    assert!(install(&e, "signed", &["--ref", "refs/heads/main"])?.status.success());
+    for knob in [json!({"/audit_registries": ["https://registry.example.invalid"]}), json!({"/projects": {"demo": {}}}), json!({"/audit": {"source_policy": {"mode": "strict"}}})] {
+        e.config(knob.clone())?;
+        failed(e.cmd(&["env", "status"]).output()?, 2, "invalid_knob_value")?;
+        assert!(!install(&e, "knob", &[])?.status.success(), "{knob}");
+    }
+    e.config(json!({"/audit": {"revocations": ["source:local.invalid/*/repo"]}}))?;
+    let detail = failed(install(&e, "revoked", &[])?, 4, "package_revoked")?;
+    assert_eq!(detail, "context package 'starter' is revoked by audit.revocations");
+    e.config(json!({"/audit": {"revocations": ["source:example.invalid/*"]}}))?;
+    assert!(install(&e, "kept", &[])?.status.success());
+    e.config(json!({"/allowed_sources": []}))?;
+    failed(install(&e, "open", &[])?, 4, "source_not_allowed")?;
+    e.config(json!({"/allowed_sources": ["example.invalid"]}))?;
+    failed(install(&e, "open", &[])?, 4, "source_not_allowed")?;
+    e.config(json!({"/allowed_sources": [], "/security_posture": "permissive"}))?;
+    assert!(install(&e, "open", &[])?.status.success());
+    let plain = e.root.join("plain");
+    let manifest = ctx("plain", json!([{"path":"PLAIN.md"}]), json!({}));
+    put(&plain.join("agent-context.json"), &manifest)?;
+    put(&plain.join("PLAIN.md"), "Plain chapter.\n")?;
+    let path = plain.to_str().ok_or("utf8")?;
+    e.config(json!({"/security_posture": "permissive", "/environments/source_signers": {}}))?;
+    failed(e.cmd(&["profile", "install", path, "--name", "plain"]).output()?, 4, "source_signers_missing")?;
+    let permissive = json!({"/security_posture": "permissive", "/environments/source_signers": {}, "/environments/require_source_signers": false});
+    let mut narrowed = permissive.clone();
+    narrowed.as_object_mut().ok_or("config")?.insert("/allowed_sources".into(), json!(["github.com/example"]));
+    e.config(narrowed)?;
+    failed(e.cmd(&["profile", "install", path, "--name", "plain"]).output()?, 4, "source_not_allowed")?;
+    assert!(!e.root.join("home/.haligward/profiles/plain").exists());
+    e.config(permissive)?;
+    e.ok(&["profile", "install", path, "--name", "plain"])?;
+    let lock = read_json(&e.root.join("home/.haligward/profiles/plain/lock.json"))?;
+    let member = lock.pointer("/members/0").ok_or("member")?;
+    let state = haligward_wire::json_ccj::tree_hash(&BTreeMap::from([("PLAIN.md".into(), b"Plain chapter.\n".to_vec()), ("agent-context.json".into(), manifest.into_bytes())]), 2)?;
+    assert_eq!(member.get("state_sha256").and_then(Value::as_str).map(|s| format!("sha256:{s}")), Some(state));
+    assert!(member.get("commit").and_then(Value::as_str).is_none_or(str::is_empty));
+    assert!(compose(&e, "plain", "claude_code")?.contains("Plain chapter.\n"));
+    let resolve = || e.cmd(&["env", "resolve", "--profile", "plain", "--harness", "codex_cli"]).output();
+    assert!(resolve()?.status.success());
+    e.config(json!({"/environments/source_signers": {}}))?;
+    let detail = failed(resolve()?, 4, "hardened_floor_violation")?;
+    assert!(detail.starts_with("installed context package 'plain' is an unsigned path package"), "{detail}");
+    failed(e.cmd(&["profile", "install", path, "--name", "hardened-plain"]).output()?, 4, "source_signers_missing")?;
+    Ok(())
+}
+
+/// Root requiring the `tools` stdio MCP package whose server passes `env_names`.
+fn seed_mcp(e: &E2e, env_names: &[&str]) -> Result {
+    let root = json!({"schema_version":2,"name":"starter","version":"1.0.0","context":{"modules":[{"path":"ROOT.md"}]},"requires":{"mcp":{"tools":{"directory":"mcp/tools"}}}});
+    let server = json!({"schema_version":1,"name":"tools","version":"1.0.0","server":{"transport":"stdio","command":"tools-mcp","args":["--stdio"],"env_names":env_names}});
+    e.commit(&[("agent-context.json", root.to_string(), 0o644), ("ROOT.md", "Root chapter.\n".into(), 0o644), ("mcp/tools/agent-mcp.json", server.to_string(), 0o644)])
+}
+// Claim (P1-1): an allowlisted stdio `requires.mcp` server is written by the built-in native
+// writers into all four managed homes during install, with one `0o600` ownership record per home
+// in the same publication. `profile mcp status` reports `unchanged`; a deleted native file is
+// `missing`, a hand-edited entry `drift`; `repair --dry-run` only plans (`would:repaired`), and
+// `repair --env` restores that harness alone while drift is never clobbered. Hardened without an
+// allowlist refuses, and S4 refuses `LD_PRELOAD`, `NPM_CONFIG_USERCONFIG`, `npm_config_registry`
+// and `GEMINI_API_KEY` even when passable; each refused install publishes nothing.
+#[test]
+fn requires_mcp_native_writers_status_repair_and_s4() -> Result {
+    let e = E2e::new()?;
+    seed_mcp(&e, &["TOOLS_TOKEN"])?;
+    e.config(json!({"/environments/passable_env_names": ["TOOLS_TOKEN"]}))?;
+    let detail = failed(install(&e, "starter", &[])?, 4, "mcp_contribution_policy_refused")?;
+    assert!(detail.contains("non-empty environments.mcp_package_allowlist"), "{detail}");
+    e.config(json!({"/environments/mcp_package_allowlist": ["local.invalid"], "/environments/passable_env_names": ["TOOLS_TOKEN"]}))?;
+    let installed = e.ok(&["profile", "install", e.root.join("repo").to_str().ok_or("utf8")?, "--name", "starter"])?;
+    let all = |state: &str| HARNESSES.map(|h| (h.to_owned(), state.to_owned())).to_vec();
+    assert_eq!(states(&installed, "mcp"), all("added"));
+    let env = env_dir(&e, "starter");
+    let native = |h: haligward_core::Harness| env.join(h.canonical()).join(harness_env_spec(h).mcp_path);
+    for h in CATALOG {
+        assert!(fs::read_to_string(native(h))?.contains("tools-mcp"), "{}", h.canonical());
+    }
+    let mut owners = Vec::new();
+    files(&e.root.join("home/.haligward/mcp-native-v1/ownership"), &e.root.join("home"), &mut owners)?;
+    assert_eq!((owners.len(), owners.iter().all(|(_, mode)| *mode == 0o600)), (4, true), "{owners:?}");
+    let status = || e.ok(&["profile", "mcp", "status", "starter"]);
+    assert_eq!(states(&status()?, "rows"), all("unchanged"));
+    let [_, claude, _, kimi] = CATALOG;
+    fs::remove_file(native(claude))?;
+    let edited = fs::read_to_string(native(kimi))?.replace("--stdio", "--edited");
+    fs::write(native(kimi), &edited)?;
+    let expected = |claude_state: &str| vec![("antigravity".into(), "unchanged".into()), ("claude_code".into(), claude_state.into()), ("codex_cli".into(), "unchanged".into()), ("kimi_code".into(), "drift".into())];
+    assert_eq!(states(&status()?, "rows"), expected("missing"));
+    let dry = e.ok(&["profile", "mcp", "repair", "starter", "--dry-run"])?;
+    assert_eq!((states(&dry, "rows"), dry.get("published")), (expected("would:repaired"), Some(&json!(false))));
+    assert!(!native(claude).exists());
+    let repaired = e.ok(&["profile", "mcp", "repair", "starter", "--env", "claude_code"])?;
+    assert_eq!((states(&repaired, "rows"), repaired.get("published")), (vec![("claude_code".into(), "repaired".into())], Some(&json!(true))));
+    assert_eq!(states(&status()?, "rows"), expected("unchanged"));
+    assert_eq!(fs::read_to_string(native(kimi))?, edited);
+    failed(e.cmd(&["profile", "mcp", "rebuild", "starter"]).output()?, 2, "invalid_knob_value")?;
+    for name in ["LD_PRELOAD", "NPM_CONFIG_USERCONFIG", "npm_config_registry", "GEMINI_API_KEY"] {
+        seed_mcp(&e, &[name])?;
+        e.config(json!({"/environments/mcp_package_allowlist": ["local.invalid"], "/environments/passable_env_names": [name]}))?;
+        let detail = failed(install(&e, "s4", &[])?, 4, "mcp_contribution_policy_refused")?;
+        assert_eq!(detail, format!("S4 forbidden MCP environment name {name}"));
+        assert!(!e.root.join("home/.haligward/profiles/s4").exists() && !env_dir(&e, "s4").exists());
+    }
+    Ok(())
+}
+
+// Claim (P1-2, P2): `--range "^1.0.0"` pins the highest matching tag (v1.2.0, not v2.0.0) and no
+// selector means `range:latest` (v2.0.0); an unsatisfiable range refuses `range_conflict` (exit 4),
+// an empty one or two selectors are usage errors (exit 2), and a missing ref is a sanitized Git
+// failure (`evidence_unavailable`, exit 3, never 2). `status --check` exits 1 on drift while the
+// same view without `--check` exits 0 with `"ok": false`; clean homes pass `--check` (control).
+#[test]
+fn semver_ranges_git_failures_and_status_check() -> Result {
+    let e = E2e::new()?;
+    for (tag, body) in [("v1.0.0", "One zero."), ("v1.2.0", "One two."), ("v2.0.0", "Two zero.")] {
+        e.commit(&[("agent-context.json", ctx("starter", json!([{"path":"ROOT.md"}]), json!({})), 0o644), ("ROOT.md", format!("{body}\n"), 0o644)])?;
+        e.git(&["tag", tag])?;
+    }
+    e.config(json!({}))?;
+    assert!(install(&e, "pinned", &["--range", "^1.0.0"])?.status.success());
+    assert!(compose(&e, "pinned", "codex_cli")?.contains("One two.\n"));
+    assert!(install(&e, "latest", &[])?.status.success());
+    assert!(compose(&e, "latest", "codex_cli")?.contains("Two zero.\n"));
+    let detail = failed(install(&e, "none", &["--range", "^3.0.0"])?, 4, "invalid_knob_value")?;
+    assert!(detail.starts_with("range_conflict: no version tag satisfies '^3.0.0'"), "{detail}");
+    failed(install(&e, "none", &["--range", ""])?, 2, "invalid_knob_value")?;
+    failed(install(&e, "none", &["--range", "^1.0.0", "--tag", "v1.0.0"])?, 2, "duplicate_argument")?;
+    let detail = failed(install(&e, "none", &["--ref", "refs/heads/absent"])?, 3, "evidence_unavailable")?;
+    assert!(detail.starts_with("git failed (exit ") && detail.chars().all(|c| matches!(c, ' '..='~')), "{detail}");
+    assert!(!e.root.join("home/.haligward/profiles/none").exists());
+    let views: [&[&str]; 2] = [&["profile", "status", "latest"], &["env", "status", "--profile", "latest"]];
+    for view in views {
+        assert_eq!(e.ok(&[view, &["--check"]].concat())?.get("ok"), Some(&json!(true)));
+    }
+    let codex = env_dir(&e, "latest").join("codex_cli").join(harness_env_spec(haligward_core::Harness::CodexCli).context_path);
+    fs::write(&codex, "tampered\n")?;
+    for view in views {
+        let checked = e.cmd(&[view, &["--check"]].concat()).output()?;
+        assert_eq!(checked.status.code(), Some(1), "{view:?}");
+        assert_eq!(serde_json::from_slice::<Value>(&checked.stdout)?.get("ok"), Some(&json!(false)));
+        assert_eq!(e.ok(view)?.get("ok"), Some(&json!(false)));
+    }
+    Ok(())
+}
+
+// Claim (P1-5, P1-10, P2): root `weights` naming a non-member (`weight_unknown`) or restating a
+// root edge weight (`weights_duplicate`), and two requirers giving one member different weights
+// (`weight_conflict`), refuse `invalid_knob_value` (exit 4) before publication; the root naming
+// that member settles the conflict (control). A skill with a non-empty `dependencies.skills`
+// refuses `unsupported_skill_dependency`; an empty map installs, and so does the legacy empty
+// manifest `commands: []`, which declares nothing (control).
+#[test]
+fn weights_and_skill_dependencies_refuse_explicitly() -> Result {
+    let e = E2e::new()?;
+    e.config(json!({}))?;
+    let shared = |weight: i64| json!({"contexts":{"shared":{"directory":"ctx/shared","weight":weight}}});
+    let cases = [
+        (json!({"ghost": 1}), json!({"directory":"ctx/a"}), 1, Some("weight_unknown")),
+        (json!({"a": 3}), json!({"directory":"ctx/a","weight":2}), 1, Some("weights_duplicate")),
+        (json!({}), json!({"directory":"ctx/a"}), 2, Some("weight_conflict")),
+        (json!({"shared": 5}), json!({"directory":"ctx/a"}), 2, None),
+    ];
+    for (weights, a, b_weight, refusal) in cases {
+        let root = json!({"schema_version":2,"name":"starter","version":"1.0.0","weights":weights,"context":{"modules":[{"path":"ROOT.md"}]},
+            "requires":{"contexts":{"a":a,"b":{"directory":"ctx/b"}}}});
+        e.commit(&[
+            ("agent-context.json", root.to_string(), 0o644), ("ROOT.md", "Root chapter.\n".into(), 0o644),
+            ("ctx/a/agent-context.json", ctx("a", json!([{"path":"BODY.md"}]), shared(1)), 0o644), ("ctx/a/BODY.md", "A.\n".into(), 0o644),
+            ("ctx/b/agent-context.json", ctx("b", json!([{"path":"BODY.md"}]), shared(b_weight)), 0o644), ("ctx/b/BODY.md", "B.\n".into(), 0o644),
+            ("ctx/shared/agent-context.json", ctx("shared", json!([{"path":"BODY.md"}]), json!({})), 0o644), ("ctx/shared/BODY.md", "Shared.\n".into(), 0o644),
+        ])?;
+        let out = install(&e, "weighted", &[])?;
+        match refusal {
+            Some(code) => {
+                let detail = failed(out, 4, "invalid_knob_value")?;
+                assert!(detail.starts_with(&format!("{code}: ")), "{detail}");
+                assert!(!e.root.join("home/.haligward/profiles/weighted").exists());
+            }
+            None => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr)),
+        }
+    }
+    let root = json!({"schema_version":2,"name":"starter","version":"1.0.0","context":{"modules":[{"path":"ROOT.md"}]},
+        "requires":{"skills":{"helper":{"directory":"skills/helper"}}}});
+    let peer = json!({"peer":{"git":"https://example.com/team/peer","ref":{"kind":"tag","value":"v1.0.0"}}});
+    for (deps, refused) in [(peer, true), (json!({}), false)] {
+        let helper = json!({"schema_version":4,"name":"helper","capabilities":{},"commands":[],"dependencies":{"skills":deps}});
+        e.commit(&[
+            ("agent-context.json", root.to_string(), 0o644),
+            ("skills/helper/SKILL.md", "---\nname: helper\ndescription: Helper notes\n---\n\nReference only.\n".into(), 0o644),
+            ("skills/helper/agent-skill.json", helper.to_string(), 0o644),
+        ])?;
+        let out = install(&e, "skilled", &[])?;
+        if refused {
+            let detail = failed(out, 4, "unsupported_skill_dependency")?;
+            assert_eq!(detail, "skill 'helper' declares dependencies.skills, which is not supported");
+            assert!(!e.root.join("home/.haligward/profiles/skilled").exists());
+        } else {
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
+    Ok(())
+}
+
+// Claim (P0-4, P1): `env resolve` — the managed-home hand-out `launch` also goes through —
+// re-admits the installed lock under the live config: a `source:` glob, or the stored content hash
+// of an installed context or skill, added to `audit.revocations` after install refuses
+// `package_revoked`; without it, or with an unrelated entry, the same profile resolves (controls).
+#[test]
+fn env_resolve_revalidates_installed_members_against_revocations() -> Result {
+    let e = E2e::new()?;
+    seed(&e, "context")?;
+    e.config(json!({}))?;
+    e.ok(&["profile", "install", e.root.join("repo").to_str().ok_or("utf8")?, "--name", "starter"])?;
+    let resolve = || e.cmd(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli"]).output();
+    assert!(resolve()?.status.success());
+    let meta = read_json(&e.root.join("home/.haligward/profiles/starter/metadata.json"))?;
+    let store = |key: &str| -> Result<String> { Ok(meta.pointer(&format!("/stores/{key}")).and_then(Value::as_str).ok_or("store")?.to_owned()) };
+    let cases = [
+        ("source:local.invalid/*/repo".to_owned(), "context package 'starter'"),
+        (format!("sha256:{}", store("context:starter")?), "context package 'starter'"),
+        (format!("sha256:{}", store("skill:legacy")?), "skill package 'legacy'"),
+    ];
+    for (entry, site) in cases {
+        e.config(json!({"/audit": {"revocations": [entry]}}))?;
+        assert_eq!(failed(resolve()?, 4, "package_revoked")?, format!("{site} is revoked by audit.revocations"));
+    }
+    e.config(json!({"/audit": {"revocations": ["source:example.invalid/*"]}}))?;
+    assert!(resolve()?.status.success());
     Ok(())
 }

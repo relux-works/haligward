@@ -6,9 +6,11 @@ use haligward_shell::{
     agentapi::{AgentApi, ApiOptions, error_value},
     config_store::{ConfigPaths, ConfigStore},
     fs_safe::{Observation, atomic_write_file, read_state_observation},
-    homes::{CATALOG, HomeMaterializeReport, inspect_managed_homes},
+    gitops::RANGE_PREFIX,
+    homes::{CATALOG, HomeMaterializeReport, harness_env_spec, inspect_managed_homes},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
-    profiles::{InstallRequest, ProfileError, ProfileManager, SkillExecInput, skill_declaration},
+    mcp_native::McpBatchReport,
+    profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, skill_declaration},
     providers::ProviderRunner,
 };
 use haligward_wire::{
@@ -23,6 +25,7 @@ use haligward_wire::{
 };
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read, Write},
@@ -34,10 +37,11 @@ use std::{
 const HELP: &str = "haligward (curator compatible)\n\
 Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run] [--confirm] COMMAND\n\
   guide | schema | q <dsl> | m <dsl>\n\
-  profile install <source> [--as|--name ID] [--directory|--subdir PATH] [--revision|--ref REV | --tag TAG] [--replace|--force] [--resolve] [--use] [--confirm]\n\
-  profile sync [NAME] [--revision|--ref REV | --tag TAG] [--resolve]\n\
-  profile list | use NAME | remove NAME [--confirm] | status|compose|graph [NAME]\n\
-  env status [--profile NAME] | resolve [--profile NAME] [--harness ID]\n\
+  profile install <source> [--as|--name ID] [--directory|--subdir PATH] [--revision|--ref REV | --tag TAG | --range EXPR] [--replace|--force] [--resolve] [--use] [--confirm]\n\
+  profile sync [NAME] [--revision|--ref REV | --tag TAG | --range EXPR] [--resolve]\n\
+  profile list | use NAME | remove NAME [--confirm] | status [NAME] [--check] | compose [NAME] [--harness ID] | graph [NAME]\n\
+  profile mcp status|install|repair [NAME] [--env HARNESS,...] [--dry-run]\n\
+  env status [--profile NAME] [--check] | resolve [--profile NAME] [--harness ID] [--format compact|json|shell|env]\n\
   env config get|show|set|unset [KNOB] [VALUE]\n\
   runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
@@ -46,7 +50,7 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   skill exec --skill NAME --command CMD [--profile NAME] [--project-root DIR] [--cwd DIR] [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\n\
   --version, -V | --help, -h | <command> [subcommand] --help\n\
 Global options precede COMMAND; profile install/remove also accept --confirm. Replacement and removal require confirmation.\n\
-Exit codes: 0 success, 1 validation, 2 usage, 3 unavailable, 4 refused; run preserves child status.";
+Exit codes: 0 success, 1 validation or --check drift, 2 usage, 3 unavailable/close, 4 refused; run preserves child status.";
 fn subcommand_help(command: &str, action: Option<&str>) -> &'static str {
     match (command, action) {
         ("profile", Some("install")) => {
@@ -55,8 +59,10 @@ Install a signed context/skill profile into the managed store and materialize en
 Options:\n\
   --as, --name <ID>            Profile alias (defaults to root manifest name)\n\
   --directory, --subdir <PATH> Package subdirectory inside a git repository\n\
-  --revision, --ref <REV>      Exact commit OID or refs/{heads,tags}/* (default: refs/heads/main)\n\
+  --revision, --ref <REV>      Exact commit OID or refs/{heads,tags}/*\n\
   --tag <TAG>                  Exact git tag (normalized to refs/tags/<TAG>)\n\
+  --range <EXPR>               SemVer range or `latest` over version tags, pinned to the exact commit\n\
+                               (default: latest; the default branch when the repository has no version tag)\n\
   --replace, --force           Replace an existing installed profile (requires --confirm)\n\
   --resolve                    Verify materialized managed homes have zero drift after install\n\
   --use                        Activate the installed profile as current\n\
@@ -68,6 +74,7 @@ Re-fetch, verify signatures, and re-materialize an installed profile (supports m
 Options:\n\
   --revision, --ref <REV>      Override commit OID or refs/{heads,tags}/*\n\
   --tag <TAG>                  Override git tag (normalized to refs/tags/<TAG>)\n\
+  --range <EXPR>               Override with a SemVer range or `latest`\n\
   --resolve                    Verify materialized managed homes have zero drift after sync"
         }
         ("profile", Some("use")) => {
@@ -80,25 +87,28 @@ Options:\n\
             "Usage: haligward profile list\nList installed profiles across primary and legacy tiers."
         }
         ("profile", Some("status")) => {
-            "Usage: haligward profile status [NAME]\nInspect lock integrity and managed home drift."
+            "Usage: haligward profile status [NAME] [--check]\nInspect lock integrity and managed home drift; --check exits 1 on drift."
         }
         ("profile", Some("compose")) => {
-            "Usage: haligward profile compose [NAME]\nRender the composed root context document offline."
+            "Usage: haligward profile compose [NAME] [--harness ID]\nRender the composed root context document of one harness offline."
         }
         ("profile", Some("graph")) => {
             "Usage: haligward profile graph [NAME]\nEmit the deterministic lock dependency graph JSON."
         }
+        ("profile", Some("mcp")) => {
+            "Usage: haligward profile mcp <status|install|repair> [NAME] [--env HARNESS,...] [--dry-run]\nInspect, first-install or repair the built-in native MCP entries of the profile's locked\nrequires.mcp servers (allowlist, passable_env_names and forbidden environment names enforced)."
+        }
         ("profile", _) => {
-            "Usage: haligward profile <install|sync|list|use|remove|status|compose|graph> [OPTIONS]\nRun `haligward profile <subcommand> --help` for subcommand details."
+            "Usage: haligward profile <install|sync|list|use|remove|status|compose|graph|mcp> [OPTIONS]\nRun `haligward profile <subcommand> --help` for subcommand details."
         }
         ("env", Some("config")) => {
             "Usage: haligward env config <get|show|set|unset> [KNOB] [VALUE]\nInspect or mutate typed environment configuration knobs."
         }
         ("env", Some("resolve")) => {
-            "Usage: haligward env resolve [--profile NAME] [--harness ID]\nResolve the verified managed home and environment variable binding for a harness."
+            "Usage: haligward env resolve [--profile NAME] [--harness ID] [--format compact|json|shell|env]\nResolve the verified managed home and its built-in environment bindings for a harness;\nshell prints `export VAR='...'` lines and env prints `VAR=...` lines."
         }
         ("env", Some("status")) => {
-            "Usage: haligward env status [--profile NAME]\nShow security posture, active profile, source signers, and home drift."
+            "Usage: haligward env status [--profile NAME] [--check]\nShow security posture, active profile, source signers, and home drift; --check exits 1 on drift."
         }
         ("env", _) => "Usage: haligward env <status|resolve|config> [OPTIONS]",
         ("runtime", _) => {
@@ -147,16 +157,14 @@ fn sanitize_token(token: &str) -> String {
 fn profile_error(e: ProfileError) -> ShellError {
     match e {
         ProfileError::Shell(e) => *e,
+        // `HW-PARITY-007`: a pipeline refusal is never a usage error (exit 2); same code, exit 4.
+        ProfileError::Wire(WireError::InvalidKnobValue) => CoreError::InvalidKnobValue.into(),
         ProfileError::Wire(e) => e.into(),
         ProfileError::Core(e) => e.into(),
         ProfileError::Io(e) => e.into(),
         ProfileError::ConfirmationRequired => ShellError::ConfirmationRequired,
-        ProfileError::Invalid(msg) => {
-            ShellError::from(WireError::InvalidKnobValue).with_detail(msg)
-        }
-        ProfileError::Detail(msg) => {
-            ShellError::from(WireError::InvalidKnobValue).with_detail(msg)
-        }
+        ProfileError::Invalid(msg) => ShellError::from(CoreError::InvalidKnobValue).with_detail(msg),
+        ProfileError::Detail(msg) => ShellError::from(CoreError::InvalidKnobValue).with_detail(msg),
     }
 }
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -170,6 +178,8 @@ struct Cli {
     api: AgentApi,
     options: ApiOptions,
     args: Vec<String>,
+    /// Set when the command's value is plain text for the terminal (`env resolve --format shell|env`).
+    raw: Cell<bool>,
 }
 impl Cli {
     fn parse(input: Vec<String>) -> Result<Self> {
@@ -231,10 +241,12 @@ impl Cli {
             api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config))),
             options,
             args,
+            raw: Cell::new(false),
         })
     }
     fn manager(&self) -> ProfileManager {
-        ProfileManager::new(self.api.store.paths.home_dir.join(".haligward")).with_store(self.api.store.clone())
+        let home = &self.api.store.paths.home_dir;
+        ProfileManager::new(home.join(".haligward")).with_store(self.api.store.clone()).with_native_home(home)
     }
     fn read_manager(&self, name: &str) -> Result<ProfileManager> {
         ProfileId::parse(name)?;
@@ -290,7 +302,7 @@ impl Cli {
         if exists_no_links(&manager.home.join("profiles").join(name))? {
             let report = shared(manager.profile_status_with_mask(name, self.mask()?))?;
             Ok(
-                json!({"name":report.name,"lock_sha256":report.lock_sha256,"homes":home_values(report.homes)}),
+                json!({"name":report.name,"lock_sha256":report.lock_sha256,"ok":clean(&report.homes),"homes":home_values(report.homes)}),
             )
         } else {
             let root = manager.home.join("environments").join(name);
@@ -299,7 +311,7 @@ impl Cli {
                     .with_detail(format!("profile '{name}' not found")));
             }
             let homes = inspect_managed_homes(&root, self.mask()?).map_err(profile_error)?;
-            Ok(json!({"name":name,"lock_sha256":null,"homes":home_values(homes)}))
+            Ok(json!({"name":name,"lock_sha256":null,"ok":clean(&homes),"homes":home_values(homes)}))
         }
     }
     fn runner(&self) -> ProviderRunner {
@@ -455,16 +467,8 @@ impl Cli {
             return self.api_call(op, args.values);
         }
 
-        let args = Args::parse(
-            tail,
-            "",
-            if action == "resolve" {
-                "profile harness"
-            } else {
-                "profile"
-            },
-            "",
-        )?;
+        let (flags, switches) = if action == "resolve" { ("profile harness format", "") } else { ("profile", "check") };
+        let args = Args::parse(tail, "", flags, switches)?;
         if action == "resolve" {
             let mask = self.mask()?;
             let harness = match args.get("harness") {
@@ -485,7 +489,15 @@ impl Cli {
                         .ok_or(CoreError::HarnessDisabled)?
                 }
             };
-            return self.resolve(&self.current(args.get("profile"))?, harness);
+            let resolved = self.resolve(&self.current(args.get("profile"))?, harness)?;
+            return match args.get("format") {
+                None | Some("compact" | "json") => Ok(resolved),
+                Some(form @ ("shell" | "env")) => {
+                    self.raw.set(true);
+                    env_lines(&resolved, form == "shell").map(Value::String)
+                }
+                Some(other) => invalid_detail(format!("unknown env resolve format '{}'", sanitize_token(other))),
+            };
         }
         if action != "status" {
             return invalid();
@@ -515,6 +527,7 @@ impl Cli {
                 .and_then(Value::as_bool)
                 == Some(true);
         Ok(json!({
+            "ok": clean(&homes),
             "security_posture": posture,
             "require_source_signers": require_source_signers,
             "current_profile": profile,
@@ -538,30 +551,20 @@ impl Cli {
         {
             return Err(CoreError::EvidenceUnavailable.into());
         }
-        let home = self
-            .read_manager(profile)?
-            .home
-            .join("environments")
-            .join(profile)
-            .join(harness.canonical());
-        let plan =
-            self.runner()
-                .runtime_home_plan(&haligward_wire::providers_wire::HomePlanRequest {
-                    harness: harness.canonical().into(),
-                    op: "home".into(),
-                    scope: None,
-                    form: None,
-                    probe_output: None,
-                })?;
-        let key = text(&plan.result, "/environment").ok_or(WireError::ProviderInvalidResponse)?;
-        if !safe_env_key(key)
-            || !key
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
-        {
-            return Err(WireError::ProviderInvalidResponse.into());
+        let manager = self.read_manager(profile)?;
+        // `P0-4`/`P1-3`: an installed lock is re-admitted under the live policy before its home is
+        // handed out (revocations, hardened floor, allowlist and signer policy).
+        if exists_no_links(&manager.home.join("profiles").join(profile).join("lock.json"))? {
+            let config = self.api.store.load_effective()?.effective;
+            shared(manager.validate_installed_policy(profile, &config))?;
         }
-        Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":{key:home}}))
+        let home = manager.home.join("environments").join(profile).join(harness.canonical());
+        // `HW-PARITY-007` (`P1-9`): the built-in table names the selector and forced launch env;
+        // no runtime provider is consulted.
+        let spec = harness_env_spec(harness);
+        let mut env = serde_json::Map::from_iter([(spec.env_var.to_owned(), json!(home))]);
+        env.extend(spec.extra_env.iter().map(|(key, value)| ((*key).to_owned(), json!(value))));
+        Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":env}))
     }
     fn activate_profile(&self, manager: &ProfileManager, name: &str) -> Result<Value> {
         if !self.options.dry_run {
@@ -569,7 +572,7 @@ impl Cli {
         }
         let _guard = publication_guard(&manager.home, !self.options.dry_run)?;
         if exists_no_links(&manager.home.join(".publication.json"))? {
-            return invalid_detail("incomplete publication journal present");
+            return Err(ShellError::from(CoreError::ConfigPreimageChanged).with_detail("incomplete publication journal present"));
         }
         shared(manager.profile_status(name))?;
         let current = manager.home.join("current");
@@ -603,7 +606,10 @@ impl Cli {
             "sync" => ("name", "ref revision tag range", "resolve"),
             "list" => ("", "", ""),
             "remove" => ("name", "", "confirm"),
-            "use" | "status" | "compose" | "graph" => ("name", "", ""),
+            "status" => ("name", "", "check"),
+            "compose" => ("name", "harness", ""),
+            "mcp" => ("action name", "env", "dry_run"),
+            "use" | "graph" => ("name", "", ""),
             _ => {
                 return invalid_detail(format!(
                     "unknown profile subcommand '{}'",
@@ -619,8 +625,11 @@ impl Cli {
         if action == "list" {
             return Ok(json!(self.profile_names()?));
         }
+        if action == "mcp" {
+            return self.profile_mcp(&args);
+        }
         if action == "install" || action == "sync" {
-            let mut config = self.api.store.load_effective()?.effective;
+            let config = self.api.store.load_effective()?.effective;
             let ref_override = resolve_ref_override(&args)?;
             let (request, replace_gate) = if action == "install" {
                 if args.has("name") && args.has("as") {
@@ -655,7 +664,6 @@ impl Cli {
                         )));
                     }
                 }
-                require_local_signers(&source, &mut config)?;
                 let directory = args
                     .get("directory")
                     .or_else(|| args.get("subdir"))
@@ -666,7 +674,8 @@ impl Cli {
                         name,
                         source,
                         source_id: source_id.to_string(),
-                        ref_spec: ref_override.unwrap_or_else(|| "refs/heads/main".into()),
+                        // Go parity: no selector means `latest` (the default branch without version tags).
+                        ref_spec: ref_override.unwrap_or_else(|| format!("{RANGE_PREFIX}latest")),
                         directory,
                         config,
                         enabled_mask: self.mask()?,
@@ -697,7 +706,6 @@ impl Cli {
                         );
                     }
                 };
-                require_local_signers(&source, &mut config)?;
                 (
                     InstallRequest {
                         name,
@@ -727,7 +735,10 @@ impl Cli {
             };
             let target = scratch
                 .as_ref()
-                .map(|s| ProfileManager::new(&s.0).with_store(self.api.store.clone()))
+                .map(|s| {
+                    let native = &self.api.store.paths.home_dir;
+                    ProfileManager::new(&s.0).with_store(self.api.store.clone()).with_native_home(native)
+                })
                 .unwrap_or_else(|| manager.clone());
             let report = match replace_gate {
                 Some((allow_replace, confirmed)) => target
@@ -747,6 +758,8 @@ impl Cli {
                 "lock_sha256": report.lock_sha256,
                 "emitted_order": report.emitted_order,
                 "skill_commands": report.skill_commands,
+                "warnings": report.warnings,
+                "mcp": report.mcp.iter().map(|r| json!({"name":r.name,"environment":r.environment,"path":r.path,"state":r.state})).collect::<Vec<_>>(),
             });
             if args.has("resolve") {
                 let status = shared(target.profile_status(&report.name))?;
@@ -790,7 +803,11 @@ impl Cli {
             }
             "compose" => {
                 let read_mgr = self.read_manager(&name)?;
-                let bytes = read_mgr.compose_profile(&name).map_err(|e| match e {
+                let composed = match args.get("harness") {
+                    Some(h) => read_mgr.compose_profile_for(&name, Harness::parse(h)?),
+                    None => read_mgr.compose_profile(&name),
+                };
+                let bytes = composed.map_err(|e| match e {
                     ProfileError::Io(io_err) if io_err.kind() == io::ErrorKind::NotFound => {
                         ShellError::from(CoreError::EvidenceUnavailable).with_detail(format!(
                             "profile '{name}' has no local store metadata; run 'haligward profile sync {name}'"
@@ -809,6 +826,26 @@ impl Cli {
             "status" => self.profile_report(&name),
             _ => invalid(),
         }
+    }
+    /// `profile mcp status|install|repair`: built-in native writers over the locked `requires.mcp`.
+    fn profile_mcp(&self, args: &Args) -> Result<Value> {
+        let action = match args.required("action")? {
+            "status" => McpAction::Status,
+            "install" => McpAction::Install,
+            "repair" => McpAction::Repair,
+            other => return invalid_detail(format!("unknown profile mcp action '{}'", sanitize_token(other))),
+        };
+        let name = self.current(args.get("name"))?;
+        let harnesses = args
+            .get("env")
+            .map(|list| list.split(',').map(|h| Harness::parse(h.trim()).map_err(ShellError::from)).collect::<Result<Vec<_>>>())
+            .transpose()?;
+        let dry_run = self.options.dry_run || args.has("dry_run");
+        let config = self.api.store.load_effective()?.effective;
+        let manager = if action == McpAction::Status { self.read_manager(&name)? } else { self.manager() };
+        let report: McpBatchReport = shared(manager.profile_mcp(&name, action, harnesses.as_deref(), &config, dry_run))?;
+        let rows: Vec<_> = report.rows.iter().map(|r| json!({"name":r.name,"environment":r.environment,"path":r.path,"state":r.state})).collect();
+        Ok(json!({"dry_run":dry_run,"capability":report.capability,"profile":report.profile,"rows":rows,"published":report.published,"message":report.message}))
     }
     fn launch(&self, tail: &[String]) -> Result<Value> {
         let args = Args::parse(
@@ -1145,6 +1182,20 @@ fn split<'a>(args: &'a [String], default: &'a str) -> (&'a str, &'a [String]) {
         .map(|(head, tail)| (head.as_str(), tail))
         .unwrap_or((default, &[]))
 }
+/// `HW-PARITY-007` (`P2`): `ok` of a status view is true iff no inspected home reports drift.
+fn clean(report: &HomeMaterializeReport) -> bool {
+    report.homes.iter().all(|h| h.drift.is_empty())
+}
+/// `env resolve --format shell|env`: one binding per line, single-quoted for `shell`.
+fn env_lines(resolved: &Value, shell: bool) -> Result<String> {
+    let env = resolved.get("env").and_then(Value::as_object).ok_or(WireError::InvalidKnobValue)?;
+    let mut lines = Vec::new();
+    for (key, value) in env {
+        let value = value.as_str().filter(|v| !v.contains(['\n', '\0'])).ok_or(CoreError::PathEscapeRefused)?;
+        lines.push(if shell { format!("export {key}='{}'", value.replace('\'', "'\\''")) } else { format!("{key}={value}") });
+    }
+    Ok(lines.join("\n"))
+}
 fn home_values(report: HomeMaterializeReport) -> Vec<Value> {
     report
         .homes
@@ -1161,10 +1212,11 @@ fn resolve_ref_override(args: &Args) -> Result<Option<String>> {
         return Err(ShellError::from(WireError::DuplicateArgument)
             .with_detail("specify at most one of --ref, --revision, --tag, --range"));
     }
-    if args.has("range") {
-        return invalid_detail(
-            "--range is unsupported; pass exact --revision <commit> or --tag <tag>",
-        );
+    if let Some(range) = args.get("range") {
+        if range.trim().is_empty() {
+            return invalid_detail("flag '--range' must not be empty");
+        }
+        return Ok(Some(format!("{RANGE_PREFIX}{range}")));
     }
     if let Some(tag) = args.get("tag") {
         if tag.is_empty() {
@@ -1185,7 +1237,9 @@ fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
     match (command, action) {
         ("profile", Some("install")) => "name as ref revision tag range subdir directory",
         ("profile", Some("sync")) => "ref revision tag range",
-        ("env", Some("resolve")) => "profile harness",
+        ("env", Some("resolve")) => "profile harness format",
+        ("profile", Some("compose")) => "harness",
+        ("profile", Some("mcp")) => "env",
         ("env", Some("status")) => "profile",
         ("env", Some("config")) => "knob value",
         ("runtime", Some("set")) => "enabled binary credential_store notes",
@@ -1365,21 +1419,6 @@ fn source_identity(source: &str) -> Result<(String, SourceId)> {
     }
     Ok((source.into(), id))
 }
-fn require_local_signers(
-    source: &str,
-    config: &mut haligward_wire::config::MachineConfig,
-) -> Result<()> {
-    if local_source(source) {
-        let mut raw = config.raw().clone();
-        let env = raw
-            .get_mut("environments")
-            .and_then(Value::as_object_mut)
-            .ok_or(WireError::InvalidKnobValue)?;
-        env.insert("require_source_signers".into(), json!(true));
-        *config = haligward_wire::config::MachineConfig::parse(&json_ccj::canonical(&raw)?)?;
-    }
-    Ok(())
-}
 fn safe_env_key(key: &str) -> bool {
     !key.is_empty()
         && !key.contains(['\0', '='])
@@ -1419,33 +1458,48 @@ fn publication_guard(home: &Path, create: bool) -> Result<Option<fs::File>> {
         .create(create)
         .truncate(false)
         .open(path)?;
-    file.try_lock().map_err(|_| WireError::InvalidKnobValue)?;
+    // `HW-PARITY-007`: a busy publication is `config_preimage_changed` (Close), as in the manager.
+    file.try_lock()
+        .map_err(|_| ShellError::from(CoreError::ConfigPreimageChanged).with_detail("profile publication busy"))?;
     Ok(Some(file))
 }
+/// Managed-home entries that hold credentials or tool-owned secrets.
+const CREDENTIAL_NAMES: [&str; 5] = ["auth.json", ".claude.json", ".credentials.json", "antigravity-oauth-token", "credentials"];
+/// `P0-1`: the dry-run copy of the live publication surfaces. A credential entry (a recorded
+/// passthrough path or a [`CREDENTIAL_NAMES`] name) keeps its presence but never its bytes: a
+/// directory stays empty, a file becomes an empty placeholder (`{}` for `.claude.json`, so the
+/// seed still parses) at `0o600`, and a recorded link stays a link.
 fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Result<()> {
     fn copy_tree(
         source: &Path,
         destination: &Path,
         depth: u32,
         budget: &mut (usize, u64),
+        links: &BTreeSet<PathBuf>,
     ) -> Result<()> {
         if depth > 64 {
             return Err(CoreError::PathDepthExceeded.into());
+        }
+        // A marker-recorded credential passthrough link is copied as a link, never followed.
+        if links.contains(source) && fs::symlink_metadata(source).is_ok_and(|m| m.file_type().is_symlink()) {
+            fs::create_dir_all(destination.parent().ok_or(WireError::InvalidKnobValue)?)?;
+            std::os::unix::fs::symlink(fs::read_link(source)?, destination)?;
+            return Ok(());
         }
         if !exists_no_links(source)? {
             return Ok(());
         }
         let meta = fs::symlink_metadata(source)?;
+        let secret = links.contains(source)
+            || source.file_name().and_then(|n| n.to_str()).is_some_and(|n| CREDENTIAL_NAMES.contains(&n));
         if meta.is_dir() {
             fs::create_dir_all(destination)?;
+            if secret {
+                return Ok(());
+            }
             for entry in fs::read_dir(source)? {
                 let entry = entry?;
-                copy_tree(
-                    &entry.path(),
-                    &destination.join(entry.file_name()),
-                    depth + 1,
-                    budget,
-                )?;
+                copy_tree(&entry.path(), &destination.join(entry.file_name()), depth + 1, budget, links)?;
             }
         } else if meta.is_file() {
             budget.0 += 1;
@@ -1454,7 +1508,12 @@ fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Re
                 return Err(CoreError::ClosureBudgetExceeded.into());
             }
             fs::create_dir_all(destination.parent().ok_or(WireError::InvalidKnobValue)?)?;
-            fs::write(destination, read(source)?)?;
+            let bytes = match (secret, source.ends_with(".claude.json")) {
+                (false, _) => read(source)?,
+                (true, true) => b"{}\n".to_vec(),
+                (true, false) => Vec::new(),
+            };
+            atomic_write_file(destination, &bytes, 0o600)?;
         } else {
             return Err(CoreError::PathEscapeRefused.into());
         }
@@ -1463,6 +1522,7 @@ fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Re
     let mut paths = BTreeSet::from([
         PathBuf::from(".publication"),
         PathBuf::from(".publication.json"),
+        PathBuf::from("mcp-native-v1"),
     ]);
     let mut targets = vec![(name.to_owned(), mask)];
     let journal = home.join(".publication.json");
@@ -1491,9 +1551,23 @@ fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Re
             }
         }
     }
+    let mut links = BTreeSet::new();
+    for path in paths.iter().filter(|p| p.starts_with("environments")) {
+        let marker = home.join(path).join(".agent-environment.json");
+        if !exists_no_links(&marker)? {
+            continue;
+        }
+        let marker = json_ccj::parse(&read(&marker)?)?;
+        for record in marker.get("passthrough").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(rel) = record.get("path").and_then(Value::as_str) {
+                haligward_wire::ident::RepoRelPath::parse(rel)?;
+                links.insert(home.join(path).join(rel));
+            }
+        }
+    }
     let mut budget = (0, 0);
     for path in paths {
-        copy_tree(&home.join(&path), &scratch.join(path), 0, &mut budget)?;
+        copy_tree(&home.join(&path), &scratch.join(path), 0, &mut budget, &links)?;
     }
     Ok(())
 }
@@ -1630,7 +1704,7 @@ fn run() -> Result<u8> {
     if let Some(text) = value
         .as_str()
         .or_else(|| text(&value, "/human_report"))
-        .filter(|_| matches!(cli.options.format, OutputFormat::Compact))
+        .filter(|_| cli.raw.get() || matches!(cli.options.format, OutputFormat::Compact))
     {
         output(&mut io::stdout().lock(), text)?;
     } else {
@@ -1647,7 +1721,11 @@ fn run() -> Result<u8> {
     {
         return Ok(code);
     }
-    if value.get("ok").and_then(Value::as_bool) == Some(false) {
+    // `HW-PARITY-007` (`P2`): a status view reports `ok`; only `--check` turns drift into exit 1.
+    let status_view = matches!(cli.args.first().map(String::as_str), Some("env" | "profile"))
+        && cli.args.get(1).is_some_and(|action| action == "status");
+    let checked = !status_view || cli.args.iter().any(|a| a == "--check");
+    if checked && value.get("ok").and_then(Value::as_bool) == Some(false) {
         return Ok(value
             .get("quick_validate")
             .and_then(Value::as_u64)
@@ -1682,5 +1760,44 @@ fn main() -> ExitCode {
             };
             ExitCode::from(code)
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{json, preview_publication};
+    use std::{fs, os::unix::fs::symlink, path::Path};
+    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    // Claim (P0-1): the dry-run preview copy keeps a credential entry's presence but never its bytes
+    // — a recorded passthrough path a harness replaced with a regular file, `auth.json`, a
+    // `.claude.json` (an empty-object stand-in) and a `credentials` directory (left empty) — keeps a
+    // recorded link as a link, and copies an ordinary managed file byte-for-byte (control).
+    #[test]
+    fn preview_copy_never_duplicates_credential_bytes() -> TestResult {
+        let root = fs::canonicalize(std::env::temp_dir())?.join(format!("haligward-preview-test-{}", std::process::id()));
+        let (home, scratch) = (root.join("home"), root.join("scratch"));
+        let env = home.join("environments/starter");
+        for (path, body) in [
+            ("codex_cli/.agent-environment.json", json!({"passthrough":[{"path":"token.json"}]}).to_string()),
+            ("codex_cli/token.json", "SYNTHETIC-RECORDED".into()),
+            ("codex_cli/auth.json", "SYNTHETIC-AUTH".into()),
+            ("codex_cli/AGENTS.md", "context\n".into()),
+            ("claude_code/.claude.json", json!({"primaryApiKey":"SYNTHETIC-KEY"}).to_string()),
+            ("kimi_code/credentials/inner", "SYNTHETIC-DIR".into()),
+            ("kimi_code/.agent-environment.json", json!({"passthrough":[{"path":"device_id"}]}).to_string()),
+        ] {
+            fs::create_dir_all(env.join(path).parent().ok_or("parent")?)?;
+            fs::write(env.join(path), body)?;
+        }
+        symlink("/nonexistent/native/device_id", env.join("kimi_code/device_id"))?;
+        preview_publication(&home, &scratch, "starter", haligward_core::HARNESS_ALL_MASK)?;
+        let copy = scratch.join("environments/starter");
+        for (path, expected) in [("codex_cli/token.json", ""), ("codex_cli/auth.json", ""), ("claude_code/.claude.json", "{}\n"), ("codex_cli/AGENTS.md", "context\n")] {
+            assert_eq!(fs::read_to_string(copy.join(path))?, expected, "{path}");
+        }
+        assert!(copy.join("kimi_code/credentials").is_dir() && !copy.join("kimi_code/credentials/inner").exists());
+        assert_eq!(fs::read_link(copy.join("kimi_code/device_id"))?, Path::new("/nonexistent/native/device_id"));
+        fs::remove_dir_all(&root)?;
+        Ok(())
     }
 }

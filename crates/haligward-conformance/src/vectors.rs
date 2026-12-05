@@ -82,6 +82,16 @@ pub struct PrecedenceSpec {
     pub placement: String,
 }
 
+/// One context member of a `compose_render` vector: its `agent-context.json` and the text
+/// of each `context/<path>` module file.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComposePackage {
+    pub manifest: Value,
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
 /// One scripted step against an `AgentApi` bound to a temporary home.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -188,6 +198,26 @@ pub enum Case {
         #[serde(default)]
         precedence: Option<PrecedenceSpec>,
         upgrade: Expect,
+    },
+    /// `HW-PARITY-002`: Go `Monolithic` bytes for one harness after the E2 system-module
+    /// admission. `expected_text: null` pins "no document"; `dropped` lists `[member, path]`;
+    /// `transitive_system_modules` is `drop` (default), `error`, or the programmatic `allow`.
+    ComposeRender {
+        lock: Value,
+        #[serde(default)]
+        precedence: Option<PrecedenceSpec>,
+        harness: String,
+        #[serde(default)]
+        transitive_system_modules: Option<String>,
+        packages: BTreeMap<String, ComposePackage>,
+        #[serde(default)]
+        expected_text: Presence<String>,
+        #[serde(default)]
+        expected_sha256: Option<String>,
+        #[serde(default)]
+        dropped: Vec<(String, String)>,
+        #[serde(default)]
+        expect: Expect,
     },
     ContextManifest {
         manifest: Value,

@@ -1,12 +1,14 @@
 //! Real Git + OpenSSH integration tests. All state lives under temporary roots.
-use haligward_core::{CoreError, HARNESS_ALL_MASK, HARNESS_CODEX_CLI_BIT, Posture};
+use haligward_core::{CoreError, HARNESS_ALL_MASK, HARNESS_CODEX_CLI_BIT, Posture, VerdictKind};
 use haligward_shell::{
+    ShellError,
     config_store::{ConfigPaths, ConfigStore},
     gitops, homes,
     launch::{self, SeatStore},
-    profiles::{InstallRequest, ProfileError, ProfileManager},
+    profiles::{InstallRequest, McpAction, ProfileError, ProfileManager},
 };
 use haligward_wire::{
+    WireError,
     config::MachineConfig,
     context::{ContextLock, EnvMarker},
     ident::{HarnessExt, SourceId},
@@ -25,6 +27,22 @@ fn set(value: &mut Value, path: &str, item: Value) -> Result {
         .ok_or("JSON object")?
         .insert(key.replace("~1", "/").replace("~0", "~"), item);
     Ok(())
+}
+/// `code|detail` of a refusal (`ok` on success), so assertions pin the stable code and its site.
+fn outcome<T>(result: std::result::Result<T, ProfileError>) -> String {
+    match result {
+        Ok(_) => "ok".into(),
+        Err(ProfileError::Shell(e)) => format!("{}|{}", e.code(), e.detail().unwrap_or("")),
+        Err(ProfileError::Wire(e)) => e.code().into(),
+        Err(other) => format!("{other:?}"),
+    }
+}
+fn edit(config: &MachineConfig, edits: &[(&str, Value)]) -> Result<MachineConfig> {
+    let mut raw = config.raw().clone();
+    for (path, value) in edits {
+        set(&mut raw, path, value.clone())?;
+    }
+    Ok(MachineConfig::parse(&serde_json::to_vec(&raw)?)?)
 }
 fn temp() -> Result<tempfile::TempDir> { Ok(tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?) }
 fn run(dir: &Path, args: &[&str]) -> Result<String> {
@@ -162,7 +180,9 @@ fn signed_install_closure_filters_order_and_offline_compose() -> Result {
     for h in homes::CATALOG {
         let home = f.home.join("environments/starter").join(h.canonical());
         let marker = EnvMarker::parse(&fs::read(home.join(".agent-environment.json"))?)?;
-        assert_eq!(marker.raw().get("version"), Some(&json!(4)));
+        // `HW-PARITY-007`: v7 only for the Codex home carrying its seed record, v3 otherwise.
+        let version = if h.canonical() == "codex_cli" { 7 } else { 3 };
+        assert_eq!(marker.raw().get("version"), Some(&json!(version)));
         let skill_root = if h.canonical() == "antigravity" {
             home.join("config/skills/helper")
         } else {
@@ -772,6 +792,9 @@ fn forged_surface_marker_cannot_hide_installed_context_drift() -> Result {
     Ok(())
 }
 
+// Claim: an unsigned local install never borrows the network cache of the identity it names:
+// the permissive path route pins working-tree state and creates no Git cache at all, the
+// hardened route refuses without signers, and a signed local fetch uses its own path-keyed cache.
 #[test]
 fn local_source_cannot_borrow_unsigned_network_authority_or_cache() -> Result {
     let f = Fixture::new()?;
@@ -780,8 +803,23 @@ fn local_source_cannot_borrow_unsigned_network_authority_or_cache() -> Result {
     set(&mut config, "/security_posture", json!("permissive"))?;
     set(&mut config, "/environments/require_source_signers", json!(false))?;
     set(&mut config, "/environments/source_signers", json!({}))?;
+    set(&mut config, "/allowed_sources", json!(["example.com/team"]))?;
     req.config = MachineConfig::parse(&serde_json::to_vec(&config)?)?;
-    assert!(matches!(f.manager().install_profile(req), Err(ProfileError::Core(CoreError::SourceSignersMissing))));
+    let mut root = f.root()?;
+    set(&mut root, "/requires", json!({}))?;
+    set(&mut root, "/weights", json!({}))?;
+    f.set_root(root)?;
+    let report = f.manager().install_profile(req.clone())?;
+    let member = report.lock.members.first().ok_or("root member")?;
+    assert_eq!((member.commit.as_str(), member.source.as_str(), member.state_sha256.len()), ("", "", 64));
+    assert!(!f.home.join("repos").exists() && !f.home.join("local-repos").exists());
+    let mut hardened = req.config.raw().clone();
+    set(&mut hardened, "/security_posture", json!("hardened"))?;
+    set(&mut hardened, "/environments/require_source_signers", json!(true))?;
+    req.config = MachineConfig::parse(&serde_json::to_vec(&hardened)?)?;
+    let other = temp()?;
+    let refused = ProfileManager::new(other.path().join("home")).install_profile(req);
+    assert!(matches!(refused, Err(ProfileError::Core(CoreError::SourceSignersMissing))));
     let id = SourceId::parse("example.com/team/profile")?;
     let network = gitops::repo_cache_dir(&f.home, &id);
     assert!(!network.exists());
@@ -872,13 +910,19 @@ fn signature_headers_stop_at_message_and_unsigned_tags_follow_posture() -> Resul
         assert!(gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, &[]).is_err());
     }
     let raw = run(&f.repo, &["cat-file", "commit", "HEAD"])?;
-    for header in ["gpgsig broken", "gpgsig-sha256 broken"] {
+    // `HW-PARITY-003`: a matching header is never parsed without signer authority, but refuses as
+    // a non-SSH format once verification is active; a mismatched header kind always refuses.
+    let key = parse_public_key(&f.key)?;
+    for (header, permissive_ok) in [("gpgsig broken", true), ("gpgsig-sha256 broken", false)] {
         let malformed = raw.replacen("\n\n", &format!("\n{header}\n\n"), 1);
         let object = git_object(&f.repo, "commit", malformed.as_bytes())?;
         run(&f.repo, &["update-ref", "refs/heads/malformed", &object])?;
         f.cached()?;
         let resolved = gitops::resolve_commit(&repo, "refs/heads/malformed")?;
-        assert!(gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[]).is_err());
+        let permissive = gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[]);
+        assert_eq!(permissive.is_ok(), permissive_ok, "{header}");
+        let hardened = gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, std::slice::from_ref(&key));
+        assert!(hardened.is_err(), "{header}");
     }
     let raw_tag = run(&f.repo, &["cat-file", "tag", "refs/tags/unsigned"])?;
     for header in [
@@ -1208,7 +1252,9 @@ fn git_timeout_probe() -> Result {
         return Ok(());
     }
     let source = SourceId::parse("example.com/team/profile")?;
-    assert!(matches!(gitops::verify_cached_origin(Path::new("."), &source), Err(ProfileError::Invalid("git timeout"))));
+    // A timeout is missing evidence (Close), never a usage error.
+    let outcome = outcome(gitops::verify_cached_origin(Path::new("."), &source));
+    assert_eq!(outcome, "evidence_unavailable|git timeout");
     Ok(())
 }
 
@@ -1294,8 +1340,14 @@ fn sha256_commits_require_the_matching_signature_header() -> Result {
         let resolved = gitops::resolve_commit(&repo, "refs/heads/main")?;
         assert!(gitops::resolve_commit(&repo, commit.get(..40).ok_or("abbreviated sha256 oid")?).is_err());
         assert_eq!(gitops::resolve_commit(&repo, &commit)?.object, commit);
+        // Without signer authority the matching `gpgsig-sha256` header is not parsed; the
+        // SHA-1 `gpgsig` header on a SHA-256 object is still a malformed object.
         let trust = gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[]);
-        assert_eq!(trust.is_ok(), header.is_none());
+        assert_eq!(trust.is_ok(), header != Some("gpgsig broken"), "{header:?}");
+        if header.is_some() {
+            let key = parse_public_key(&f.key)?;
+            assert!(gitops::verify_git_object_trust(&repo, &resolved, Posture::Hardened, true, true, &[key]).is_err());
+        }
     }
     let mut signer = Command::new("ssh-keygen")
         .args(["-Y", "sign", "-n", "git", "-f"])
@@ -1725,5 +1777,695 @@ fn bug008_nameless_skill_manifest_triggers_transitive_skills_and_field_diagnosti
     let refused = manager.install_profile(runtime_req);
     assert!(matches!(&refused, Err(ProfileError::Shell(e)) if e.code() == "unsupported_executable_skill"));
     assert!(manager.profile_status("runtime-skill-refused").is_err());
+    Ok(())
+}
+
+// ---- SPEC-024 parity (HW-PARITY-003..007) -------------------------------------------------
+
+/// A commit or tag object carrying a non-SSH armored signature, published under `reference`.
+fn armored_object(f: &Fixture, kind: &str, reference: &str, begin: &str) -> Result<String> {
+    let end = begin.replace("BEGIN", "END");
+    let raw = if kind == "commit" {
+        let tree = run(&f.repo, &["rev-parse", "HEAD^{tree}"])?;
+        let unsigned = run(&f.repo, &["-c", "commit.gpgsign=false", "commit-tree", &tree, "-m", "web merge"])?;
+        let raw = run(&f.repo, &["cat-file", "commit", &unsigned])?;
+        raw.replacen("\n\n", &format!("\ngpgsig {begin}\n \n iQEzBAABCAAdFiEE\n {end}\n\n"), 1) + "\n"
+    } else {
+        let name = reference.trim_start_matches("refs/tags/");
+        run(&f.repo, &["-c", "tag.gpgsign=false", "tag", "-a", name, "-m", "web release"])?;
+        let raw = run(&f.repo, &["cat-file", "tag", reference])?;
+        format!("{raw}\n{begin}\n\niQEzBAABCAAdFiEE\n{end}\n")
+    };
+    let object = git_object(&f.repo, kind, raw.as_bytes())?;
+    run(&f.repo, &["update-ref", reference, &object])?;
+    Ok(object)
+}
+
+// Claim (P0-3): PGP- and x509-armored commits and tags pass trust unparsed when no signer
+// authority is in play, and refuse `unsupported_signature_format` (Close) as soon as any
+// authority is active: hardened posture, required signers, or configured signers. An install
+// through hardened policy refuses before publication; the SSH-signed head still verifies.
+#[test]
+fn non_ssh_signatures_pass_permissive_unparsed_and_refuse_under_active_verification() -> Result {
+    let f = Fixture::new()?;
+    let key = parse_public_key(&f.key)?;
+    let cases = [
+        ("commit", "refs/heads/pgp", "-----BEGIN PGP SIGNATURE-----"),
+        ("commit", "refs/heads/x509", "-----BEGIN SIGNED MESSAGE-----"),
+        ("tag", "refs/tags/pgp-release", "-----BEGIN PGP SIGNATURE-----"),
+    ];
+    for (kind, reference, begin) in cases {
+        armored_object(&f, kind, reference, begin)?;
+    }
+    let repo = f.cached()?;
+    for (_, reference, _) in cases {
+        let resolved = gitops::resolve_commit(&repo, reference)?;
+        gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, &[])?;
+        for (posture, required, signers) in [
+            (Posture::Hardened, true, vec![key.clone()]),
+            (Posture::Permissive, true, Vec::new()),
+            (Posture::Permissive, false, vec![key.clone()]),
+        ] {
+            let result = gitops::verify_git_object_trust(&repo, &resolved, posture, true, required, &signers);
+            assert_eq!(outcome(result), "unsupported_signature_format", "{reference}");
+        }
+    }
+    assert!(matches!(WireError::UnsupportedSignatureFormat.verdict_kind(), VerdictKind::Close));
+    let mut req = f.request()?;
+    req.ref_spec = "refs/heads/pgp".into();
+    assert_eq!(outcome(f.manager().install_profile(req)), "unsupported_signature_format");
+    assert!(!f.home.join("profiles/starter").exists());
+    let main = gitops::resolve_commit(&repo, "refs/heads/main")?;
+    gitops::verify_git_object_trust(&repo, &main, Posture::Hardened, true, true, &[key])?;
+    Ok(())
+}
+
+// Claim (P0-4): `audit.revocations` refuses a context by content hash (prefixed or bare,
+// case-insensitive), a skill by its selected-content hash, the root by commit id, and any member
+// by `source:<glob>` — always before publication; unrelated entries leave the install admitted.
+#[test]
+fn audit_revocations_block_matching_packages_before_publication() -> Result {
+    let f = Fixture::new()?;
+    let report = f.manager().install_profile(f.request()?)?;
+    let metadata = json_ccj::parse(&fs::read(f.home.join("profiles/starter/metadata.json"))?)?;
+    let store = |key: &str| -> Result<String> {
+        Ok(metadata.pointer(&format!("/stores/{key}")).and_then(Value::as_str).ok_or("store key")?.to_owned())
+    };
+    let (base, helper) = (store("context:base")?, store("skill:helper")?);
+    let commit = report.lock.members.first().ok_or("member")?.commit.clone();
+    let cases = [
+        (format!("sha256:{base}"), "context package 'base'"),
+        (base.to_uppercase(), "context package 'base'"),
+        (format!("sha256:{helper}"), "skill package 'helper'"),
+        ("source:example.com/team/*".into(), "context package 'starter'"),
+    ];
+    // Go parity: an entry is `[sha256:]<64 hex>` or `source:<glob>`, so a 40-hex SHA-1 commit is
+    // refused by config validation before any install (commit blocking needs a 64-hex object id).
+    assert_eq!(commit.len(), 40);
+    assert!(edit(&f.config()?, &[("/audit", json!({"revocations": [commit]}))]).is_err());
+    for (entry, site) in cases {
+        let home = temp()?;
+        let mut req = f.request()?;
+        req.config = edit(&req.config, &[("/audit", json!({"revocations": [entry]}))])?;
+        let result = ProfileManager::new(home.path().join("home")).install_profile(req);
+        assert_eq!(outcome(result), format!("package_revoked|{site} is revoked by audit.revocations"));
+        assert!(!home.path().join("home/profiles/starter").exists());
+    }
+    let unrelated = json!([format!("sha256:{}", "0".repeat(64)), "source:example.com/other/*", "source:example.com"]);
+    let mut req = f.request()?;
+    req.config = edit(&req.config, &[("/audit", json!({"revocations": unrelated}))])?;
+    let home = temp()?;
+    ProfileManager::new(home.path().join("home")).install_profile(req)?;
+    Ok(())
+}
+
+// Claim (P1-2): SemVer selectors follow the Go range grammar over v-prefixed and bare tags —
+// caret, tilde, x-ranges, comparator sets (space or comma), `||`, `latest` as the highest stable
+// tag, prereleases only when a comparator names one on the same version, `v` preferred on a tie —
+// and pin the exact tag commit; unmatched and malformed ranges refuse.
+#[test]
+fn semver_ranges_select_the_highest_matching_tag() -> Result {
+    let f = Fixture::new()?;
+    let mut commits = BTreeMap::new();
+    for tag in ["v1.0.0", "1.0.0", "v1.2.0", "1.2.5", "v2.0.0", "v2.1.0-beta.1", "release-3", "v9.0.0+build"] {
+        write(&f.repo, "ROOT.md", format!("Root {tag}.\n"))?;
+        commits.insert(tag, f.commit()?);
+        run(&f.repo, &["tag", tag])?;
+    }
+    let repo = f.cached()?;
+    let cases = [
+        ("^1.0.0", "1.2.5"), ("~1.2", "1.2.5"), ("~1.2.0", "1.2.5"), ("1.x", "1.2.5"), ("<=1.2", "1.2.5"),
+        ("1.2.0", "v1.2.0"), ("=1.2.0", "v1.2.0"), ("=1.0.0", "v1.0.0"), (">=1.0.0 <1.2.0", "v1.0.0"),
+        (">=1.0.0, <1.2.0", "v1.0.0"), ("<1.2", "v1.0.0"), (">1", "v2.0.0"), ("^1 || ^2", "v2.0.0"),
+        ("*", "v2.0.0"), ("^x", "v2.0.0"), ("latest", "v2.0.0"), (">=2.1.0-beta.0", "v2.1.0-beta.1"), ("^0 || ^1.2.1", "1.2.5"),
+    ];
+    for (range, tag) in cases {
+        let resolved = gitops::resolve_semver_range(&repo, range)?;
+        assert_eq!(Some(&resolved.commit), commits.get(tag), "{range}");
+        assert_eq!(resolved.expected_tag.as_deref(), Some(tag), "{range}");
+        let prefixed = gitops::resolve_reference(&repo, &format!("{}{range}", gitops::RANGE_PREFIX))?;
+        assert_eq!(prefixed.commit, resolved.commit, "{range}");
+    }
+    for range in ["^3.0.0", ">=9", "~2.1"] {
+        let result = gitops::resolve_semver_range(&repo, range);
+        assert!(outcome(result).starts_with("invalid_knob_value|range_conflict:"), "{range}");
+    }
+    for range in ["", " ^1", "^1.y.z", "1.2.3.4", "01.2.3", ">x", "<*", "1.2.3-", "v^1", "^1.2.3+build", "1.2.x-beta"] {
+        let result = gitops::resolve_semver_range(&repo, range);
+        assert!(outcome(result).starts_with("invalid_knob_value|invalid semver range"), "{range:?}");
+    }
+    let untagged = Fixture::new()?;
+    let repo = untagged.cached()?;
+    let head = run(&untagged.repo, &["rev-parse", "HEAD"])?;
+    let latest = gitops::resolve_semver_range(&repo, "latest")?;
+    assert_eq!((latest.commit.as_str(), latest.is_tag), (head.as_str(), false));
+    assert!(outcome(gitops::resolve_semver_range(&repo, "^1")).contains("range_conflict"));
+    Ok(())
+}
+
+// Claim (P1-2): an install by `range:` pins the resolved tag commit for every member, a sync
+// re-resolves the stored range to a newer matching tag (never past it), a legacy `source.json`
+// range is carried into sync, and a relative `requires` range must bind the parent's own commit.
+#[test]
+fn range_install_pins_the_commit_and_sync_re_resolves() -> Result {
+    let f = Fixture::new()?;
+    run(&f.repo, &["tag", "-s", "v1.0.0", "-m", "release"])?;
+    let first = run(&f.repo, &["rev-parse", "HEAD"])?;
+    write(&f.repo, "ROOT.md", "Major two.\n")?;
+    f.commit()?;
+    run(&f.repo, &["tag", "v2.0.0"])?;
+    let mut req = f.request()?;
+    req.ref_spec = "range:^1.0.0".into();
+    let manager = f.manager();
+    let report = manager.install_profile(req)?;
+    assert!(report.lock.members.iter().all(|m| m.commit == first));
+    write(&f.repo, "ROOT.md", "Minor one.\n")?;
+    let minor = f.commit()?;
+    run(&f.repo, &["tag", "-s", "v1.1.0", "-m", "release"])?;
+    let synced = manager.sync_profile("starter", f.config()?)?;
+    assert!(synced.lock.members.iter().all(|m| m.commit == minor));
+    assert!(String::from_utf8(manager.compose_profile("starter")?)?.contains("Minor one."));
+    fs::remove_file(f.home.join("profiles/starter/metadata.json"))?;
+    let legacy = json!({"kind":"git","git":"example.com/team/profile","requirement":{"range":"^1.0.0"}});
+    fs::write(f.home.join("profiles/starter/source.json"), serde_json::to_vec(&legacy)?)?;
+    assert_eq!(manager.saved_install_inputs("starter")?.ref_spec, "range:^1.0.0");
+    let mut root = f.root()?;
+    set(&mut root, "/requires/contexts/base/range", json!("^1.0.0"))?;
+    f.set_root(root)?;
+    run(&f.repo, &["tag", "v1.2.0"])?;
+    let mut req = f.request()?;
+    req.ref_spec = "range:~1.2".into();
+    let bound = temp()?;
+    ProfileManager::new(bound.path().join("home")).install_profile(req.clone())?;
+    write(&f.repo, "ROOT.md", "Minor three.\n")?;
+    f.commit()?;
+    run(&f.repo, &["tag", "v1.3.0"])?;
+    let mismatch = temp()?;
+    let refused = ProfileManager::new(mismatch.path().join("home")).install_profile(req);
+    assert!(matches!(refused, Err(ProfileError::Core(CoreError::SameRepoCommitMismatch))));
+    Ok(())
+}
+
+fn path_request(f: &Fixture, dir: &Path, config: MachineConfig) -> Result<InstallRequest> {
+    Ok(InstallRequest {
+        name: "plain".into(),
+        source: dir.to_str().ok_or("path")?.into(),
+        source_id: format!("local.invalid/{}/plain", "0".repeat(64)),
+        ref_spec: "refs/heads/main".into(),
+        directory: String::new(),
+        config: edit(&config, &[("/allowed_sources", json!(["example.com/team", "local.invalid"]))])?,
+        enabled_mask: f.request()?.enabled_mask,
+    })
+}
+
+// Claim (P1-3): under `permissive`, with no signer for its identity, a plain local directory
+// installs as an unsigned member pinned by `state_sha256` (`.git` excluded, no Git cache) and is
+// re-read on sync, while a sync whose allowlist omits its identity refuses `source_not_allowed`;
+// `hardened` refuses the same directory with `source_signers_missing`. Path
+// packages refuse self-relative requires, links, and revoked state like any other member.
+#[test]
+fn unsigned_local_path_profiles_are_permissive_only() -> Result {
+    let f = Fixture::new()?;
+    let dir = f._temp.path().join("plain");
+    let manifest = serde_json::to_vec(&json!({"schema_version":2,"name":"plain","version":"1.0.0","context":{"modules":[{"path":"PLAIN.md"}]}}))?;
+    write(&dir, "agent-context.json", &manifest)?;
+    write(&dir, "PLAIN.md", "Plain chapter.\n")?;
+    write(&dir, ".git/HEAD", "ref: refs/heads/main\n")?;
+    let permissive = edit(&f.config()?, &[
+        ("/security_posture", json!("permissive")),
+        ("/environments/require_source_signers", json!(false)),
+        ("/environments/source_signers", json!({})),
+        ("/allowed_sources", json!(["example.com/team", "local.invalid"])),
+    ])?;
+    let manager = f.manager();
+    let report = manager.install_profile(path_request(&f, &dir, permissive.clone())?)?;
+    let member = report.lock.members.first().ok_or("member")?;
+    assert_eq!((member.commit.as_str(), member.source.as_str(), member.directory.as_str()), ("", "", ""));
+    let state = json_ccj::tree_hash(&BTreeMap::from([
+        ("PLAIN.md".into(), b"Plain chapter.\n".to_vec()),
+        ("agent-context.json".into(), manifest.clone()),
+    ]), 2)?;
+    assert_eq!(format!("sha256:{}", member.state_sha256), state);
+    assert!(String::from_utf8(manager.compose_profile("plain")?)?.contains("Plain chapter."));
+    assert!(!f.home.join("repos").exists() && !f.home.join("local-repos").exists());
+    write(&dir, "PLAIN.md", "Edited chapter.\n")?;
+    let synced = manager.sync_profile("plain", permissive.clone())?;
+    assert_ne!(synced.lock_sha256, report.lock_sha256);
+    assert!(String::from_utf8(manager.compose_profile("plain")?)?.contains("Edited chapter."));
+    let narrowed = edit(&permissive, &[("/allowed_sources", json!(["example.com/team"]))])?;
+    assert!(matches!(manager.sync_profile("plain", narrowed), Err(ProfileError::Core(CoreError::SourceNotAllowed))));
+    let hardened = temp()?;
+    let refused = ProfileManager::new(hardened.path().join("home")).install_profile(path_request(&f, &dir, f.config()?)?);
+    assert!(matches!(refused, Err(ProfileError::Core(CoreError::SourceSignersMissing))));
+    let revoked = edit(&permissive, &[("/audit", json!({"revocations": [format!("sha256:{}", synced.lock.members.first().ok_or("member")?.state_sha256)]}))])?;
+    let home = temp()?;
+    let result = ProfileManager::new(home.path().join("home")).install_profile(path_request(&f, &dir, revoked)?);
+    assert!(outcome(result).starts_with("package_revoked|context package 'plain'"));
+    let relative = f._temp.path().join("relative");
+    write(&relative, "agent-context.json", serde_json::to_vec(&json!({"schema_version":2,"name":"plain","version":"1.0.0","requires":{"contexts":{"inner":{"directory":"inner"}}}}))?)?;
+    let home = temp()?;
+    let result = ProfileManager::new(home.path().join("home")).install_profile(path_request(&f, &relative, permissive.clone())?);
+    assert!(outcome(result).contains("requires 'inner' from itself"));
+    let linked = f._temp.path().join("linked");
+    write(&linked, "agent-context.json", &manifest)?;
+    std::os::unix::fs::symlink("/etc/hosts", linked.join("PLAIN.md"))?;
+    let home = temp()?;
+    let result = ProfileManager::new(home.path().join("home")).install_profile(path_request(&f, &linked, permissive)?);
+    assert!(matches!(result, Err(ProfileError::Core(CoreError::PathEscapeRefused))));
+    Ok(())
+}
+
+// Claim (P1-4): an empty or absent `allowed_sources` admits a signed source only under
+// `permissive`; under `hardened` both refuse `source_not_allowed` before any fetch.
+#[test]
+fn empty_allowlist_admits_only_under_permissive() -> Result {
+    let f = Fixture::new()?;
+    for allowlist in [Some(json!([])), None] {
+        for (posture, admitted) in [("permissive", true), ("hardened", false)] {
+            let mut raw = f.config()?.raw().clone();
+            set(&mut raw, "/security_posture", json!(posture))?;
+            let object = raw.as_object_mut().ok_or("config")?;
+            match &allowlist {
+                Some(value) => object.insert("allowed_sources".into(), value.clone()),
+                None => object.remove("allowed_sources"),
+            };
+            let mut req = f.request()?;
+            req.config = MachineConfig::parse(&serde_json::to_vec(&raw)?)?;
+            let home = temp()?;
+            let result = ProfileManager::new(home.path().join("home")).install_profile(req);
+            if admitted {
+                result?;
+            } else {
+                assert!(matches!(result, Err(ProfileError::Core(CoreError::SourceNotAllowed))), "{allowlist:?}");
+                assert!(!home.path().join("home/local-repos").exists());
+            }
+        }
+    }
+    Ok(())
+}
+
+// Claim (P1-5): the weight diagnostics refuse instead of picking a weight silently — a root
+// `weights` key restating a root edge weight (`weights_duplicate`), a key naming no closure member
+// (`weight_unknown`), and disagreeing edge weights the root does not settle (`weight_conflict`);
+// agreeing edges and a root override resolve deterministically (positive controls). Non-root
+// `weights` stays covered by `non_root_weights_and_cycles_and_mismatched_pin_fail`.
+#[test]
+fn weight_diagnostics_refuse_duplicate_unknown_and_conflicting_weights() -> Result {
+    let f = Fixture::new()?;
+    let context = |name: &str, requires: Value| json!({"schema_version":1,"name":name,"version":"1.0.0","requires":requires});
+    let leaf = |weight: u64| json!({"contexts":{"leaf":{"directory":"contexts/leaf","weight":weight}}});
+    write(&f.repo, "contexts/leaf/agent-context.json", serde_json::to_vec(&context("leaf", json!({})))?)?;
+    write(&f.repo, "contexts/other/agent-context.json", serde_json::to_vec(&context("other", leaf(9)))?)?;
+    let mut base: Value = serde_json::from_slice(&fs::read(f.repo.join("contexts/base/agent-context.json"))?)?;
+    set(&mut base, "/requires", leaf(7))?;
+    write(&f.repo, "contexts/base/agent-context.json", serde_json::to_vec(&base)?)?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/contexts/other", json!({"directory":"contexts/other"}))?;
+    f.set_root(root.clone())?;
+    let refused = outcome(f.manager().install_profile(f.request()?));
+    assert_eq!(refused, "invalid_knob_value|weight_conflict: 'leaf' is required with different weights (base=7, other=9)");
+    assert!(!f.home.join("profiles/starter").exists());
+    let weight = |report: &haligward_shell::profiles::InstallReport, name: &str| {
+        report.lock.members.iter().find(|m| m.name == name).map(|m| m.weight)
+    };
+    set(&mut root, "/weights/leaf", json!(30))?;
+    f.set_root(root.clone())?;
+    assert_eq!(weight(&f.manager().install_profile(f.request()?)?, "leaf"), Some(30));
+    write(&f.repo, "contexts/other/agent-context.json", serde_json::to_vec(&context("other", leaf(7)))?)?;
+    root.pointer_mut("/weights").and_then(Value::as_object_mut).ok_or("weights")?.remove("leaf");
+    f.set_root(root.clone())?;
+    assert_eq!(weight(&f.manager().install_profile(f.request()?)?, "leaf"), Some(7));
+    let mut unknown = root.clone();
+    set(&mut unknown, "/weights/ghost", json!(1))?;
+    f.set_root(unknown)?;
+    assert_eq!(outcome(f.manager().install_profile(f.request()?)), "invalid_knob_value|weight_unknown: root weights name 'ghost', which is not in the closure");
+    let mut duplicate = root;
+    set(&mut duplicate, "/requires/contexts/base/weight", json!(5))?;
+    f.set_root(duplicate)?;
+    assert_eq!(outcome(f.manager().install_profile(f.request()?)), "invalid_knob_value|weights_duplicate: root weights name 'base' more than once");
+    for code in ["weight_conflict", "weight_unknown", "weights_duplicate"] {
+        let error = ShellError::from(CoreError::InvalidKnobValue).with_detail(code);
+        assert!(matches!(error.verdict_kind(), VerdictKind::Refuse));
+    }
+    Ok(())
+}
+
+// Claim (P1-10): a skill declaring a non-empty `dependencies.skills` refuses explicitly with
+// `unsupported_skill_dependency` before publication; an empty map stays admitted (control).
+#[test]
+fn skill_dependency_on_skills_is_refused_explicitly() -> Result {
+    let f = Fixture::new()?;
+    let manifest = |skills: Value| json!({"schema_version":4,"name":"helper","capabilities":{},"files":{"include":["SKILL.md","references"]},"dependencies":{"skills":skills}});
+    let peer = json!({"peer":{"git":"https://example.com/team/peer","ref":{"kind":"tag","value":"v1.0.0"}}});
+    write(&f.repo, "skills/helper/agent-skill.json", serde_json::to_vec(&manifest(peer))?)?;
+    f.commit()?;
+    let refused = outcome(f.manager().install_profile(f.request()?));
+    assert_eq!(refused, "unsupported_skill_dependency|skill 'helper' declares dependencies.skills, which is not supported");
+    assert!(!f.home.join("profiles/starter").exists());
+    write(&f.repo, "skills/helper/agent-skill.json", serde_json::to_vec(&manifest(json!({})))?)?;
+    f.commit()?;
+    f.manager().install_profile(f.request()?)?;
+    Ok(())
+}
+
+// Claim (P2): a Git failure is `evidence_unavailable` (Close, CLI exit 3) carrying bounded,
+// printable, credential-free stderr; a held publication lock is a Close refusal as well, and the
+// same install succeeds once the lock is released (control).
+#[test]
+fn git_failures_and_busy_publication_close_with_sanitized_detail() -> Result {
+    let f = Fixture::new()?;
+    let repo = f.cached()?;
+    let Err(ProfileError::Shell(error)) = gitops::resolve_commit(&repo, "refs/tags/absent") else {
+        return Err("missing tag must fail as a shell refusal".into());
+    };
+    assert_eq!(error.code(), "evidence_unavailable");
+    assert!(matches!(error.verdict_kind(), VerdictKind::Close));
+    assert!(error.detail().is_some_and(|d| d.starts_with("git failed (exit 128): fatal:")), "{:?}", error.detail());
+    let mut noisy = b"fatal: unable to access 'https://alice:s3cr3t@example.com/team/repo.git/': Authorization: Bearer abc.def ghp_0123456789abcdefABCDEF0123456789abcd token=xyz \xff\x1b[31m".to_vec();
+    noisy.extend(b"tail ".repeat(200));
+    let clean = gitops::sanitize_git_stderr(&noisy);
+    assert!(clean.len() <= 240 && clean.chars().all(|c| matches!(c, ' '..='~')));
+    assert!(clean.contains("'https://***@example.com/team/repo.git/':"), "{clean}");
+    for secret in ["alice", "s3cr3t", "abc.def", "ghp_", "xyz"] {
+        assert!(!clean.contains(secret), "{secret} leaked: {clean}");
+    }
+    assert_eq!(gitops::sanitize_git_stderr(b"fatal: Needed a single revision\n"), "fatal: Needed a single revision");
+    // P1: query/fragment secrets, `/` or `'` inside userinfo and space-free `Authorization:` values.
+    let cases: [(&str, &[&str], &str); 6] = [
+        ("fatal: unable to access 'https://example.com/team/r.git?access_token=SYNTHETIC_SECRET#frag': 403", &["SYNTHETIC_SECRET", "access_token", "frag"], "fatal: unable to access 'https://example.com/team/r.git': 403"),
+        ("fatal: 'https://u:p/x@example.com/team/r.git' not found", &["u:p", "p/x"], "fatal: 'https://***@example.com/team/r.git' not found"),
+        ("fatal: unable to access 'https://u:p'x@example.com/team/r.git': 403", &["u:p", "p'x"], "fatal: unable to access 'https://***@example.com/team/r.git': 403"),
+        ("> Authorization:Basic dXNlcjpwYXNz next", &["dXNlcjpwYXNz", "Basic"], "> [redacted] [redacted] next"),
+        ("< authorization:   Bearer   SYNTHETIC_SECRET tail", &["SYNTHETIC_SECRET", "Bearer"], "< [redacted] [redacted] [redacted] tail"),
+        ("ssh://git:hunter2@example.com/r git://example.com/r?sig=abc", &["hunter2", "sig=abc"], "ssh://***@example.com/r git://example.com/r"),
+    ];
+    for (noisy, secrets, expected) in cases {
+        let clean = gitops::sanitize_git_stderr(noisy.as_bytes());
+        assert_eq!(clean, expected, "{noisy}");
+        for secret in secrets {
+            assert!(!clean.contains(secret), "{secret} leaked: {clean}");
+        }
+    }
+    f.manager().install_profile(f.request()?)?;
+    let lock = fs::OpenOptions::new().read(true).write(true).open(f.home.join(".publication-lock"))?;
+    let held = nix::fcntl::Flock::lock(lock, nix::fcntl::FlockArg::LockExclusiveNonblock).map_err(|_| "flock")?;
+    let Err(ProfileError::Shell(busy)) = f.manager().install_profile(f.request()?) else {
+        return Err("held publication lock must refuse".into());
+    };
+    assert_eq!((busy.code(), busy.detail()), ("config_preimage_changed", Some("profile publication busy")));
+    assert!(matches!(busy.verdict_kind(), VerdictKind::Close));
+    drop(held);
+    f.manager().install_profile(f.request()?)?;
+    Ok(())
+}
+
+// Claim (P1-1): `requires.mcp` resolves to a pinned, content-stored `mcp` lock member when its
+// source matches `environments.mcp_package_allowlist`; it refuses before publication when the
+// hardened allowlist is empty or misses the source, the manifest is malformed, or the package is
+// revoked.
+#[test]
+fn mcp_requirements_lock_admitted_packages_and_refuse_policy_violations() -> Result {
+    let f = Fixture::new()?;
+    let server = json!({"transport":"stdio","command":"tooling-server","args":[],"env_names":[]});
+    let mcp = |name: &str, server: &Value| json!({"schema_version":1,"name":name,"version":"1.0.0","server":server});
+    write(&f.repo, "mcp/tooling/agent-mcp.json", serde_json::to_vec(&mcp("tooling", &server))?)?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/mcp", json!({"tooling":{"directory":"mcp/tooling"}}))?;
+    f.set_root(root)?;
+    let install = |allowlist: Option<Value>, revocations: Value| -> Result<String> {
+        let mut req = f.request()?;
+        req.config = edit(&req.config, &[("/audit", json!({"revocations": revocations}))])?;
+        if let Some(allowlist) = allowlist {
+            req.config = edit(&req.config, &[("/environments/mcp_package_allowlist", allowlist)])?;
+        }
+        let home = temp()?;
+        let result = outcome(ProfileManager::new(home.path().join("home")).install_profile(req));
+        assert!(result == "ok" || !home.path().join("home/profiles/starter").exists());
+        Ok(result)
+    };
+    let refused = "mcp_contribution_policy_refused|mcp package 'tooling' refused:";
+    assert_eq!(install(None, json!([]))?, format!("{refused} the hardened posture requires a non-empty environments.mcp_package_allowlist"));
+    assert_eq!(install(Some(json!(["example.com/other"])), json!([]))?, format!("{refused} its source is outside environments.mcp_package_allowlist"));
+    let report = f.manager().install_profile(InstallRequest {
+        config: edit(&f.config()?, &[("/environments/mcp_package_allowlist", json!(["example.com/team"]))])?,
+        ..f.request()?
+    })?;
+    let member = report.lock.members.iter().find(|m| m.kind == "mcp").ok_or("mcp member")?;
+    let root_commit = report.lock.members.iter().find(|m| m.name == "starter").map(|m| m.commit.clone());
+    assert_eq!((member.name.as_str(), member.version.as_str(), Some(member.commit.clone())), ("tooling", "1.0.0", root_commit));
+    let metadata = json_ccj::parse(&fs::read(f.home.join("profiles/starter/metadata.json"))?)?;
+    let stored = metadata.pointer("/stores/mcp:tooling").and_then(Value::as_str).ok_or("mcp store")?.to_owned();
+    assert!(f.home.join("store").join(&stored).join("agent-mcp.json").is_file());
+    let allowed = Some(json!(["example.com/team"]));
+    assert_eq!(install(allowed.clone(), json!([format!("sha256:{stored}")]))?, "package_revoked|mcp package 'tooling' is revoked by audit.revocations");
+    for (name, server) in [("other", server.clone()), ("tooling", json!({"transport":"stdio","command":"/bin/sh"})), ("tooling", json!({"transport":"http","url":"http://example.com/mcp"}))] {
+        write(&f.repo, "mcp/tooling/agent-mcp.json", serde_json::to_vec(&mcp(name, &server))?)?;
+        f.commit()?;
+        assert!(install(allowed.clone(), json!([]))?.contains("mcp package 'tooling' agent-mcp.json:"), "{name} {server}");
+    }
+    Ok(())
+}
+
+// Claim (P1-3/P1-4): an unsigned local path install passes full source admission first. Under
+// permissive, a non-empty `allowed_sources` without its identity refuses `source_not_allowed` and an
+// explicit `require_source_signers: true` refuses `source_signers_missing`, both before publication;
+// an empty allowlist with signers optional installs it (positive control).
+#[test]
+fn unsigned_path_install_passes_full_source_admission() -> Result {
+    let f = Fixture::new()?;
+    let dir = f._temp.path().join("plain");
+    write(&dir, "agent-context.json", serde_json::to_vec(&json!({"schema_version":2,"name":"plain","version":"1.0.0","context":{"modules":[{"path":"PLAIN.md"}]}}))?)?;
+    write(&dir, "PLAIN.md", "Plain chapter.\n")?;
+    let permissive = edit(&f.config()?, &[
+        ("/security_posture", json!("permissive")),
+        ("/environments/require_source_signers", json!(false)),
+        ("/environments/source_signers", json!({})),
+    ])?;
+    let install = |edits: &[(&str, Value)]| -> Result<String> {
+        let mut req = path_request(&f, &dir, permissive.clone())?;
+        req.config = edit(&req.config, edits)?;
+        let home = temp()?;
+        let result = outcome(ProfileManager::new(home.path().join("home")).install_profile(req));
+        assert!(result == "ok" || !home.path().join("home/profiles/plain").exists(), "{result}");
+        Ok(result)
+    };
+    assert_eq!(install(&[("/allowed_sources", json!(["github.com/example"]))])?, "Core(SourceNotAllowed)");
+    assert_eq!(install(&[("/environments/require_source_signers", json!(true))])?, "Core(SourceSignersMissing)");
+    assert_eq!(install(&[("/allowed_sources", json!([]))])?, "ok");
+    Ok(())
+}
+
+// Claim (P1, HW-PARITY-003): a signer configured for a source demands a verified SSH signature even
+// under permissive with `require_source_signers: false`: an unsigned commit and a commit signed by
+// an unlisted key refuse `signer_not_authorized`. Controls: the listed key verifies, and with no
+// signer configured the same unsigned commit still passes unparsed (P0-3).
+#[test]
+fn configured_signers_bind_even_when_signatures_are_optional() -> Result {
+    let f = Fixture::new()?;
+    let other = f._temp.path().join("other-signer");
+    let status = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-C", "other", "-f"]).arg(&other).status()?;
+    assert!(status.success());
+    let tree = run(&f.repo, &["rev-parse", "HEAD^{tree}"])?;
+    let unsigned = run(&f.repo, &["commit-tree", "--no-gpg-sign", "-p", "HEAD", "-m", "unsigned", &tree])?;
+    let signing = format!("user.signingkey={}", other.display());
+    let foreign = run(&f.repo, &["-c", &signing, "commit-tree", "-S", "-p", "HEAD", "-m", "foreign", &tree])?;
+    run(&f.repo, &["update-ref", "refs/heads/unsigned", &unsigned])?;
+    run(&f.repo, &["update-ref", "refs/heads/foreign", &foreign])?;
+    let repo = f.cached()?;
+    let key = parse_public_key(&f.key)?;
+    for reference in ["refs/heads/unsigned", "refs/heads/foreign"] {
+        let resolved = gitops::resolve_commit(&repo, reference)?;
+        let result = gitops::verify_git_object_trust(&repo, &resolved, Posture::Permissive, true, false, std::slice::from_ref(&key));
+        assert!(matches!(result, Err(ProfileError::Core(CoreError::SignerNotAuthorized))), "{reference}");
+    }
+    let unsigned = gitops::resolve_commit(&repo, "refs/heads/unsigned")?;
+    gitops::verify_git_object_trust(&repo, &unsigned, Posture::Permissive, true, false, &[])?;
+    let main = gitops::resolve_commit(&repo, "refs/heads/main")?;
+    gitops::verify_git_object_trust(&repo, &main, Posture::Permissive, true, false, &[key])?;
+    Ok(())
+}
+
+// Claim (P0-4, Go `RevocationFor`): a `source:` revocation matches every identity of a member — the
+// canonical source, the raw clone path, and for an unsigned path package its local id and state
+// hash — through classes, negation and escapes; non-matching classes and other ids admit (controls)
+// and a malformed glob refuses instead of silently matching nothing.
+#[test]
+fn revocation_globs_match_every_member_identity() -> Result {
+    let f = Fixture::new()?;
+    let revoked = |req: InstallRequest, entry: String| -> Result<String> {
+        let mut req = req;
+        req.config = edit(&req.config, &[("/audit", json!({"revocations": [entry]}))])?;
+        let home = temp()?;
+        let result = outcome(ProfileManager::new(home.path().join("home")).install_profile(req));
+        assert!(result == "ok" || !home.path().join("home/profiles").exists(), "{result}");
+        Ok(result)
+    };
+    let starter = "package_revoked|context package 'starter' is revoked by audit.revocations";
+    let raw = f.repo.to_str().ok_or("repo path")?;
+    for entry in ["source:example.com/team/[op]rofile", "source:example.com/team/[^a-o]rofile", "source:example.com/team/[!p]rofile", "source:example.com/team/pro\\file", "source:example.com/team/[a-z]*"] {
+        assert_eq!(revoked(f.request()?, entry.into())?, starter, "{entry}");
+    }
+    assert_eq!(revoked(f.request()?, format!("source:{raw}"))?, starter);
+    for entry in ["source:example.com/team/[^p]rofile", "source:example.com/team/[a-n]rofile", "source:example.com/team/\\*"] {
+        assert_eq!(revoked(f.request()?, entry.into())?, "ok", "{entry}");
+    }
+    let malformed = revoked(f.request()?, "source:example.com/team/[".into())?;
+    assert_eq!(malformed, "invalid_knob_value|audit.revocations holds a malformed source: glob");
+    let dir = f._temp.path().join("plain");
+    write(&dir, "agent-context.json", serde_json::to_vec(&json!({"schema_version":2,"name":"plain","version":"1.0.0","context":{"modules":[{"path":"PLAIN.md"}]}}))?)?;
+    write(&dir, "PLAIN.md", "Plain chapter.\n")?;
+    let permissive = edit(&f.config()?, &[("/security_posture", json!("permissive")), ("/environments/require_source_signers", json!(false)), ("/environments/source_signers", json!({}))])?;
+    let state = f.manager().install_profile(path_request(&f, &dir, permissive.clone())?)?.lock.members.first().ok_or("member")?.state_sha256.clone();
+    let plain = "package_revoked|context package 'plain' is revoked by audit.revocations";
+    let dir_text = dir.to_str().ok_or("path")?;
+    for entry in ["source:local.invalid/*/plain".to_owned(), format!("source:{state}"), format!("source:sha256:{state}"), format!("source:{dir_text}")] {
+        assert_eq!(revoked(path_request(&f, &dir, permissive.clone())?, entry.clone())?, plain, "{entry}");
+    }
+    assert_eq!(revoked(path_request(&f, &dir, permissive)?, "source:local.invalid/*/other".into())?, "ok");
+    Ok(())
+}
+
+// Claim (P0-4, P1-3, P1-4): `validate_installed_policy` re-admits an installed lock under the live
+// config. Revocations added after install refuse `package_revoked` by source glob, by a recorded raw
+// https clone URL and by stored content hash; a permissive unsigned path member refuses under
+// hardened (`hardened_floor_violation`), outside a new allowlist (`source_not_allowed`) and once its
+// identity gains a signer (`signer_not_authorized`). The unchanged policies admit (controls).
+#[test]
+fn installed_profiles_are_revalidated_against_live_policy() -> Result {
+    let f = Fixture::new()?;
+    let manager = f.manager();
+    manager.install_profile(f.request()?)?;
+    manager.validate_installed_policy("starter", &f.config()?)?;
+    let metadata_path = f.home.join("profiles/starter/metadata.json");
+    let mut metadata = json_ccj::parse(&fs::read(&metadata_path)?)?;
+    let base = metadata.pointer("/stores/context:base").and_then(Value::as_str).ok_or("base store")?.to_owned();
+    set(&mut metadata, "/source", json!("https://example.com/team/profile.git"))?;
+    fs::write(&metadata_path, json_ccj::canonical(&metadata)?)?;
+    manager.validate_installed_policy("starter", &f.config()?)?;
+    let revoked = |entry: String| -> Result<String> {
+        let config = edit(&f.config()?, &[("/audit", json!({"revocations": [entry]}))])?;
+        Ok(outcome(manager.validate_installed_policy("starter", &config)))
+    };
+    assert_eq!(revoked("source:https://example.com/team/*".into())?, "package_revoked|context package 'base' is revoked by audit.revocations");
+    assert_eq!(revoked(format!("sha256:{base}"))?, "package_revoked|context package 'base' is revoked by audit.revocations");
+    assert_eq!(revoked("source:https://example.com/other/*".into())?, "ok");
+    let dir = f._temp.path().join("plain");
+    write(&dir, "agent-context.json", serde_json::to_vec(&json!({"schema_version":2,"name":"plain","version":"1.0.0","context":{"modules":[{"path":"PLAIN.md"}]}}))?)?;
+    write(&dir, "PLAIN.md", "Plain chapter.\n")?;
+    let permissive = edit(&f.config()?, &[("/security_posture", json!("permissive")), ("/environments/require_source_signers", json!(false)), ("/environments/source_signers", json!({}))])?;
+    let req = path_request(&f, &dir, permissive.clone())?;
+    manager.install_profile(req.clone())?;
+    manager.validate_installed_policy("plain", &req.config)?;
+    let hardened = edit(&req.config, &[("/security_posture", json!("hardened"))])?;
+    assert!(outcome(manager.validate_installed_policy("plain", &hardened)).starts_with("hardened_floor_violation|installed context package 'plain' is an unsigned path package"));
+    let narrowed = edit(&req.config, &[("/allowed_sources", json!(["example.com/team"]))])?;
+    assert!(outcome(manager.validate_installed_policy("plain", &narrowed)).starts_with("source_not_allowed|installed context package 'plain'"));
+    let signer = json!({req.source_id.clone(): [{"type":"ssh","key":f.key}]});
+    let signed = edit(&req.config, &[("/environments/source_signers", signer)])?;
+    assert!(outcome(manager.validate_installed_policy("plain", &signed)).starts_with("signer_not_authorized|installed context package 'plain'"));
+    Ok(())
+}
+
+// Claim (P1-5): a `requires` edge weight outside `0..=2147483647` refuses `weight_invalid` at
+// `weigh`, naming the edge, before publication; a root `weights` value out of range is refused
+// earlier by manifest validation (`invalid_knob_value`). Both bounds are admitted (controls).
+#[test]
+fn out_of_range_weights_refuse_weight_invalid() -> Result {
+    let f = Fixture::new()?;
+    let mut root = f.root()?;
+    set(&mut root, "/weights", json!({"starter": 10}))?;
+    let install = |root: &Value| -> Result<String> {
+        f.set_root(root.clone())?;
+        let home = temp()?;
+        let result = outcome(ProfileManager::new(home.path().join("home")).install_profile(f.request()?));
+        assert!(result == "ok" || !home.path().join("home/profiles/starter").exists(), "{result}");
+        Ok(result)
+    };
+    let invalid = |what: &str| format!("invalid_knob_value|weight_invalid: {what} must be an integer in 0..=2147483647");
+    for weight in [json!(-1), json!(2_147_483_648_i64)] {
+        let mut edge = root.clone();
+        set(&mut edge, "/requires/contexts/base/weight", weight.clone())?;
+        assert_eq!(install(&edge)?, invalid("requires weight of 'base'"), "{weight}");
+        let mut weights = root.clone();
+        set(&mut weights, "/weights/starter", weight.clone())?;
+        assert_eq!(install(&weights)?, "invalid_knob_value", "{weight}");
+    }
+    let leaf = json!({"schema_version":1,"name":"leaf","version":"1.0.0"});
+    write(&f.repo, "contexts/leaf/agent-context.json", serde_json::to_vec(&leaf)?)?;
+    let mut base: Value = serde_json::from_slice(&fs::read(f.repo.join("contexts/base/agent-context.json"))?)?;
+    set(&mut base, "/requires", json!({"contexts":{"leaf":{"directory":"contexts/leaf","weight":-3}}}))?;
+    write(&f.repo, "contexts/base/agent-context.json", serde_json::to_vec(&base)?)?;
+    assert_eq!(install(&root)?, invalid("weight of 'leaf' required by 'base'"));
+    set(&mut base, "/requires/contexts/leaf/weight", json!(0))?;
+    write(&f.repo, "contexts/base/agent-context.json", serde_json::to_vec(&base)?)?;
+    for weight in [0, 2_147_483_647_i64] {
+        let mut edge = root.clone();
+        set(&mut edge, "/requires/contexts/base/weight", json!(weight))?;
+        assert_eq!(install(&edge)?, "ok", "{weight}");
+    }
+    Ok(())
+}
+
+// Claim (P1-1/P2): `profile mcp` treats a co-present http `requires.mcp` member as install does —
+// never written, reported `unqualified` per harness — so `status`, `install` and `repair` keep
+// serving the admitted stdio member instead of refusing the whole batch.
+#[test]
+fn profile_mcp_reports_http_members_unqualified_and_repairs_stdio() -> Result {
+    let f = Fixture::new()?;
+    let manifest = |name: &str, server: Value| json!({"schema_version":1,"name":name,"version":"1.0.0","server":server});
+    write(&f.repo, "mcp/tooling/agent-mcp.json", serde_json::to_vec(&manifest("tooling", json!({"transport":"stdio","command":"tooling-server"})))?)?;
+    write(&f.repo, "mcp/remote/agent-mcp.json", serde_json::to_vec(&manifest("remote", json!({"transport":"http","url":"https://example.com/mcp"})))?)?;
+    let mut root = f.root()?;
+    set(&mut root, "/requires/mcp", json!({"tooling":{"directory":"mcp/tooling"},"remote":{"directory":"mcp/remote"}}))?;
+    f.set_root(root)?;
+    let config = edit(&f.config()?, &[("/environments/mcp_package_allowlist", json!(["example.com/team"]))])?;
+    let manager = f.manager();
+    manager.install_profile(InstallRequest { config: config.clone(), ..f.request()? })?;
+    let rows = |action| -> Result<Vec<(String, String)>> {
+        let report = manager.profile_mcp("starter", action, None, &config, false)?;
+        Ok(report.rows.iter().map(|r| (r.name.clone(), r.state.clone())).collect())
+    };
+    let expected = |stdio: &str| -> Vec<(String, String)> {
+        let mut rows: Vec<_> = (0..4).map(|_| ("remote".to_owned(), "unqualified".to_owned())).collect();
+        rows.extend((0..4).map(|_| ("tooling".to_owned(), stdio.to_owned())));
+        rows
+    };
+    assert_eq!(rows(McpAction::Status)?, expected("unchanged"));
+    assert_eq!(rows(McpAction::Repair)?, expected("unchanged"));
+    fs::remove_file(f.home.join("environments/starter/kimi_code/mcp.json"))?;
+    let repaired = rows(McpAction::Repair)?;
+    assert!(repaired.contains(&("tooling".to_owned(), "repaired".to_owned())), "{repaired:?}");
+    assert!(fs::read_to_string(f.home.join("environments/starter/kimi_code/mcp.json"))?.contains("tooling-server"));
+    assert!(!fs::read_to_string(f.home.join("environments/starter/kimi_code/mcp.json"))?.contains("remote"));
+    Ok(())
+}
+
+// Claim (P1, HW-PARITY-001): `environments.isolation` reaches provisioning per harness, the profile
+// entry over `*`: an isolated Codex home links no native `auth.json` (the link of an earlier shared
+// install is retired) and records `isolation: isolated`; `shared`, the default, links it (controls).
+// The native credential itself is never touched.
+#[test]
+fn isolation_config_reaches_managed_home_provisioning() -> Result {
+    let f = Fixture::new()?;
+    let native = f._temp.path().join(".codex/auth.json");
+    write(f._temp.path(), ".codex/auth.json", "SYNTHETIC-NATIVE")?;
+    let auth = f.home.join("environments/starter/codex_cli/auth.json");
+    let marker = || -> Result<Value> { Ok(json_ccj::parse(&fs::read(f.home.join("environments/starter/codex_cli/.agent-environment.json"))?)?) };
+    let manager = f.manager();
+    manager.install_profile(f.request()?)?;
+    assert_eq!(fs::read_link(&auth)?, native);
+    let isolated = edit(&f.config()?, &[("/environments/isolation", json!({"starter": {"codex_cli": "isolated"}}))])?;
+    manager.sync_profile("starter", isolated)?;
+    assert!(fs::symlink_metadata(&auth).is_err());
+    let record = json!([{"backend":"ambient","backend_version":"0.162.1","isolation":"isolated","provenance":"provisioned","source_role":"managed","strategy":"ambient"}]);
+    assert_eq!(marker()?.get("passthrough"), Some(&record));
+    let wildcard = edit(&f.config()?, &[("/environments/isolation", json!({"*": {"codex_cli": "isolated"}}))])?;
+    manager.sync_profile("starter", wildcard)?;
+    assert!(fs::symlink_metadata(&auth).is_err());
+    let profile_wins = edit(&f.config()?, &[("/environments/isolation", json!({"*": {"codex_cli": "isolated"}, "starter": {"codex_cli": "shared"}}))])?;
+    manager.sync_profile("starter", profile_wins)?;
+    assert_eq!(fs::read_link(&auth)?, native);
+    assert_eq!(marker()?.pointer("/passthrough/0/isolation"), Some(&json!("shared")));
+    assert_eq!(fs::read_to_string(&native)?, "SYNTHETIC-NATIVE");
     Ok(())
 }

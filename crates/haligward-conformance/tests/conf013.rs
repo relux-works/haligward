@@ -221,7 +221,7 @@ fn gate4_owned_loc_ceiling_and_strip_boundary() -> TestResult {
         m.production() <= 20_930 && m.core <= 7_490,
         "measured {m:?}"
     );
-    assert!(m.grand_total() <= 24_930, "measured {m:?}");
+    assert!(m.grand_total() <= 34_930, "measured {m:?}");
     // The partition is real: tests are measured separately and are not production.
     assert!(m.tests > 0 && m.conformance > 0, "measured {m:?}");
     assert_eq!(m.production() + m.tests, m.grand_total());
@@ -422,6 +422,8 @@ fn loc_inline_test_splitter() {
 
 // Proves: a scoped compatibility word is excepted only in its own file; the same word elsewhere is a hit,
 // and `HW-SKILL-006` removed the `script_worker` exception from every file, its former wire file included.
+// The `SPEC-024` words (`gemini` in `homes.rs`, `npm_config` and `gemini_api_key` in `mcp_native.rs`) are
+// excepted in their file and are hits in every other owned file checked.
 #[test]
 fn loc_scoped_exceptions_apply_only_in_their_file() {
     for file in [
@@ -447,6 +449,41 @@ fn loc_scoped_exceptions_apply_only_in_their_file() {
     assert!(!loc::is_excepted(
         "crates/haligward-wire/src/context.rs",
         "runtime_store_written"
+    ));
+    // `SPEC-024`: the Antigravity native directory and the S4 blocklist words, each in its own file.
+    assert!(loc::is_excepted(
+        "crates/haligward-shell/src/homes.rs",
+        "gemini"
+    ));
+    assert!(!loc::is_excepted(
+        "crates/haligward-cli/src/main.rs",
+        "gemini"
+    ));
+    assert!(loc::is_excepted(
+        "crates/haligward-shell/src/mcp_native.rs",
+        "npm_config"
+    ));
+    assert!(!loc::is_excepted(
+        "crates/haligward-wire/src/context.rs",
+        "npm_config"
+    ));
+    assert!(loc::is_excepted(
+        "crates/haligward-shell/src/mcp_native.rs",
+        "gemini_api_key"
+    ));
+    assert!(!loc::is_excepted(
+        "crates/haligward-shell/src/profiles.rs",
+        "gemini_api_key"
+    ));
+    // Each exception is word-scoped too: `homes.rs` does not shield the S4 words, `mcp_native.rs`
+    // does not shield a bare `gemini`.
+    assert!(!loc::is_excepted(
+        "crates/haligward-shell/src/homes.rs",
+        "npm_config"
+    ));
+    assert!(!loc::is_excepted(
+        "crates/haligward-shell/src/mcp_native.rs",
+        "gemini"
     ));
 }
 

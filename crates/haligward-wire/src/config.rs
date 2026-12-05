@@ -489,34 +489,28 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
                     }
                 }
             }
-            "projects" => {
-                for (name, entry) in object(value)? {
-                    ProfileId::parse(name)?;
-                    shape(entry, "path!:s agents:l project_alias:s? checkout_alias:s?")?;
-                }
-            }
-            "audit_registries" => {
-                for r in array(value)? {
-                    shape(r, "name!:s url!:s public_keys:l enabled:b bootstrap_checkpoint:s mirror_group:s")?;
-                }
-            }
-            "execution" => {
-                shape(
-                    value,
-                    "mode:s provider_id:s provider_version:s provider_binary_sha256:s provider_trust_evidence:s",
-                )?;
+            // Unwired knobs fail closed when active; their empty legacy carriers stay readable.
+            "projects" | "execution" if !object(value)?.is_empty() => return Err(WireError::InvalidKnobValue),
+            "audit_registries" if !array(value)?.is_empty() => return Err(WireError::InvalidKnobValue),
+            "script_diagnostics_dir" if !string(value)?.is_empty() => return Err(WireError::InvalidKnobValue),
+            "disable_builtin_registries" if value.as_bool() != Some(false) => {
+                return Err(WireError::InvalidKnobValue);
             }
             "audit" => {
                 shape(
                     value,
                     "enabled:b mode:s fail_on:s backend:s model:s? allow_cloud:b max_request_bytes:n backends:o grants:a revocations:l source_policy:o? registry_policy:s snapshot_max_age_seconds:n snapshot_clock_skew_seconds:n cache_ttl_seconds:n offline_grace_seconds:n",
                 )?;
-                if let Some(policy) = value.get("source_policy").filter(|p| !p.is_null()) {
-                    shape(policy, "default_class:s rules:a")?;
-                    if let Some(rules) = policy.get("rules") {
-                        for r in array(rules)? {
-                            shape(r, "pattern!:s class!:s")?;
-                        }
+                if value.get("source_policy").and_then(Value::as_object).is_some_and(|p| !p.is_empty()) {
+                    return Err(WireError::InvalidKnobValue);
+                }
+                // Go: `[sha256:]<64 hex>` or `source:<non-blank pattern>`.
+                for r in value.get("revocations").map(array).transpose()?.into_iter().flatten() {
+                    let r = string(r)?;
+                    let hash = r.strip_prefix("sha256:").unwrap_or(r);
+                    let source = r.strip_prefix("source:").is_some_and(|p| !p.trim().is_empty());
+                    if !source && (hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())) {
+                        return Err(WireError::InvalidKnobValue);
                     }
                 }
             }

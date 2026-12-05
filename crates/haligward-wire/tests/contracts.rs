@@ -299,7 +299,7 @@ fn knob_values_never_sniff_or_coerce() -> TestResult {
     Ok(())
 }
 fn config7() -> Value {
-    json!({"schema_version":7,"skills_root":"/opt/example/skills","adapter_mode":"copy","security_posture":"hardened","allowed_sources":["github.com/example-org"],"default_agents":["codex_cli"],"projects":{"example":{"path":"/opt/example/project","agents":["codex_cli"]}},"extensions":{"claude_auth":{"type":"oauth","store":{"type":"keychain","service":"example-auth","account":"example-account"}},"grant_service":{"endpoint":"https://grants.example.net/v1"},"proxy":{"profile":"example"}},"environments":{"current_profile":"team.prod","passable_env_names":null,"credential_store":{"*":{"codex_cli":"native"}},"isolation":{"team.prod":{"codex_cli":"isolated"}},"overlays":{"team.prod":[]},"permissions":{"team.prod":"native"},"source_signers":{},"require_source_signers":true,"provider_directories":["/opt/example/providers"],"overlays_allowed":false,"forms":{"team.prod":"referenced"},"precedence":{"winner":"higher-weight","placement":"winner-last"},"secret_material_waivers":[{"pin":"a".repeat(64),"hash_version":2,"file":"example.txt","span":[0,1],"reason":"fixture"}]},"runtimes":{"codex_cli":{"enabled":true,"binary":"codex","credential_store":"native","allowed_models":[{"id":"2024","tiers":["fast"],"reasoning":["high"]}]}},"providers":{"runtime_provider":{"executable":"example-runtime","args":[],"env":{},"enabled":false,"timeout_seconds":30}}})
+    json!({"schema_version":7,"skills_root":"/opt/example/skills","adapter_mode":"copy","security_posture":"hardened","allowed_sources":["github.com/example-org"],"default_agents":["codex_cli"],"projects":{},"extensions":{"claude_auth":{"type":"oauth","store":{"type":"keychain","service":"example-auth","account":"example-account"}},"grant_service":{"endpoint":"https://grants.example.net/v1"},"proxy":{"profile":"example"}},"environments":{"current_profile":"team.prod","passable_env_names":null,"credential_store":{"*":{"codex_cli":"native"}},"isolation":{"team.prod":{"codex_cli":"isolated"}},"overlays":{"team.prod":[]},"permissions":{"team.prod":"native"},"source_signers":{},"require_source_signers":true,"provider_directories":["/opt/example/providers"],"overlays_allowed":false,"forms":{"team.prod":"referenced"},"precedence":{"winner":"higher-weight","placement":"winner-last"},"secret_material_waivers":[{"pin":"a".repeat(64),"hash_version":2,"file":"example.txt","span":[0,1],"reason":"fixture"}]},"runtimes":{"codex_cli":{"enabled":true,"binary":"codex","credential_store":"native","allowed_models":[{"id":"2024","tiers":["fast"],"reasoning":["high"]}]}},"providers":{"runtime_provider":{"executable":"example-runtime","args":[],"env":{},"enabled":false,"timeout_seconds":30}}})
 }
 #[test]
 fn live_shaped_v7_config_is_lossless_including_extensions() -> TestResult {
@@ -337,7 +337,6 @@ fn config_closed_sections_reject_unknown_fields_and_duplicates() -> TestResult {
         "/environments",
         "/runtimes/codex_cli",
         "/providers/runtime_provider",
-        "/projects/example",
     ] {
         let mut v = config7();
         v.pointer_mut(pointer)
@@ -1480,5 +1479,263 @@ fn review_invalid_json_projection_csv_and_frontmatter() -> TestResult {
         quick_validate(b"---\nname: example\ndescription: text\nextra: yes\n---\n"),
         QuickValidateExit::Invalid
     );
+    Ok(())
+}
+fn compose_lock(deep_required_by: &[&str]) -> Result<ContextLock, Box<dyn std::error::Error>> {
+    let member = |name: &str, weight: i64, by: &[&str], overlay: bool| {
+        json!({"kind":"context","name":name,"version":"1.0.0","state_sha256":"a".repeat(64),"weight":weight,"required_by":by,"overlay":overlay})
+    };
+    let mut v = lock_value(6);
+    set(
+        &mut v,
+        "/members",
+        json!([
+            member("base", 5, &["root"], false),
+            member("deep", 1, deep_required_by, false),
+            member("over", 3, &["root"], true),
+            member("root", 0, &[], false)
+        ]),
+    )?;
+    Ok(ContextLock::parse(&bytes(&v)?)?)
+}
+fn module(path: &str, class: &str, environments: &[&str], text: &str) -> ContextModule {
+    ContextModule {
+        path: path.into(),
+        class: class.into(),
+        environments: environments.iter().map(|e| (*e).to_owned()).collect(),
+        bytes: text.as_bytes().to_vec(),
+    }
+}
+fn compose_packages() -> BTreeMap<String, ContextPackage> {
+    let pkg = |modules| ContextPackage { has_context: true, modules };
+    BTreeMap::from([
+        ("root".to_owned(), pkg(vec![module("root.md", "", &[], "R\n"), module("root-system.md", "system", &[], "RS\n")])),
+        ("deep".to_owned(), pkg(vec![module("deep.md", "root", &["codex_cli"], "D\n"), module("deep-system.md", "system", &["claude_code"], "DS\n")])),
+        ("over".to_owned(), pkg(vec![module("over-system.md", "system", &[], "OS\n")])),
+        ("base".to_owned(), pkg(vec![module("b2.md", "", &[], "B2\n"), module("b1.md", "", &["claude_code"], "B1\n")])),
+    ])
+}
+// Claim: module bytes follow Go `ValidateModuleBytes` exactly, including the single-LF boundary.
+#[test]
+fn module_bytes_follow_go_validate_module_bytes() {
+    for ok in [&b"a\n"[..], b"\n", b"x\ny\n", "\u{e9}\n".as_bytes()] {
+        assert_eq!(validate_module_bytes(ok), Ok(()), "{ok:?}");
+    }
+    for bad in [&b""[..], b"a", b"a\n\n", b"\n\n", b"a\r\n", b"a\rb\n", &[0xff, b'\n']] {
+        assert_eq!(validate_module_bytes(bad), Err(WireError::InvalidKnobValue), "{bad:?}");
+    }
+}
+// Claim: chapter parts are the Go `ChapterPart` bytes, prerelease versions included.
+#[test]
+fn chapter_part_matches_go_bytes() -> TestResult {
+    let lock = compose_lock(&["base"])?;
+    let member = lock.members.first().ok_or("member")?;
+    assert_eq!(chapter_part(member), b"---\n\n## Context: base 1.0.0\n");
+    let pre = LockMember { version: "2.0.0-rc.1".into(), ..member.clone() };
+    assert_eq!(chapter_part(&pre), b"---\n\n## Context: base 2.0.0-rc.1\n");
+    Ok(())
+}
+// Claim: `applicable_modules` filters by class (empty means root) and exact harness ids, keeping
+// manifest order; an alias spelling selects nothing, as in Go `Applies`.
+#[test]
+fn applicable_modules_filter_class_and_exact_harness_ids() {
+    let packages = compose_packages();
+    let paths = |name: &str, class: &str, h: Harness| {
+        packages.get(name).map(|p| applicable_modules(p, class, h).iter().map(|m| m.path.clone()).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    assert_eq!(paths("base", "root", Harness::ClaudeCode), ["b2.md", "b1.md"]);
+    assert_eq!(paths("base", "", Harness::CodexCli), ["b2.md"]);
+    assert_eq!(paths("root", "system", Harness::KimiCode), ["root-system.md"]);
+    assert_eq!(paths("deep", "root", Harness::ClaudeCode), Vec::<String>::new());
+    assert_eq!(paths("deep", "system", Harness::ClaudeCode), ["deep-system.md"]);
+    let alias = ContextPackage { has_context: true, modules: vec![module("a.md", "", &["codex"], "A\n")] };
+    assert!(applicable_modules(&alias, "root", Harness::CodexCli).is_empty());
+}
+// Claim: the monolithic render is header + per-member chapter + selected root modules joined by
+// one LF; members without selected root modules and every system module contribute no bytes,
+// and the bytes differ per harness.
+#[test]
+fn monolithic_render_matches_go_join_per_harness() -> TestResult {
+    let lock = compose_lock(&["base"])?;
+    let hash = lock.hash()?;
+    let header = render_root_context_v2(&lock, &hash, &Precedence::default())?;
+    let render = |h| render_monolithic_for_harness(&lock, &hash, &Precedence::default(), h, &compose_packages());
+    let claude = format!("{header}\n---\n\n## Context: root 1.0.0\n\nR\n\n---\n\n## Context: base 1.0.0\n\nB2\n\nB1\n");
+    let codex = format!("{header}\n---\n\n## Context: root 1.0.0\n\nR\n\n---\n\n## Context: deep 1.0.0\n\nD\n\n---\n\n## Context: base 1.0.0\n\nB2\n");
+    assert_eq!(render(Harness::ClaudeCode)?, Some(claude.into_bytes()));
+    assert_eq!(render(Harness::CodexCli)?, Some(codex.into_bytes()));
+    let lower = Precedence { winner: "lower-weight".into(), placement: "winner-last".into() };
+    let reversed = render_monolithic_for_harness(&lock, &hash, &lower, Harness::KimiCode, &compose_packages())?.ok_or("document")?;
+    let tail = "\n---\n\n## Context: base 1.0.0\n\nB2\n\n---\n\n## Context: root 1.0.0\n\nR\n";
+    assert!(String::from_utf8(reversed)?.ends_with(tail));
+    Ok(())
+}
+// Claim: an umbrella root writes no document; a missing package closes; a wrong lock hash and
+// invalid bytes of a selected module refuse, while invalid bytes of an unselected module do not.
+#[test]
+fn monolithic_render_refusals_and_no_document() -> TestResult {
+    let lock = compose_lock(&["base"])?;
+    let (hash, prec) = (lock.hash()?, Precedence::default());
+    let mut packages = compose_packages();
+    packages.insert("root".into(), ContextPackage::default());
+    assert_eq!(render_monolithic_for_harness(&lock, &hash, &prec, Harness::ClaudeCode, &packages)?, None);
+    for missing in ["root", "deep"] {
+        let mut packages = compose_packages();
+        packages.remove(missing);
+        assert_eq!(render_monolithic_for_harness(&lock, &hash, &prec, Harness::ClaudeCode, &packages), Err(WireError::EvidenceUnavailable));
+    }
+    let wrong = format!("sha256:{}", "0".repeat(64));
+    assert_eq!(render_monolithic_for_harness(&lock, &wrong, &prec, Harness::ClaudeCode, &compose_packages()), Err(WireError::LockDigestMismatch));
+    let mut packages = compose_packages();
+    if let Some(base) = packages.get_mut("base").and_then(|p| p.modules.get_mut(1)) {
+        base.bytes = b"B1\r\n".to_vec();
+    }
+    assert_eq!(render_monolithic_for_harness(&lock, &hash, &prec, Harness::ClaudeCode, &packages), Err(WireError::InvalidKnobValue));
+    assert!(render_monolithic_for_harness(&lock, &hash, &prec, Harness::CodexCli, &packages)?.is_some());
+    Ok(())
+}
+// Claim: E2 admission matches Go `ClassifySystemModules`: only applicable system modules of
+// transitive, unwaived members are dropped (drop), refused (error) or admitted (allow); the root,
+// overlays and their direct requirements are never reported.
+#[test]
+fn transitive_system_modules_drop_error_allow_and_waivers() -> TestResult {
+    let (lock, prec, packages) = (compose_lock(&["base"])?, Precedence::default(), compose_packages());
+    let check = |h, policy| check_system_modules(&lock, &prec, h, &packages, policy);
+    let dropped = vec![("deep".to_owned(), "deep-system.md".to_owned())];
+    assert_eq!(check(Harness::ClaudeCode, TransitiveSystemPolicy::Drop)?, dropped);
+    assert_eq!(check(Harness::ClaudeCode, TransitiveSystemPolicy::Error), Err(WireError::InvalidKnobValue));
+    assert_eq!(check(Harness::ClaudeCode, TransitiveSystemPolicy::Allow)?, Vec::new());
+    assert_eq!(check(Harness::CodexCli, TransitiveSystemPolicy::Error)?, Vec::new());
+    let waived = |name: &str| std::collections::BTreeSet::from([name.to_owned()]);
+    let with = |w| check_system_modules_with_waivers(&lock, &prec, Harness::ClaudeCode, &packages, TransitiveSystemPolicy::Error, &w);
+    assert_eq!(with(waived("deep"))?, Vec::new());
+    assert_eq!(with(waived("base")), Err(WireError::InvalidKnobValue));
+    for direct in [&["root"][..], &["over"]] {
+        let lock = compose_lock(direct)?;
+        assert_eq!(check_system_modules(&lock, &prec, Harness::ClaudeCode, &packages, TransitiveSystemPolicy::Error)?, Vec::new());
+    }
+    let mut partial = compose_packages();
+    partial.remove("over");
+    assert_eq!(check_system_modules(&lock, &prec, Harness::ClaudeCode, &partial, TransitiveSystemPolicy::Drop), Err(WireError::EvidenceUnavailable));
+    Ok(())
+}
+// Claim: the policy reader accepts exactly Go's `drop`/`error` with the posture default, refuses
+// `allow` and per-profile objects in both the reader and config validation, and reads waivers.
+#[test]
+fn transitive_policy_reads_go_config_spellings() -> TestResult {
+    let cfg = |env: Value, posture: &str| json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{},"security_posture":posture,"environments":env});
+    assert_eq!(TransitiveSystemPolicy::from_config(&cfg(json!({}), "permissive"))?, TransitiveSystemPolicy::Drop);
+    assert_eq!(TransitiveSystemPolicy::from_config(&cfg(json!({}), "hardened"))?, TransitiveSystemPolicy::Error);
+    for (spelling, want) in [("drop", TransitiveSystemPolicy::Drop), ("error", TransitiveSystemPolicy::Error)] {
+        let v = cfg(json!({"transitive_system_modules":spelling}), "hardened");
+        assert_eq!(TransitiveSystemPolicy::from_config(&v)?, want);
+        MachineConfig::parse(&bytes(&v)?)?;
+    }
+    for bad in [json!("allow"), json!("Drop"), json!({"team.prod":"error"}), Value::Null] {
+        let v = cfg(json!({"transitive_system_modules":bad}), "permissive");
+        assert_eq!(TransitiveSystemPolicy::from_config(&v), Err(WireError::InvalidKnobValue));
+        assert!(MachineConfig::parse(&bytes(&v)?).is_err(), "{bad}");
+    }
+    let v = cfg(json!({"system_module_waivers":[{"package":"deep","reason":"reviewed"}]}), "permissive");
+    MachineConfig::parse(&bytes(&v)?)?;
+    assert_eq!(system_module_waivers(&v), std::collections::BTreeSet::from(["deep".to_owned()]));
+    Ok(())
+}
+// Claim: a declared module selector is non-empty and unique (Go `identifierList(raw, true)`), and
+// `from_manifest` keeps manifest order, defaults the class and closes on missing module bytes.
+#[test]
+fn manifest_modules_feed_compose_packages() -> TestResult {
+    let manifest = |modules: Value| json!({"schema_version":1,"name":"base","version":"1.0.0","context":{"modules":modules}});
+    for bad in [json!([]), json!(["codex_cli", "codex_cli"])] {
+        let v = manifest(json!([{"path":"a.md","environments":bad}]));
+        assert_eq!(ContextManifest::parse(&bytes(&v)?), Err(WireError::InvalidKnobValue));
+    }
+    let v = manifest(json!([{"path":"z.md","environments":["codex_cli"]},{"path":"a.md","class":"system"}]));
+    let m = ContextManifest::parse(&bytes(&v)?)?;
+    let pkg = ContextPackage::from_manifest(&m, |p| Some(format!("{p}\n").into_bytes()))?;
+    assert_eq!(pkg, ContextPackage { has_context: true, modules: vec![module("z.md", "root", &["codex_cli"], "z.md\n"), module("a.md", "system", &[], "a.md\n")] });
+    assert_eq!(ContextPackage::from_manifest(&m, |_| None), Err(WireError::EvidenceUnavailable));
+    let umbrella = ContextManifest::parse(br#"{"schema_version":1,"name":"base","version":"1.0.0"}"#)?;
+    assert_eq!(ContextPackage::from_manifest(&umbrella, |_| None)?, ContextPackage::default());
+    Ok(())
+}
+// Claim: the managed-home marker writer prefers v3, or v7 for a Codex seed home; v7 stays readable.
+#[test]
+fn marker_writer_prefers_v3_or_v7() {
+    assert_eq!(preferred_marker_version(false), 3);
+    assert_eq!(preferred_marker_version(true), 7);
+}
+// Claim: unwired config knobs fail closed when active, while their empty or null legacy carriers
+// (and an empty `projects`) stay readable.
+#[test]
+fn unwired_config_knobs_fail_closed_when_active() -> TestResult {
+    let base = || json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{}});
+    let with = |key: &str, value: Value| {
+        let mut v = base();
+        let (head, value) = match key.split_once('/') {
+            Some((head, tail)) => (head, json!({ tail: value })),
+            None => (key, value),
+        };
+        if let Some(o) = v.as_object_mut() {
+            o.insert(head.into(), value);
+        }
+        v
+    };
+    for (key, active, idle) in [
+        ("audit_registries", json!([{"name":"x","url":"https://registry.example.net"}]), vec![json!([]), Value::Null]),
+        ("disable_builtin_registries", json!(true), vec![json!(false)]),
+        ("audit/source_policy", json!({"default_class":"public"}), vec![json!({}), Value::Null]),
+        ("execution", json!({"mode":"provider"}), vec![json!({}), Value::Null]),
+        ("script_diagnostics_dir", json!("/tmp/diagnostics"), vec![json!(""), Value::Null]),
+        ("projects", json!({"example":{"path":"/tmp/project"}}), vec![json!({})]),
+    ] {
+        assert_eq!(MachineConfig::parse(&bytes(&with(key, active))?), Err(WireError::InvalidKnobValue), "{key}");
+        for idle in idle {
+            MachineConfig::parse(&bytes(&with(key, idle))?)?;
+        }
+    }
+    let system = json!({"schema_version":12,"disable_builtin_registries":true});
+    assert_eq!(SystemConfig::parse(&bytes(&system)?), Err(WireError::InvalidKnobValue));
+    SystemConfig::parse(&bytes(&json!({"schema_version":12,"audit_registries":[],"locked":["audit_registries"]}))?)?;
+    Ok(())
+}
+// Claim: `audit.revocations` follows the Go schema (`[sha256:]<64 hex>` or `source:<pattern>`) and
+// the live-shaped audit, build and extension sections still load next to it.
+#[test]
+fn audit_revocations_follow_go_schema() -> TestResult {
+    let cfg = |revocations: Value| json!({"schema_version":7,"skills_root":"/tmp/skills","projects":{},"audit":{"enabled":true,"mode":"strict","backends":{},"grants":[],"revocations":revocations},"build_ssh":{"git.example.net":{"agent":true}},"build_https":{"git.example.net":{"token_env":"EXAMPLE_TOKEN"}},"script_interpreters":{"sh-v1":"/bin/sh"},"extensions":{"proxy":{"profile":"example"}}});
+    let ok = [format!("sha256:{}", "a".repeat(64)), "AB".repeat(32), "source:github.com/example-org/*".into(), "source: x".into()];
+    let v = cfg(json!(ok));
+    assert_eq!(MachineConfig::parse(&bytes(&v)?)?.raw(), &v);
+    for bad in [json!("sha256:abc"), json!("source:"), json!("source:   "), json!(format!("md5:{}", "a".repeat(64))), json!("a".repeat(65)), json!("g".repeat(64)), json!(1)] {
+        assert_eq!(MachineConfig::parse(&bytes(&cfg(json!([bad.clone()])))?), Err(WireError::InvalidKnobValue), "{bad}");
+    }
+    Ok(())
+}
+// Claim: a legacy `"commands": []` declares no commands (top level, runtime.json and dependency
+// commands), while non-empty or non-object command carriers stay refused and consumer
+// requirement `commands: []` keeps its refusal.
+#[test]
+fn legacy_empty_commands_array_declares_nothing() -> TestResult {
+    let caps = json!({"network":"none","filesystem":"repo","exec":"none","secrets":"none","env_read":"none"});
+    for v in [
+        json!({"schema_version":1,"commands":[]}),
+        json!({"schema_version":2,"commands":[],"dependencies":{"commands":[]}}),
+        json!({"schema_version":3,"commands":[],"capabilities":caps}),
+    ] {
+        let spec = SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&v)?)?;
+        assert!(spec.commands.is_empty() && spec.dependency_commands.is_empty() && spec.withheld.is_empty());
+        SkillManifest::parse(&bytes(&v)?)?;
+    }
+    assert!(SkillRuntimeSpec::parse(ManifestSource::RuntimeJson, br#"{"commands":[]}"#)?.commands.is_empty());
+    for bad in [json!(["run"]), json!([{}]), json!("run"), json!(true)] {
+        let v = json!({"schema_version":2,"commands":bad});
+        assert_eq!(SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&v)?), Err(WireError::InvalidKnobValue), "{bad}");
+        let deps = json!({"schema_version":2,"dependencies":{"commands":bad}});
+        assert_eq!(SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&deps)?), Err(WireError::InvalidKnobValue), "{bad}");
+    }
+    assert_eq!(SkillRequirement::parse(&json!({"mode":"runtime","commands":[]})), Err(WireError::InvalidKnobValue));
+    let declared = json!({"schema_version":2,"commands":{"run":{"type":"system","command":"run"}}});
+    assert_eq!(SkillRuntimeSpec::parse(ManifestSource::AgentSkill, &bytes(&declared)?)?.commands.len(), 1);
     Ok(())
 }

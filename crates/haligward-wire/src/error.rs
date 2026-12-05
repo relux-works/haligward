@@ -69,6 +69,10 @@ errors! {
     InvalidProviderExecutable => ("invalid_provider_executable", InvalidKnobValue),
     ProviderInvalidResponse => ("provider_invalid_response", EvidenceUnavailable),
     UnknownField => ("unknown_field", InvalidKnobValue),
+    UnsupportedSignatureFormat => ("unsupported_signature_format", SignerAlgUnsupported),
+    PackageRevoked => ("package_revoked", HardenedFloorViolation),
+    UnsupportedSkillDependency => ("unsupported_skill_dependency", InvalidKnobValue),
+    McpPolicyRefused => ("mcp_contribution_policy_refused", HardenedFloorViolation),
 }
 impl WireError {
     pub const fn verdict_kind(&self) -> VerdictKind {
