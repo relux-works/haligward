@@ -1,5 +1,5 @@
 {
-  "board_seq": 1023,
+  "board_seq": 1025,
   "edges": [
     {
       "kind": "supports",
@@ -799,10 +799,10 @@
       "entity_id": "ent_tbwnctaqejmmcoxgfbfq2bp4oq",
       "file": "specs/CONF-014.md",
       "key": "CONF-014",
-      "rev_id": "rev_nxoagmpck7yes2h6caesz34sja",
-      "rev_no": 1,
+      "rev_id": "rev_pjkzhsc6g46o2wpwocesaeytby",
+      "rev_no": 2,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)",
       "type": "conformance"
     },

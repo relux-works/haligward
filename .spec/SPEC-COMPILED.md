@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1023`
+- **Board Sequence (`board_seq`):** `1025`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1445,7 +1445,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)
 
-- **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_nxoagmpck7yes2h6caesz34sja`)
+- **Key:** `CONF-014` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_pjkzhsc6g46o2wpwocesaeytby`)
 - **Grounded On:** `REG-001`, `SPEC-007`, `SPEC-021`, `SPEC-023`
 
 # CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (`0o600`), `providers.skill_runtime` (`script-worker-v1`) & Real `haligward-shell` Black-Box E2E Suite (SPEC-023)
