@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1021`
+- **Board Sequence (`board_seq`):** `1023`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -1412,7 +1412,7 @@ Executable conformance vector suite verifying `SPEC-11` (`HW-SEAT-001..004`, `HW
 
 ### CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)
 
-- **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_o7dc3o6uftnrt745epat2yckfm`)
+- **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r2` (`rev_vkcj2icex2wsp3m7grpyvlmz54`)
 - **Grounded On:** `REG-001`, `SPEC-021`, `SPEC-022`
 
 # CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)

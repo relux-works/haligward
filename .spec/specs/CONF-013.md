@@ -1,6 +1,6 @@
-<!-- axiloom-spec-sync: key=CONF-013 type=conformance state=accepted rev_no=1 rev_id=rev_o7dc3o6uftnrt745epat2yckfm -->
+<!-- axiloom-spec-sync: key=CONF-013 type=conformance state=accepted rev_no=2 rev_id=rev_vkcj2icex2wsp3m7grpyvlmz54 -->
 
-> **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_o7dc3o6uftnrt745epat2yckfm`)
+> **Key:** `CONF-013` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_vkcj2icex2wsp3m7grpyvlmz54`)
 > **Grounded On:** [REG-001](./REG-001.md), [SPEC-021](./SPEC-021.md), [SPEC-022](./SPEC-022.md)
 
 # CONF-013: Differential Go-vs-Rust+Lean4 Parity, Strip-Boundary, d617 & B1-B22 Security Regression Conformance Suite (SPEC-021, SPEC-022)
