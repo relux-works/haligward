@@ -14,13 +14,48 @@ use std::io::{Read, Write};
 use std::{fs, os::unix::{fs::OpenOptionsExt, process::ExitStatusExt}, path::{Path, PathBuf}, process::{Command, ExitCode}};
 use std::time::{Duration, Instant};
 
-/// Serves one op: reads the request from stdin and writes exactly one protocol object.
+const USAGE: &str = "haligward-skill-runtime (skill-runtime/v1)\n\
+Usage: haligward-skill-runtime <capabilities|check|exec|--help|-h|--version|-V>\n\
+  capabilities  Emit provider capability & limits JSON (no stdin)\n\
+  check         Validate one skill-runtime/v1 JSON request on stdin without spawning\n\
+  exec          Validate and run one script-worker-v1 request on stdin\n\
+  --version, -V Print version and protocol identifier\n\
+  --help, -h    Print this usage summary\n";
+
+/// Serves one op: handles help/version/capabilities/unknown ops immediately without blocking on
+/// stdin, and reads bounded stdin strictly for `check` and `exec`.
 pub fn run(op: Option<&str>) -> ExitCode {
-    let mut input = Vec::new();
-    let limit = json_ccj::MAX_JSON_BYTES as u64 + 1;
-    let reply = match std::io::stdin().take(limit).read_to_end(&mut input) {
-        Ok(_) => serve(op.unwrap_or_default(), &input),
-        Err(e) => Err(e.into()),
+    match op {
+        Some("--help" | "-h" | "help") => {
+            return match std::io::stdout().write_all(USAGE.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        Some("--version" | "-V" | "version") => {
+            let line = format!(
+                "haligward-skill-runtime {} ({})\n",
+                env!("CARGO_PKG_VERSION"),
+                SKILL_RUNTIME_PROTOCOL
+            );
+            return match std::io::stdout().write_all(line.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+        _ => {}
+    }
+    let reply = match op {
+        Some("capabilities") => serve("capabilities", &[]),
+        Some(op @ ("check" | "exec")) => {
+            let mut input = Vec::new();
+            let limit = json_ccj::MAX_JSON_BYTES as u64 + 1;
+            match std::io::stdin().take(limit).read_to_end(&mut input) {
+                Ok(_) => serve(op, &input),
+                Err(e) => Err(e.into()),
+            }
+        }
+        _ => Err(WireError::UnknownField.into()),
     }
     .unwrap_or_else(|e| {
         json!({"protocol": SKILL_RUNTIME_PROTOCOL, "error": {"code": e.code(), "message": "refused"}})

@@ -4,7 +4,7 @@
 use haligward_shell::homes::{CATALOG, harness_env_spec};
 use haligward_wire::ident::HarnessExt;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, error::Error, fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output}};
+use std::{collections::BTreeMap, error::Error, fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::{Command, Output, Stdio}};
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 const SKILL_RUNNER: &str = env!("CARGO_BIN_EXE_haligward-skill-runtime");
 const HARNESSES: [&str; 4] = ["antigravity", "claude_code", "codex_cli", "kimi_code"];
@@ -805,5 +805,68 @@ fn env_resolve_workspace_pre_trusts_only_the_canonical_workspace() -> Result {
     assert_eq!(fs::read_to_string(&config)?, trusted);
     assert!(e.cmd(&["profile", "status", "starter", "--check"]).output()?.status.success());
     failed(e.cmd(&["--dry-run", "run", "claude_code", "--profile", "starter", "--workspace", "/"]).output()?, 4, "path_escape_refused")?;
+    Ok(())
+}
+
+// Claim (DIR-060 DX): `haligward-skill-runtime --help/-h/--version/-V`, `capabilities`, missing
+// op and unknown ops return immediately without reading stdin, even when stdin is an open pipe
+// that never delivers EOF (SSH without `</dev/null`).
+#[test]
+fn skill_runtime_help_version_and_non_stdin_ops_never_block_on_open_stdin() -> Result {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    let run_open_stdin = |args: &[&str]| -> Result<(i32, String, String)> {
+        let mut child = Command::new(SKILL_RUNNER)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let _keep_stdin_open = child.stdin.take();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("haligward-skill-runtime {args:?} blocked on open stdin").into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            out.read_to_string(&mut stdout)?;
+        }
+        if let Some(mut err) = child.stderr.take() {
+            err.read_to_string(&mut stderr)?;
+        }
+        Ok((status.code().unwrap_or(-1), stdout, stderr))
+    };
+
+    for flag in ["--help", "-h", "help"] {
+        let (code, out, err) = run_open_stdin(&[flag])?;
+        assert_eq!((code, err.as_str()), (0, ""), "{flag}");
+        assert!(out.contains("Usage: haligward-skill-runtime") && out.contains("capabilities") && out.contains("exec"), "{flag}: {out}");
+    }
+    let expected_ver = format!("haligward-skill-runtime {} (skill-runtime/v1)\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V", "version"] {
+        let (code, out, err) = run_open_stdin(&[flag])?;
+        assert_eq!((code, out, err), (0, expected_ver.clone(), String::new()), "{flag}");
+    }
+    let (code, out, err) = run_open_stdin(&["capabilities"])?;
+    assert_eq!((code, err.as_str()), (0, ""));
+    let caps: Value = serde_json::from_str(&out)?;
+    assert_eq!(caps.get("provider"), Some(&json!("haligward-skill-runtime")));
+
+    for args in [&[][..], &["bogus"][..]] {
+        let (code, out, err) = run_open_stdin(args)?;
+        assert_eq!((code, err.as_str()), (0, ""), "{args:?}");
+        let body: Value = serde_json::from_str(&out)?;
+        assert_eq!(body.pointer("/error/code"), Some(&json!("unknown_field")), "{args:?}: {out}");
+    }
     Ok(())
 }
