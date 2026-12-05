@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `999`
+- **Board Sequence (`board_seq`):** `1001`
 - **Published Nodes:** `35` (`79` support edges)
 
 ## Table of Contents
@@ -672,7 +672,7 @@ Keywords MUST, MUST NOT, REQUIRED, SHALL, SHOULD, MAY follow RFC 2119 / RFC 8174
 
 ### SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)
 
-- **Key:** `SPEC-017` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r2` (`rev_q5vqq72j3idkyxuwemipmoobfy`)
+- **Key:** `SPEC-017` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r3` (`rev_nsc7ylklh6m2m6cvonpp23otcq`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-006`, `SPEC-007`
 - **Supports:** `CONF-010`, `REG-001`, `SPEC-018`, `SPEC-019`, `SPEC-020`
 

@@ -1,5 +1,5 @@
 {
-  "board_seq": 999,
+  "board_seq": 1001,
   "edges": [
     {
       "kind": "supports",
@@ -547,10 +547,10 @@
       "entity_id": "ent_nbosp7pveo4dhddnb4intapyn4",
       "file": "specs/SPEC-017.md",
       "key": "SPEC-017",
-      "rev_id": "rev_q5vqq72j3idkyxuwemipmoobfy",
-      "rev_no": 2,
+      "rev_id": "rev_nsc7ylklh6m2m6cvonpp23otcq",
+      "rev_no": 3,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009)",
       "type": "spec"
     },

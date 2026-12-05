@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `999`
+- **Board Sequence (`board_seq`):** `1001`
 - **Published Nodes:** `35` (`79` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -23,7 +23,7 @@
 | [SPEC-013](./specs/SPEC-013.md) | `spec` | `accepted` | `supported` | r3 (`rev_d2dj4ze25a73pajp6px576h3je`) | SPEC-013: Zero-Downtime Legacy Brand Compatibility & 3-Tier Fallback Resolution (HW-MIG-001..008) |
 | [SPEC-015](./specs/SPEC-015.md) | `spec` | `accepted` | `supported` | r5 (`rev_is6oe2e4lnbn2sgu7fzh4ikjw4`) | SPEC-015: Harness-Neutral Interactive Launch Flags on haligward run via RuntimeProvider Contract (HW-RUN-001..007) |
 | [SPEC-016](./specs/SPEC-016.md) | `spec` | `accepted` | `supported` | r3 (`rev_6ppmsp2qjqxociavgarqsvwkuq`) | SPEC-016: Declarative LaunchSpec, Fleet Up & Abstract SessionHost / RuntimeProvider Integration (HW-FLEET-001..007) |
-| [SPEC-017](./specs/SPEC-017.md) | `spec` | `accepted` | `unsupported` | r2 (`rev_q5vqq72j3idkyxuwemipmoobfy`) | SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009) |
+| [SPEC-017](./specs/SPEC-017.md) | `spec` | `accepted` | `supported` | r3 (`rev_nsc7ylklh6m2m6cvonpp23otcq`) | SPEC-017: OS Seat Provider (haligward-seat) — Isolated Agent Homes, Zero-Secret Provisioning & git-cow Staging (HW-SEAT-001..009) |
 | [SPEC-018](./specs/SPEC-018.md) | `spec` | `accepted` | `unsupported` | r2 (`rev_volruf4pwxcr7dt7i66uq3tcnu`) | SPEC-018: Universal Zero-Secret Capability Proxy & Host-Side sign.sock (haligward-proxy) (HW-PROXY-001..010) |
 | [SPEC-019](./specs/SPEC-019.md) | `spec` | `accepted` | `unsupported` | r2 (`rev_4ei3cla3f6orqx4wpugwnvga24`) | SPEC-019: Per-Seat Egress Firewall (haligward-firewall) — Host-VPN Safe PF & nftables Dry-Run / Anchor Coexistence (HW-FW-001..008) |
 | [SPEC-020](./specs/SPEC-020.md) | `spec` | `accepted` | `unsupported` | r2 (`rev_isokyhezzyzd64hffruqzqaeom`) | SPEC-020: Transport-Agnostic Signed Messaging (pkg/seatmail) & Shadow-Pair Verification (HW-MAIL-001..008) |
