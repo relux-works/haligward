@@ -1,5 +1,5 @@
 {
-  "board_seq": 1051,
+  "board_seq": 1053,
   "edges": [
     {
       "kind": "supports",
@@ -430,6 +430,11 @@
       "kind": "supports",
       "source": "SPEC-025",
       "target": "SPEC-026"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-026",
+      "target": "CONF-017"
     }
   ],
   "nodes": [
@@ -888,6 +893,18 @@
       "support_state": "supported",
       "title": "CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)",
       "type": "conformance"
+    },
+    {
+      "depth": 6,
+      "entity_id": "ent_2pcehijubydhpxovw36ve2r55e",
+      "file": "specs/CONF-017.md",
+      "key": "CONF-017",
+      "rev_id": "rev_5pvshokbbv2r7kwrpqeuln2uk4",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)",
+      "type": "conformance"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -896,15 +913,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 38
+      "accepted": 39
     },
     "by_type": {
       "axiom": 1,
-      "conformance": 15,
+      "conformance": 16,
       "registry": 1,
       "spec": 21
     },
-    "support_edges": 86,
-    "total_nodes": 38
+    "support_edges": 87,
+    "total_nodes": 39
   }
 }

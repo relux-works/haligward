@@ -1,8 +1,8 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1051`
-- **Published Nodes:** `38` (`86` support edges)
+- **Board Sequence (`board_seq`):** `1053`
+- **Published Nodes:** `39` (`87` support edges)
 
 ## Table of Contents
 
@@ -48,6 +48,7 @@
   - [`CONF-014` — CONF-014: Legacy Curator DTO Compat, Zero-Exec Inert Materialization (0o600), providers.skill_runtime (script-worker-v1) & Real haligward-shell Black-Box E2E Suite (SPEC-023)](./specs/CONF-014.md) (`accepted`)
   - [`CONF-015` — CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)](./specs/CONF-015.md) (`accepted`)
   - [`CONF-016` — CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)](./specs/CONF-016.md) (`accepted`)
+  - [`CONF-017` — CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)](./specs/CONF-017.md) (`accepted`)
 
 ---
 
@@ -1239,6 +1240,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-026` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_pbwuzhmjtl23iielsacxmcqqgi`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-025`
+- **Supports:** `CONF-017`
 
 # SPEC-026: Decoupled Push Ingress (`attachment-ingress/v1`) & Host Attachment Resolution (`haligward-attachments-resolved/v1`) (HW-ATT-007..009)
 
@@ -1704,6 +1706,25 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 4. **`CONF-016-04` (`HW-ATT-004` Failure Policy, `startup.log` `0o600` & Observability):** `required: false` continues with `[WARN]` banner, `0o600` key-only `startup.log` (never raw env values), `HALIGWARD_ATTACHMENTS_STATUS`, `HALIGWARD_STARTUP_LOG`, and `startup_attachments` payload; `required: true` aborts fail-closed after writing `startup.log`.
 5. **`CONF-016-05` (`HW-ATT-005` Baseline Launch Env & Antigravity Credential-Store Policy):** `launch-compile` receives baseline safe `PATH` + managed-home overlay; `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` emitted strictly for `file` or `isolated`, NEVER for `keychain`.
 6. **`CONF-016-06` (`HW-ATT-006` `up` JSON Parity, Ergonomics & `doctor --live`):** `up --dry-run` passes `--json`; `up` supports `--fresh`/`--restart`/`--attach` with fail-closed validation; `doctor --live` runs real `env resolve` + `launch-compile` + `up --dry-run`.
+
+---
+
+### CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)
+
+- **Key:** `CONF-017` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `6` · **Revision:** `r1` (`rev_5pvshokbbv2r7kwrpqeuln2uk4`)
+- **Grounded On:** `SPEC-026`
+
+# CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)
+
+## 1. Suite Metadata
+- **Governing Specification:** `SPEC-026` (`HW-ATT-007`..`HW-ATT-009`)
+- **Vector Runner:** `rust-test` (`cargo nextest`)
+- **Vector Path:** `crates/haligward-shell/tests/attachments_v1.rs`
+
+## 2. Executable Conformance Cases
+1. **`CONF-017-01` (`HW-ATT-007`):** `AttachmentEntry.ingress_args` accepts `0..=16` args `<= 256 B` without ASCII control bytes; refuses `17` args, `257 B` arg, NUL/newline/DEL bytes; `haligward attachment set <slot> --ingress-args '["watch"]'` preserves existing slot fields and appears in `attachment list` and `attachment get <slot>`.
+2. **`CONF-017-02` (`HW-ATT-008`):** Provider reply with `"ingress": true` sets opt-in; omitted `"ingress"` defaults to `false`; provider reply attempting to supply `"executable"` or `"args"` fails closed with `provider_invalid_json`.
+3. **`CONF-017-03` (`HW-ATT-009`):** `haligward attachment resolve --seat <seat> --json` emits `haligward-attachments-resolved/v1` with `startup_attachments` and `ingress[]` strictly for `ok|degraded` + non-empty host `ingress_args` + provider `ingress: true`; omits slots lacking `ingress_args`, returning `ingress: false`, returning `unavailable`, or failing `env_key_refused`; writes `0o600` key-only `startup.log`; handles absent/empty `attachments[]` with exit `0` and empty arrays; aborts fail-closed on `required: true` + `unavailable` after writing `startup.log`.
 
 ---
 

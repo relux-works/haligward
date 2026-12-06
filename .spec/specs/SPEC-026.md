@@ -2,6 +2,7 @@
 
 > **Key:** `SPEC-026` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_pbwuzhmjtl23iielsacxmcqqgi`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-025](./SPEC-025.md)
+> **Supports:** [CONF-017](./CONF-017.md)
 
 # SPEC-026: Decoupled Push Ingress (`attachment-ingress/v1`) & Host Attachment Resolution (`haligward-attachments-resolved/v1`) (HW-ATT-007..009)
 
