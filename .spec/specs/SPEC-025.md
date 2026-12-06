@@ -2,7 +2,7 @@
 
 > **Key:** `SPEC-025` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_zmi6q5v3t74n4btxmv6jmuaoay`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [SPEC-007](./SPEC-007.md), [SPEC-024](./SPEC-024.md)
-> **Supports:** [CONF-016](./CONF-016.md)
+> **Supports:** [CONF-016](./CONF-016.md), [SPEC-026](./SPEC-026.md)
 
 # SPEC-025: Abstract Seat Attachments (`attachment-provider/v1`), Launch Environment Policy & One-Command Seat Lifecycle (HW-ATT-001..006)
 

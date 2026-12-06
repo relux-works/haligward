@@ -1,5 +1,5 @@
 {
-  "board_seq": 1046,
+  "board_seq": 1051,
   "edges": [
     {
       "kind": "supports",
@@ -100,6 +100,11 @@
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-025"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-026"
     },
     {
       "kind": "supports",
@@ -420,6 +425,11 @@
       "kind": "supports",
       "source": "SPEC-025",
       "target": "CONF-016"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-025",
+      "target": "SPEC-026"
     }
   ],
   "nodes": [
@@ -676,6 +686,18 @@
       "type": "spec"
     },
     {
+      "depth": 5,
+      "entity_id": "ent_hfy5dxhcawpxaoocwonz3wpuwm",
+      "file": "specs/SPEC-026.md",
+      "key": "SPEC-026",
+      "rev_id": "rev_pbwuzhmjtl23iielsacxmcqqgi",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-026: Decoupled Push Ingress (attachment-ingress/v1) & Host Attachment Resolution (HW-ATT-007..009)",
+      "type": "spec"
+    },
+    {
       "depth": 4,
       "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
       "file": "specs/REG-001.md",
@@ -874,15 +896,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 37
+      "accepted": 38
     },
     "by_type": {
       "axiom": 1,
       "conformance": 15,
       "registry": 1,
-      "spec": 20
+      "spec": 21
     },
-    "support_edges": 84,
-    "total_nodes": 37
+    "support_edges": 86,
+    "total_nodes": 38
   }
 }
