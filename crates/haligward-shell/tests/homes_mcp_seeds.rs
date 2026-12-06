@@ -3,7 +3,7 @@
 //! Every native home and managed home is a private temporary directory.
 use haligward_core::Harness;
 use haligward_shell::{
-    homes::{self, CATALOG, harness_env_spec},
+    homes::{self, CATALOG, harness_env_spec, harness_launch_env},
     mcp_native::{
         FORBIDDEN_MCP_ENV_NAMES, McpBatch, McpPolicy, McpServerSpec, install_mcp_batch,
         repair_mcp_batch, status_mcp_batch, validate_mcp_env_name,
@@ -121,7 +121,8 @@ fn overrides(h: Harness, spec: Value) -> BTreeMap<String, Value> {
     BTreeMap::from([(h.canonical().to_owned(), spec)])
 }
 
-// P1-9: the built-in table names each harness's home selector, forced env and native paths.
+// P1-9 + HW-ATT-005: the built-in table names each harness's home selector and native paths;
+// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` is gated strictly on Antigravity file/isolated policy.
 #[test]
 fn harness_env_table_covers_the_four_catalog_harnesses() {
     let rows: Vec<_> = CATALOG.iter().map(|h| {
@@ -129,11 +130,19 @@ fn harness_env_table_covers_the_four_catalog_harnesses() {
         (s.env_var, s.extra_env.to_vec(), s.context_path, s.skills_path, s.mcp_path, s.native_dir)
     }).collect();
     assert_eq!(rows, vec![
-        ("ANTIGRAVITY_HOME", vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")], "config/AGENTS.md", "config/skills", "config/mcp_config.json", Some(".gemini")),
+        ("ANTIGRAVITY_HOME", vec![], "config/AGENTS.md", "config/skills", "config/mcp_config.json", Some(".gemini")),
         ("CLAUDE_CONFIG_DIR", vec![], "CLAUDE.md", "skills", ".agent-context/mcp/claude_code.json", Some(".claude")),
         ("CODEX_HOME", vec![], "AGENTS.md", "skills", "curator-mcp.config.toml", Some(".codex")),
         ("KIMI_CODE_HOME", vec![], "AGENTS.md", "skills", "mcp.json", Some(".kimi-code")),
     ]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "file", false), &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "native", true), &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "keychain", false), &[]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "keychain", true), &[]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "native", false), &[]);
+    for other in [Harness::ClaudeCode, Harness::CodexCli, Harness::KimiCode] {
+        assert_eq!(harness_launch_env(other, "file", true), &[]);
+    }
 }
 
 // Antigravity's token is a symlink to the native file (never a copy) from the built-in `.gemini`
@@ -161,7 +170,8 @@ fn antigravity_token_is_linked_from_the_builtin_native_dir() -> Result {
     assert_eq!(marker.get("version"), Some(&json!(3)));
     assert_eq!(marker.get("passthrough"), Some(&json!([{"backend":"file","backend_version":"1.5.16","isolation":"shared",
         "path":"antigravity-cli/antigravity-oauth-token","provenance":"provisioned","source_role":"native","strategy":"file-link"}])));
-    assert_eq!(harness_env_spec(Harness::Antigravity).extra_env, &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "file", false), &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]);
+    assert_eq!(harness_launch_env(Harness::Antigravity, "keychain", false), &[]);
     Ok(())
 }
 

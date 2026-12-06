@@ -146,6 +146,14 @@ impl SeatStore {
     pub fn active_home(&self) -> &Path {
         &self.active_root
     }
+    /// Session directory under the active discovered Sanctuary tier for `seat`.
+    pub fn active_session_dir(&self, seat: &str) -> Result<PathBuf, ProfileError> {
+        ProfileId::parse(seat)?;
+        if seat.len() > 64 || seat.contains("..") {
+            return Err(ProfileError::Invalid("seat name"));
+        }
+        Ok(self.active_root.join("sessions").join(seat))
+    }
     /// Reads try the current tier, then read-only legacy tiers (including `~/.curator/session-host`).
     /// Intra-tier migration symlinks (e.g. `~/.archon/sanctuary -> ~/.curator/session-host`) are
     /// admitted ONLY when operator-owned and targeting an exact sibling tier root; all other

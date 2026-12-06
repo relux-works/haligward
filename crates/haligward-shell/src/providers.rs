@@ -396,11 +396,34 @@ pub fn run_bounded(
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     run_bounded_inner(command, input, deadline, cap, group, group)
 }
+/// Runs `command` with independent `stdout_cap` and `stderr_cap` byte budgets so stderr never
+/// steals from stdout's protocol allowance (`HW-ATT-003`).
+pub fn run_bounded_split_cap(
+    command: Command,
+    input: &[u8],
+    deadline: Duration,
+    stdout_cap: u64,
+    stderr_cap: u64,
+    group: bool,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    run_bounded_caps(command, input, deadline, stdout_cap, Some(stderr_cap), group, group)
+}
 fn run_bounded_inner(
+    command: Command,
+    input: &[u8],
+    deadline: Duration,
+    cap: u64,
+    group: bool,
+    reap_on_success: bool,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    run_bounded_caps(command, input, deadline, cap, None, group, reap_on_success)
+}
+fn run_bounded_caps(
     mut command: Command,
     input: &[u8],
     deadline: Duration,
     cap: u64,
+    stderr_cap: Option<u64>,
     group: bool,
     reap_on_success: bool,
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
@@ -434,7 +457,8 @@ fn run_bounded_inner(
     nonblocking(&stdout)?;
     nonblocking(&stderr)?;
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let (mut out_done, mut err_done, mut written, mut total) = (false, false, 0, 0);
+    let (mut out_done, mut err_done, mut written, mut out_total, mut err_total) =
+        (false, false, 0, 0, 0);
     loop {
         if started.elapsed() >= deadline {
             return Err(ShellError::ProviderTimeout);
@@ -456,10 +480,13 @@ fn run_bounded_inner(
             }
         }
         if !out_done {
-            out_done = drain(&mut stdout, &mut out, &mut total, cap)?;
+            out_done = drain(&mut stdout, &mut out, &mut out_total, cap)?;
         }
         if !err_done {
-            err_done = drain(&mut stderr, &mut err, &mut total, cap)?;
+            err_done = match stderr_cap {
+                Some(ecap) => drain(&mut stderr, &mut err, &mut err_total, ecap)?,
+                None => drain(&mut stderr, &mut err, &mut out_total, cap)?,
+            };
         }
         if let Some(status) = child.0.try_wait()? {
             if !out_done || !err_done {

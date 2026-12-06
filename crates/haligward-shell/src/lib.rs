@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agentapi;
+pub mod attachments;
 pub mod config_store;
 pub mod error;
 pub mod fs_safe;

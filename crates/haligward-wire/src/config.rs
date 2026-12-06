@@ -434,7 +434,7 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
     }
     let obj = shape(
         v,
-        "schema_version!:n skills_root:s default_agents:l preferred_locale:s? adapter_mode:s worktree_alias_pattern:s projects:o allowed_sources:l audit:o? security_posture:s audit_registries:a? disable_builtin_registries:b execution:o? build_ssh:o? build_https:o? script_interpreters:o? script_diagnostics_dir:s? environments:o extensions:o runtimes:o providers:o startup_verification:o locked:l",
+        "schema_version!:n skills_root:s default_agents:l preferred_locale:s? adapter_mode:s worktree_alias_pattern:s projects:o allowed_sources:l audit:o? security_posture:s audit_registries:a? disable_builtin_registries:b execution:o? build_ssh:o? build_https:o? script_interpreters:o? script_diagnostics_dir:s? environments:o extensions:o runtimes:o providers:o attachments:o startup_verification:o locked:l",
     )?;
     let schema = member(v, "schema_version")?
         .as_u64()
@@ -474,7 +474,7 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
                 }
                 validate_startup(value)?;
             }
-            "runtimes" | "providers" => {
+            "runtimes" | "providers" | "attachments" => {
                 if schema < 5 {
                     return Err(WireError::UnsupportedSchemaVersion);
                 }
@@ -482,9 +482,16 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
                     if key == "runtimes" {
                         harness_key(name)?;
                         validate_runtime(entry)?;
-                    } else {
+                    } else if key == "providers" {
                         provider_role(name)?;
                         let entry: ProviderEntry = serde_json::from_value(entry.clone())?;
+                        entry.validate()?;
+                    } else {
+                        if !crate::providers_wire::valid_attachment_slot(name) {
+                            return Err(WireError::InvalidKnobValue);
+                        }
+                        let entry: crate::providers_wire::AttachmentEntry =
+                            serde_json::from_value(entry.clone())?;
                         entry.validate()?;
                     }
                 }
@@ -574,5 +581,8 @@ fn lockable(key: &str) -> bool {
     if let Some(role) = key.strip_prefix("providers.") {
         return provider_role(role).is_ok();
     }
-    "startup_verification audit_registries disable_builtin_registries allowed_sources audit security_posture providers environments.overlays_allowed environments.precedence environments.mcp_package_allowlist environments.passable_env_names environments.require_current_profile environments.isolation environments.transitive_system_modules environments.require_source_signers environments.provider_directories environments.permissions environments.source_signers".split_whitespace().any(|k| k == key)
+    if let Some(slot) = key.strip_prefix("attachments.") {
+        return crate::providers_wire::valid_attachment_slot(slot);
+    }
+    "startup_verification audit_registries disable_builtin_registries allowed_sources audit security_posture providers attachments environments.overlays_allowed environments.precedence environments.mcp_package_allowlist environments.passable_env_names environments.require_current_profile environments.isolation environments.transitive_system_modules environments.require_source_signers environments.provider_directories environments.permissions environments.source_signers".split_whitespace().any(|k| k == key)
 }

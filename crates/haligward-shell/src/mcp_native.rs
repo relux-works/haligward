@@ -135,17 +135,20 @@ fn valid_name(name: &str) -> bool {
         && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
-/// S4: refuses a forbidden or malformed name, then applies the `passable_env_names` ceiling.
+/// S4 forbidden-env predicate shared by native MCP writers and `attachment-provider/v1`.
 /// Names and prefixes match case-insensitively: Python reads `*_proxy` in any case, and the
 /// `npm_config` family is read case-insensitively as well.
-pub fn validate_mcp_env_name(name: &str, policy: &McpPolicy) -> Result<(), ProfileError> {
+pub fn is_s4_forbidden_env_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    if !valid_env_key(name)
+    !valid_env_key(name)
         || FORBIDDEN_MCP_ENV_NAMES.contains(&upper.as_str())
         || FORBIDDEN_MCP_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
         || upper.starts_with("NPM_CONFIG")
         || upper.ends_with("_PROXY")
-    {
+}
+/// S4: refuses a forbidden or malformed name, then applies the `passable_env_names` ceiling.
+pub fn validate_mcp_env_name(name: &str, policy: &McpPolicy) -> Result<(), ProfileError> {
+    if is_s4_forbidden_env_name(name) {
         return Err(refuse(format!("S4 forbidden MCP environment name {name}")));
     }
     match &policy.passable_env_names {

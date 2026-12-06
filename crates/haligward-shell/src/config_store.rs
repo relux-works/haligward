@@ -12,7 +12,7 @@ use haligward_wire::{
     ident::{HarnessExt, ProfileId, SourceId},
     json_ccj,
     knob::{KnobAddress, KnobValue, ProfileSel, parse_knob_value, render_knob_path},
-    providers_wire::ProviderEntry,
+    providers_wire::{AttachmentEntry, ProviderEntry, valid_attachment_slot},
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -167,6 +167,8 @@ pub enum ConfigOp {
     UnsetRuntime(Harness),
     SetProvider(ProviderRole, ProviderEntry),
     UnsetProvider(ProviderRole),
+    SetAttachment(String, AttachmentEntry),
+    UnsetAttachment(String),
     SetTop(String, Value),
     UnsetTop(String),
     SetStartupVerification(u8),
@@ -554,6 +556,15 @@ impl ConfigStore {
             .cloned()
             .unwrap_or_else(|| json!({})))
     }
+    pub fn show_attachments(&self) -> Result<Value> {
+        Ok(self
+            .load_effective()?
+            .effective
+            .raw()
+            .get("attachments")
+            .cloned()
+            .unwrap_or_else(|| json!({})))
+    }
     pub fn show_status(&self) -> Result<Value> {
         let loaded = self.load_effective()?;
         let destination = loaded
@@ -618,6 +629,7 @@ fn requires_confirmation(loaded: &LoadedConfig, op: &ConfigOp) -> Result<bool> {
         | ConfigOp::UnsetSourceSigner(_)
         | ConfigOp::UnsetCredentialStore(_, _)
         | ConfigOp::UnsetProvider(_)
+        | ConfigOp::UnsetAttachment(_)
         | ConfigOp::UnsetRuntime(_) => return Ok(true),
         ConfigOp::SetEnv(a, v) => (a.clone(), knob_value(v.clone())?),
         ConfigOp::SetSourceSigners(source, v) => (
@@ -627,6 +639,7 @@ fn requires_confirmation(loaded: &LoadedConfig, op: &ConfigOp) -> Result<bool> {
             v.clone(),
         ),
         ConfigOp::SetProvider(_, entry) => return Ok(entry.enabled == Some(false)),
+        ConfigOp::SetAttachment(_, entry) => return Ok(entry.enabled == Some(false)),
         _ => return Ok(false),
     };
     Ok(match address {
@@ -638,7 +651,7 @@ fn requires_confirmation(loaded: &LoadedConfig, op: &ConfigOp) -> Result<bool> {
                     .and_then(Value::as_array)
                     .is_some_and(|old| old.iter().any(|s| !new.contains(s)))
         }
-        KnobAddress::Provider { .. } => {
+        KnobAddress::Provider { .. } | KnobAddress::Attachment { .. } => {
             value.get("enabled").and_then(Value::as_bool) == Some(false)
         }
         _ => false,
@@ -652,6 +665,7 @@ pub fn address_path(address: &KnobAddress) -> Vec<String> {
         KnobAddress::AllowedSources
             | KnobAddress::SecurityPosture
             | KnobAddress::Provider { .. }
+            | KnobAddress::Attachment { .. }
             | KnobAddress::Runtime { .. }
             | KnobAddress::StartupVerification
     ) {
@@ -677,7 +691,7 @@ fn kind(address: &KnobAddress) -> KnobKind {
         CredentialStoreDefault { .. } => KnobKind::CredentialStoreDefault,
         CredentialStoreProfile { .. } => KnobKind::CredentialStoreProfile,
         NativeHome { .. } => KnobKind::NativeHomeFor,
-        Provider { .. } => KnobKind::ProviderRoleEntry,
+        Provider { .. } | Attachment { .. } => KnobKind::ProviderRoleEntry,
         Runtime { .. } => KnobKind::RuntimeEntry,
         StartupVerification => KnobKind::StartupVerification,
     }
@@ -690,6 +704,7 @@ pub fn knob_value(value: KnobValue) -> Result<Value> {
         KnobValue::Null => Value::Null,
         KnobValue::SourceSigners(v) | KnobValue::Overlays(v) | KnobValue::Runtime(v) => v,
         KnobValue::Provider(v) => serde_json::to_value(v)?,
+        KnobValue::Attachment(v) => serde_json::to_value(v)?,
         KnobValue::StartupVerification(v) => json!({"level":v}),
     })
 }
@@ -763,6 +778,21 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
             Some(serde_json::to_value(entry)?),
         ),
         ConfigOp::UnsetProvider(role) => (KnobAddress::Provider { role }, None),
+        ConfigOp::SetAttachment(slot, entry) => {
+            if !valid_attachment_slot(&slot) {
+                return Err(WireError::InvalidKnobValue.into());
+            }
+            (
+                KnobAddress::Attachment { slot },
+                Some(serde_json::to_value(entry)?),
+            )
+        }
+        ConfigOp::UnsetAttachment(slot) => {
+            if !valid_attachment_slot(&slot) {
+                return Err(WireError::InvalidKnobValue.into());
+            }
+            (KnobAddress::Attachment { slot }, None)
+        }
         ConfigOp::SetStartupVerification(level) => (
             KnobAddress::StartupVerification,
             Some(json!({"level":level})),

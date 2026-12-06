@@ -408,9 +408,18 @@ fn native_credentials_link_and_seeds_provision_once() -> Result {
     };
     let home = env.join("antigravity");
     let home = home.to_str().ok_or("utf8")?;
+    // Default shared `native` credential store omits `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`.
+    assert_eq!(resolve("shell")?, [format!("export ANTIGRAVITY_HOME='{home}'")]);
+    assert_eq!(resolve("env")?, [format!("ANTIGRAVITY_HOME={home}")]);
+    // Explicit `file` credential store emits `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true`.
+    e.ok(&["env", "config", "set", "credential_store.*.antigravity", "file"])?;
     let shell = ["export AGY_CLI_FORCE_FILE_TOKEN_STORAGE='true'".to_owned(), format!("export ANTIGRAVITY_HOME='{home}'")];
     assert_eq!(resolve("shell")?, shell);
     assert_eq!(resolve("env")?, ["AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true".to_owned(), format!("ANTIGRAVITY_HOME={home}")]);
+    // Explicit `keychain` credential store MUST NEVER emit `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`.
+    e.ok(&["env", "config", "set", "credential_store.*.antigravity", "keychain"])?;
+    assert_eq!(resolve("shell")?, [format!("export ANTIGRAVITY_HOME='{home}'")]);
+    assert_eq!(resolve("env")?, [format!("ANTIGRAVITY_HOME={home}")]);
     let json_reply = e.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli", "--format", "json"])?;
     assert_eq!(json_reply.get("env"), Some(&json!({"CODEX_HOME": env.join("codex_cli")})));
     failed(e.cmd(&["env", "resolve", "--profile", "starter", "--harness", "antigravity", "--format", "yaml"]).output()?, 2, "invalid_knob_value")?;

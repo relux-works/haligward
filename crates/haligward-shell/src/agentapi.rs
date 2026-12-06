@@ -9,7 +9,7 @@ use haligward_wire::{
     agentquery::{self, OutputFormat, Query, Statement},
     ident::{HarnessExt, SourceId, provider_role},
     knob::{KnobAddress, ProfileSel, parse_knob_path, parse_knob_string, parse_knob_value},
-    providers_wire::ProviderEntry,
+    providers_wire::{AttachmentEntry, ProviderEntry, valid_attachment_slot},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -95,6 +95,11 @@ const OPS: &[Operation] = &[
         mutation: false,
     },
     Operation {
+        name: "attachments",
+        args: &[],
+        mutation: false,
+    },
+    Operation {
         name: "set_env",
         args: &["knob", "value", "path"],
         mutation: true,
@@ -160,6 +165,24 @@ const OPS: &[Operation] = &[
     Operation {
         name: "unset_provider",
         args: &["role"],
+        mutation: true,
+    },
+    Operation {
+        name: "set_attachment",
+        args: &[
+            "slot",
+            "entry",
+            "executable",
+            "args",
+            "allowed_env_keys",
+            "timeout_seconds",
+            "enabled",
+        ],
+        mutation: true,
+    },
+    Operation {
+        name: "unset_attachment",
+        args: &["slot"],
         mutation: true,
     },
     Operation {
@@ -301,6 +324,38 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             ConfigOp::SetProvider(role, entry)
         }
         "unset_provider" => ConfigOp::UnsetProvider(provider_role(string(args, "role")?)?),
+        "set_attachment" => {
+            let slot = string(args, "slot")?;
+            if !valid_attachment_slot(slot) {
+                return Err(WireError::InvalidKnobValue.into());
+            }
+            let value = if let Some(entry) = args.get("entry") {
+                if args
+                    .keys()
+                    .any(|k| !["slot", "entry", "confirm", "dry_run"].contains(&k.as_str()))
+                {
+                    return Err(WireError::DuplicateArgument.into());
+                }
+                entry.clone()
+            } else {
+                Value::Object(
+                    args.iter()
+                        .filter(|(k, _)| !["slot", "confirm", "dry_run"].contains(&k.as_str()))
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                )
+            };
+            let entry: AttachmentEntry = serde_json::from_value(value)?;
+            entry.validate()?;
+            ConfigOp::SetAttachment(slot.into(), entry)
+        }
+        "unset_attachment" => {
+            let slot = string(args, "slot")?;
+            if !valid_attachment_slot(slot) {
+                return Err(WireError::InvalidKnobValue.into());
+            }
+            ConfigOp::UnsetAttachment(slot.into())
+        }
         "set_top" => ConfigOp::SetTop(
             string(args, "key")?.into(),
             required(args, "value")?.clone(),
@@ -429,6 +484,7 @@ impl AgentApi {
             }
             "runtimes" => self.store.show_runtimes(),
             "providers" => self.store.show_providers(),
+            "attachments" => self.store.show_attachments(),
             "config" => Ok(redact(self.store.load_effective()?.effective.raw().clone())),
             _ => Err(WireError::UnknownKnob.into()),
         }

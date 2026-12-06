@@ -2449,8 +2449,11 @@ fn admit_system_modules(
     }
     Ok(dropped.into_iter().collect())
 }
-pub(crate) fn credential_stores(config: &MachineConfig, name: &str) -> BTreeMap<String, String> {
+pub fn credential_stores(config: &MachineConfig, name: &str) -> BTreeMap<String, String> {
     per_harness(config, "credential_store", name)
+}
+pub fn isolations(config: &MachineConfig, name: &str) -> BTreeMap<String, String> {
+    per_harness(config, "isolation", name)
 }
 /// `environments.<knob>.<profile|*>.<harness>`: the profile entry wins over `*` per harness.
 fn per_harness(config: &MachineConfig, knob: &str, name: &str) -> BTreeMap<String, String> {

@@ -209,7 +209,8 @@ pub(crate) fn managed_paths(
     }
     Ok(paths)
 }
-/// `HW-PARITY-007` built-in launch table: the managed-home selector, forced launch env and the
+/// `HW-PARITY-007` + `HW-ATT-005` built-in launch table: the managed-home selector, unconditional
+/// extra env (empty by default; policy-gated bindings come from [`harness_launch_env`]), and the
 /// home-relative context, skills and native MCP paths of each catalog harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessEnvSpec {
@@ -224,15 +225,31 @@ pub struct HarnessEnvSpec {
 }
 pub fn harness_env_spec(h: Harness) -> HarnessEnvSpec {
     let (context_path, skills_path) = layout(h);
-    let (env_var, extra_env, mcp_path, native_dir): (_, &'static [(&str, &str)], _, _) = match h {
-        Harness::Antigravity => {
-            ("ANTIGRAVITY_HOME", &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")], "config/mcp_config.json", Some(".gemini"))
-        }
-        Harness::ClaudeCode => ("CLAUDE_CONFIG_DIR", &[], ".agent-context/mcp/claude_code.json", Some(".claude")),
-        Harness::CodexCli => ("CODEX_HOME", &[], "curator-mcp.config.toml", Some(".codex")),
-        Harness::KimiCode => ("KIMI_CODE_HOME", &[], "mcp.json", Some(".kimi-code")),
+    let (env_var, mcp_path, native_dir) = match h {
+        Harness::Antigravity => ("ANTIGRAVITY_HOME", "config/mcp_config.json", Some(".gemini")),
+        Harness::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".agent-context/mcp/claude_code.json", Some(".claude")),
+        Harness::CodexCli => ("CODEX_HOME", "curator-mcp.config.toml", Some(".codex")),
+        Harness::KimiCode => ("KIMI_CODE_HOME", "mcp.json", Some(".kimi-code")),
     };
-    HarnessEnvSpec { env_var, extra_env, context_path, skills_path, mcp_path, native_dir }
+    HarnessEnvSpec { env_var, extra_env: &[], context_path, skills_path, mcp_path, native_dir }
+}
+/// `HW-ATT-005`: policy-gated launch env bindings for one harness.
+/// `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` is emitted for Antigravity ONLY when its effective
+/// `credential_store` is `"file"` OR its effective `isolation` is `"isolated"` — NEVER when
+/// `credential_store == "keychain"` (nor for shared `"native"`).
+pub fn harness_launch_env(
+    h: Harness,
+    credential_store: &str,
+    isolated: bool,
+) -> &'static [(&'static str, &'static str)] {
+    if matches!(h, Harness::Antigravity)
+        && credential_store != "keychain"
+        && (credential_store == "file" || isolated)
+    {
+        &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]
+    } else {
+        &[]
+    }
 }
 struct Link {
     path: String,

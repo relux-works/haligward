@@ -4,13 +4,14 @@ use haligward_core::{CoreError, Harness, ProviderRole, harness_bit, harness_effe
 use haligward_shell::{
     Result, ShellError,
     agentapi::{AgentApi, ApiOptions, error_value},
+    attachments::{AttachmentContext, append_startup_log, check_registered_attachments, remove_owned_seat_file, render_degraded_banner, run_seat_attachments},
     config_store::{ConfigPaths, ConfigStore},
     fs_safe::{Observation, atomic_write_file, read_state_observation},
     gitops::RANGE_PREFIX,
-    homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, inspect_managed_homes, pre_trust_workspace_with_policy},
+    homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, harness_launch_env, inspect_managed_homes, pre_trust_workspace_with_policy},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
     mcp_native::McpBatchReport,
-    profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, skill_declaration},
+    profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, credential_stores, isolations, skill_declaration},
     providers::ProviderRunner,
 };
 use haligward_wire::{
@@ -20,7 +21,7 @@ use haligward_wire::{
     ident::{HarnessExt, ProfileId, SourceId, provider_role},
     json_ccj,
     knob::{KnobAddress, parse_knob_string},
-    providers_wire::LaunchSpec,
+    providers_wire::{AttachmentStatus, LaunchSpec, valid_env_key},
     skill::SkillInstallMode,
 };
 use serde_json::{Value, json};
@@ -45,8 +46,9 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   env config get|show|set|unset [KNOB] [VALUE]\n\
   runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
+  attachment list|set|unset|check [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
   run HARNESS [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n\
-  up [SEAT|--all] | doctor [--harness ID] [--strict] | skill check PATH\n\
+  up [SEAT|--all] [--fresh] [--restart] [--attach] | doctor [--harness ID] [--strict] [--live] | skill check PATH\n\
   skill exec --skill NAME --command CMD [--profile NAME] [--project-root DIR] [--cwd DIR] [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\n\
   --version, -V | --help, -h | <command> [subcommand] --help\n\
 Global options precede COMMAND; profile install/remove also accept --confirm. Replacement and removal require confirmation.\n\
@@ -115,14 +117,17 @@ Options:\n\
             "Usage: haligward runtime <guide|list|set|enable|disable|unset> [HARNESS] [OPTIONS]"
         }
         ("provider", _) => "Usage: haligward provider <list|set|unset|check> [ROLE] [OPTIONS]",
+        ("attachment", _) => {
+            "Usage: haligward attachment <list|set|unset|check> [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--timeout-seconds N] [--enabled BOOL]\nManage host-bound abstract seat attachment providers (`attachment-provider/v1`)."
+        }
         ("run", _) => {
             "Usage: haligward run <HARNESS> [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n--workspace is canonicalized, pre-trusted in the managed harness config and used as the child's cwd."
         }
         ("up", _) => {
-            "Usage: haligward up [SEAT|--all]\nReconcile saved seat launch specs via the configured session_host provider; a seat's saved\ncwd is validated and pre-trusted in its environment's managed harness config first."
+            "Usage: haligward up [SEAT|--all] [--fresh] [--restart] [--attach]\nReconcile saved seat launch specs via the configured session_host provider; a seat's saved\ncwd is validated and pre-trusted in its environment's managed harness config first."
         }
         ("doctor", _) => {
-            "Usage: haligward doctor [--harness ID] [--strict]\nCheck config health, runtime provider drift, and session host health."
+            "Usage: haligward doctor [--harness ID] [--strict] [--live]\nCheck config health, runtime provider drift, attachments, and session host health; --live runs real launch-compile/env/up smoke checks."
         }
         ("skill", Some("exec")) => {
             "Usage: haligward skill exec --skill <NAME> --command <CMD> [--profile NAME] [--project-root DIR] [--cwd DIR]\n  [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\nRun a command an installed profile grants mode: runtime, through the opt-in providers.skill_runtime.\nThe script, digest and capabilities come from the locked, signature-verified commit; the source is\nre-verified against the live signers, and the interpreter is the operator's script_interpreters pin."
@@ -366,7 +371,7 @@ impl Cli {
         let arguments = args
             .into_iter()
             .map(|(key, value)| {
-                let typed = words("enabled entry args timeout_seconds env", &key)
+                let typed = words("enabled entry args timeout_seconds env allowed_env_keys", &key)
                     || key == "value" && env_json;
                 let value = if typed {
                     json_ccj::parse(value.as_bytes())?
@@ -449,6 +454,61 @@ impl Cli {
             args.required(key)?;
         }
         self.api_call(&op, args.values)
+    }
+    fn attachment(&self, action: &str, tail: &[String]) -> Result<Value> {
+        match action {
+            "list" => {
+                Args::parse(tail, "", "", "")?;
+                self.api_call("attachments", BTreeMap::new())
+            }
+            "set" => {
+                let mut args = Args::parse(
+                    tail,
+                    "slot executable",
+                    "executable entry args allow_env allowed_env_keys timeout_seconds enabled",
+                    "",
+                )?;
+                args.required("slot")?;
+                if args.has("allow_env") && args.has("allowed_env_keys") {
+                    return Err(ShellError::from(WireError::DuplicateArgument)
+                        .with_detail("specify at most one of --allow-env and --allowed-env-keys"));
+                }
+                if let Some(allow) = args.values.remove("allow_env") {
+                    args.values.insert("allowed_env_keys".into(), allow);
+                }
+                self.api_call("set_attachment", args.values)
+            }
+            "unset" => {
+                let args = Args::parse(tail, "slot", "", "")?;
+                args.required("slot")?;
+                self.api_call("unset_attachment", args.values)
+            }
+            "check" => {
+                let args = Args::parse(tail, "slot", "seat profile workspace", "")?;
+                let store =
+                    SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
+                let seat = args.get("seat").unwrap_or("check");
+                let profile = self.selected(args.get("profile"))?.unwrap_or_default();
+                let workspace = args.get("workspace").unwrap_or("");
+                let session_dir = shared(store.active_session_dir(seat))?;
+                let ctx = AttachmentContext {
+                    op: "check",
+                    seat,
+                    profile: &profile,
+                    workspace,
+                    session_dir: &session_dir,
+                };
+                let snap = check_registered_attachments(&self.api.store, args.get("slot"), &ctx)?;
+                if let Some(banner) = render_degraded_banner(&snap, None) {
+                    let _ = output(&mut io::stderr().lock(), banner);
+                }
+                Ok(json!({
+                    "ok": snap.overall_status != AttachmentStatus::Unavailable,
+                    "attachments": snap
+                }))
+            }
+            _ => invalid(),
+        }
     }
 
     fn environment(&self, action: &str, tail: &[String]) -> Result<Value> {
@@ -566,18 +626,31 @@ impl Cli {
             return Err(CoreError::EvidenceUnavailable.into());
         }
         let manager = self.read_manager(profile)?;
+        let loaded = self.api.store.load_effective()?;
         // `P0-4`/`P1-3`: an installed lock is re-admitted under the live policy before its home is
         // handed out (revocations, hardened floor, allowlist and signer policy).
         if exists_no_links(&manager.home.join("profiles").join(profile).join("lock.json"))? {
-            let config = self.api.store.load_effective()?.effective;
-            shared(manager.validate_installed_policy(profile, &config))?;
+            shared(manager.validate_installed_policy(profile, &loaded.effective))?;
         }
         let home = manager.home.join("environments").join(profile).join(harness.canonical());
-        // `HW-PARITY-007` (`P1-9`): the built-in table names the selector and forced launch env;
-        // no runtime provider is consulted.
+        // `HW-PARITY-007` + `HW-ATT-005`: built-in selector plus credential-store/isolation-gated
+        // launch env (never forces file token storage when credential_store is `keychain`).
         let spec = harness_env_spec(harness);
+        let stores = credential_stores(&loaded.effective, profile);
+        let iso = isolations(&loaded.effective, profile);
+        let store = stores
+            .get(harness.canonical())
+            .map(String::as_str)
+            .unwrap_or("native");
+        let isolated = iso
+            .get(harness.canonical())
+            .is_some_and(|mode| mode == "isolated");
         let mut env = serde_json::Map::from_iter([(spec.env_var.to_owned(), json!(home))]);
-        env.extend(spec.extra_env.iter().map(|(key, value)| ((*key).to_owned(), json!(value))));
+        env.extend(
+            harness_launch_env(harness, store, isolated)
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), json!(value))),
+        );
         Ok(json!({"profile":profile,"harness":harness.canonical(),"home":home,"env":env}))
     }
     /// `HW-ENV-010`: the store home plus the ambient `HOME`, never trusted as a workspace.
@@ -906,9 +979,51 @@ impl Cli {
             None => None,
         };
         let cwd = workspace.as_deref().and_then(Path::to_str);
-        let spec = LaunchSpec::parse(&serde_json::to_vec(
-            &json!({"version":"launch-spec/v1","seat":args.get("seat").unwrap_or(harness.canonical()),"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":cwd,"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
+        let seat_name = args.get("seat").unwrap_or(harness.canonical());
+        let saved_seat = if let Some(explicit_seat) = args.get("seat") {
+            let store =
+                SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
+            match store.read_launch(explicit_seat) {
+                Ok(saved) => Some((saved, store)),
+                Err(ProfileError::Io(e)) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(profile_error(e)),
+            }
+        } else {
+            None
+        };
+        let mut spec = LaunchSpec::parse(&serde_json::to_vec(
+            &json!({"version":"launch-spec/v1","seat":seat_name,"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":cwd,"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
         )?)?;
+        if let Some((saved, _)) = &saved_seat {
+            if spec.model.is_none() {
+                spec.model = saved.model.clone();
+            }
+            if spec.effort.is_none() {
+                spec.effort = saved.effort.clone();
+            }
+            if spec.permissions.is_none() {
+                spec.permissions = saved.permissions.clone();
+            }
+            if spec.cwd.is_none() {
+                spec.cwd = saved.cwd.clone();
+            }
+            if spec.resume.is_none() {
+                spec.resume = saved.resume.clone();
+            }
+            spec.workspaces = saved.workspaces.clone();
+            spec.supervisor = saved.supervisor.clone();
+            spec.tags = saved.tags.clone();
+            spec.mode = saved.mode.clone();
+            spec.extra_args = saved.extra_args.clone();
+            spec.attachments = saved.attachments.clone();
+            if spec.mode.as_deref() == Some("headless") {
+                spec.backend = None;
+            } else if saved.backend.is_some() {
+                spec.backend = saved.backend.clone();
+            }
+            spec.validate()?;
+        }
+        let loaded = self.api.store.load_effective()?;
         let mut request = build_launch_compile_request(
             spec.clone(),
             None,
@@ -919,56 +1034,89 @@ impl Cli {
                 .map(str::to_owned),
             cwd.map(str::to_owned),
         );
-        request.env = resolved.get("env").and_then(Value::as_object).map(|env| {
-            env.iter()
-                .filter_map(|(key, value)| value.as_str().map(|value| format!("{key}={value}")))
-                .collect()
-        });
+        // `HW-ATT-005`: merge baseline safe host lookup env (PATH, HOME, etc., never passable
+        // secrets or reserved policy vars) beneath managed-home env so external runtime providers
+        // locate harness binaries while managed-home selectors win.
+        request.env = Some(compile_request_env(&resolved)?);
         request.native_args = Some(args.native.clone());
         request.r#continue = Some(args.has("continue"));
         let result = self.runner().runtime_launch_compile(&request)?;
         if Harness::parse(&result.system)? != harness {
             return Err(WireError::ProviderInvalidResponse.into());
         }
-        let binary = Path::new(&result.binary);
-        if !binary.is_absolute() {
-            return Err(WireError::ProviderInvalidResponse.into());
-        }
-        let binary = fs::canonicalize(binary)?;
+        let binary = validated_executable(&result.binary)?;
+        // `HW-ATT-003`/`HW-ATT-004`: probe declared attachments when launching a saved seat.
+        let attachment_run = if let (Some(explicit_seat), Some((saved, store))) =
+            (args.get("seat"), &saved_seat)
+        {
+            match saved.attachments.as_deref().filter(|d| !d.is_empty()) {
+                Some(decls) => {
+                    let session_dir = shared(store.active_session_dir(explicit_seat))?;
+                    let ctx = AttachmentContext {
+                        op: if self.options.dry_run { "check" } else { "prepare" },
+                        seat: explicit_seat,
+                        profile: &profile,
+                        workspace: cwd.or(saved.cwd.as_deref()).unwrap_or(""),
+                        session_dir: &session_dir,
+                    };
+                    let run = run_seat_attachments(
+                        &self.api.store,
+                        &ctx,
+                        decls,
+                        !self.options.dry_run,
+                    )?;
+                    if let Some(banner) =
+                        render_degraded_banner(&run.snapshot, run.startup_log.as_deref())
+                    {
+                        let _ = output(&mut io::stderr().lock(), banner);
+                    }
+                    if let Some((slot, code)) = &run.required_failure {
+                        return Err(ShellError::from(CoreError::EvidenceUnavailable)
+                            .with_detail(format!(
+                                "required attachment '{slot}' unavailable: {code}"
+                            )));
+                    }
+                    Some((run, session_dir))
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         let mut command = Command::new(binary);
         command
             .args(result.argv.as_deref().unwrap_or_default())
             .env_clear();
-        let loaded = self.api.store.load_effective()?;
-        let extra = loaded
-            .effective
-            .raw()
-            .pointer("/environments/passable_env_names")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str);
-        for key in [
-            "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
-        ]
-        .into_iter()
-        .chain(extra)
-        {
-            if safe_env_key(key)
-                && let Some(value) = std::env::var_os(key)
-            {
-                command.env(key, value);
-            }
+        for (key, value) in baseline_host_env(loaded.effective.raw()) {
+            command.env(key, value);
         }
         for (key, value) in result.env_overlay.iter().flatten() {
-            provider_env(&mut command, key, value)?;
+            if key != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" {
+                provider_env(&mut command, key, value)?;
+            }
         }
         for binding in result.env.iter().flatten() {
             let (key, value) = binding
                 .split_once('=')
                 .ok_or(WireError::ProviderInvalidResponse)?;
-            provider_env(&mut command, key, value)?;
+            if key != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" {
+                provider_env(&mut command, key, value)?;
+            }
         }
+        if let Some((run, session_dir)) = &attachment_run {
+            for (key, value) in &run.env {
+                command.env(key, value);
+            }
+            command.env("HALIGWARD_ATTACHMENTS_STATUS", &run.status_summary);
+            let log_path = run
+                .startup_log
+                .clone()
+                .unwrap_or_else(|| session_dir.join("startup.log"));
+            command.env("HALIGWARD_STARTUP_LOG", log_path);
+        }
+        // `HW-ATT-005`: ensure Antigravity file-token override is strictly derived from effective
+        // policy in `resolved.env` and never leaks from ambient or provider env.
+        command.env_remove("AGY_CLI_FORCE_FILE_TOKEN_STORAGE");
         for (key, value) in resolved
             .get("env")
             .and_then(Value::as_object)
@@ -980,7 +1128,13 @@ impl Cli {
             );
         }
         if self.options.dry_run {
-            return Ok(serde_json::to_value(result)?);
+            let mut value = serde_json::to_value(result)?;
+            if let Some((run, _)) = attachment_run
+                && let Some(obj) = value.as_object_mut()
+            {
+                obj.insert("attachments".into(), serde_json::to_value(run.snapshot)?);
+            }
+            return Ok(value);
         }
         if let Some(workspace) = &workspace {
             self.workspace(harness, &resolved, workspace, true, true)?;
@@ -998,20 +1152,35 @@ impl Cli {
         Ok(json!({"ok":status.success(),"exit_code":code}))
     }
     fn up(&self, tail: &[String]) -> Result<Value> {
-        let args = Args::parse(tail, "seat", "", "all")?;
+        self.up_inner(tail, self.options.dry_run)
+    }
+    fn up_inner(&self, tail: &[String], force_dry_run: bool) -> Result<Value> {
+        let args = Args::parse(tail, "seat", "", "all fresh restart attach dry_run json")?;
         if args.has("seat") && args.has("all") {
-            return invalid();
+            return invalid_detail("cannot specify both a seat name and --all");
+        }
+        let dry_run = force_dry_run || args.has("dry_run");
+        let all = args.has("all") || !args.has("seat");
+        let fresh = args.has("fresh");
+        let restart = args.has("restart") || fresh;
+        let attach = args.has("attach");
+        if attach && all {
+            return invalid_detail("'--attach' requires a single seat name");
+        }
+        if attach && dry_run {
+            return invalid_detail("'--attach' cannot be combined with --dry-run");
         }
         let store =
             SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
-        let all = args.has("all") || !args.has("seat");
         let seats = if all {
             let root = store.active_home().join("sessions");
             let mut seats = Vec::new();
             if root.try_exists()? {
                 for entry in fs::read_dir(root)? {
                     let entry = entry?;
-                    if !entry.file_type()?.is_dir() {
+                    if !entry.file_type()?.is_dir()
+                        || !entry.path().join("launch.json").is_file()
+                    {
                         continue;
                     }
                     if let Ok(name) = entry.file_name().into_string()
@@ -1040,6 +1209,9 @@ impl Cli {
         for spec in &mut specs {
             let harness = Harness::parse(&spec.harness)?;
             harness_effect_allowed(self.mask()?, harness)?;
+            if fresh {
+                spec.resume = Some("new".into());
+            }
             let Some(cwd) = spec.cwd.clone() else { continue };
             let checked = match spec.environment.as_deref() {
                 Some(profile) => self.resolve(profile, harness).and_then(|resolved| {
@@ -1055,9 +1227,61 @@ impl Cli {
             spec.cwd = Some(canonical.to_string_lossy().into_owned());
             trusted.extend(resolved.map(|resolved| (harness, resolved, canonical)));
         }
-        if !self.options.dry_run {
+        // `HW-ATT-003`/`HW-ATT-004`: pre-flight attachment probes (`op: "check"`) avoid double
+        // `prepare` or duplicate `startup.log` entries when Sanctuary subsequently invokes
+        // `haligward run --seat` (or reports `already_running`). If a `required: true` slot is
+        // unavailable, `startup.log` is written BEFORE aborting fail-closed.
+        let mut attachment_runs = Vec::new();
+        let mut startup_attachments = serde_json::Map::new();
+        for spec in &specs {
+            let Some(decls) = spec.attachments.as_deref().filter(|d| !d.is_empty()) else {
+                continue;
+            };
+            let session_dir = shared(store.active_session_dir(&spec.seat))?;
+            let ctx = AttachmentContext {
+                op: "check",
+                seat: &spec.seat,
+                profile: spec.environment.as_deref().unwrap_or(""),
+                workspace: spec.cwd.as_deref().unwrap_or(""),
+                session_dir: &session_dir,
+            };
+            let mut run = run_seat_attachments(&self.api.store, &ctx, decls, false)?;
+            if let Some((slot, code)) = &run.required_failure {
+                if !dry_run {
+                    run.startup_log = Some(append_startup_log(&session_dir, &run.snapshot)?);
+                }
+                if let Some(banner) =
+                    render_degraded_banner(&run.snapshot, run.startup_log.as_deref())
+                {
+                    let _ = output(&mut io::stderr().lock(), banner);
+                }
+                return Err(ShellError::from(CoreError::EvidenceUnavailable).with_detail(format!(
+                    "seat {}: required attachment '{slot}' unavailable: {code}",
+                    sanitize_token(&spec.seat)
+                )));
+            }
+            if let Some(banner) =
+                render_degraded_banner(&run.snapshot, run.startup_log.as_deref())
+            {
+                let _ = output(&mut io::stderr().lock(), banner);
+            }
+            startup_attachments.insert(spec.seat.clone(), serde_json::to_value(&run.snapshot)?);
+            attachment_runs.push(run);
+        }
+        // Pre-resolve session host before mutating workspaces or runtime snapshots.
+        let session_host = self.runner().resolve(ProviderRole::SessionHost, None)?;
+        let mut saved_runtimes: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        if !dry_run {
             for (harness, resolved, canonical) in &trusted {
                 self.workspace(*harness, resolved, canonical, true, false)?;
+            }
+            if fresh {
+                for spec in &specs {
+                    let seat_dir = shared(store.active_session_dir(&spec.seat))?;
+                    if let Some(saved) = remove_owned_seat_file(&seat_dir, "runtime.json")? {
+                        saved_runtimes.push(saved);
+                    }
+                }
             }
         }
         let mut provider_args = vec!["up".into()];
@@ -1069,18 +1293,117 @@ impl Cli {
         provider_args.extend([
             "--home".into(),
             store.active_home().to_string_lossy().into_owned(),
+            "--json".into(),
         ]);
-        if self.options.dry_run {
+        if restart {
+            provider_args.push("--restart".into());
+        }
+        if dry_run {
             provider_args.push("--dry-run".into());
         }
-        self.runner().invoke_role(
+        let mut payload = json!({"launch_specs": specs});
+        if let Some(obj) = payload.as_object_mut() {
+            if fresh {
+                obj.insert("fresh".into(), json!(true));
+            }
+            if !startup_attachments.is_empty() {
+                obj.insert(
+                    "startup_attachments".into(),
+                    Value::Object(startup_attachments.clone()),
+                );
+            }
+        }
+        let mut reply = match self.runner().invoke_role(
             ProviderRole::SessionHost,
             &provider_args,
-            &serde_json::to_vec(&json!({"launch_specs":specs}))?,
-        )
+            &serde_json::to_vec(&payload)?,
+        ) {
+            Ok(reply) => reply,
+            Err(err) => {
+                for (path, bytes) in saved_runtimes {
+                    let _ = atomic_write_file(&path, &bytes, 0o600);
+                }
+                return Err(err);
+            }
+        };
+        if !startup_attachments.is_empty()
+            && let Some(obj) = reply.as_object_mut()
+        {
+            obj.insert(
+                "startup_attachments".into(),
+                Value::Object(startup_attachments),
+            );
+        }
+        let any_failed = reply.get("seats").and_then(Value::as_array).is_some_and(|list| {
+            list.iter().any(|s| {
+                s.get("ok") == Some(&Value::Bool(false))
+                    || s.get("status").and_then(Value::as_str) == Some("error")
+            })
+        });
+        if any_failed && let Some(obj) = reply.as_object_mut() {
+            obj.entry("ok").or_insert(Value::Bool(false));
+        }
+        if attach {
+            let seat = args.required("seat")?;
+            let matched_ok = reply.get("ok") != Some(&Value::Bool(false))
+                && reply
+                    .get("seats")
+                    .and_then(Value::as_array)
+                    .is_some_and(|list| {
+                        list.iter().any(|s| {
+                            s.get("seat").and_then(Value::as_str) == Some(seat)
+                                && (s.get("ok") == Some(&Value::Bool(true))
+                                    || matches!(
+                                        s.get("status").and_then(Value::as_str),
+                                        Some("started" | "restarted" | "already_running")
+                                    ))
+                        })
+                    });
+            if !matched_ok {
+                if let Some(obj) = reply.as_object_mut() {
+                    obj.insert("ok".into(), Value::Bool(false));
+                }
+                return Ok(reply);
+            }
+            // Re-emit degraded warnings right before entering the interactive attach TTY.
+            for run in &attachment_runs {
+                if let Some(banner) =
+                    render_degraded_banner(&run.snapshot, run.startup_log.as_deref())
+                {
+                    let _ = output(&mut io::stderr().lock(), banner);
+                }
+            }
+            let mut cmd = Command::new(&session_host.executable);
+            cmd.args(session_host.args.as_deref().unwrap_or_default())
+                .args([
+                    "attach",
+                    "--home",
+                    &store.active_home().to_string_lossy(),
+                    "--execution",
+                    seat,
+                ])
+                .env_clear();
+            for key in [
+                "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
+                "COLORTERM", "SSH_TTY",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    cmd.env(key, value);
+                }
+            }
+            if let Some(env) = &session_host.env {
+                cmd.envs(env);
+            }
+            let status = cmd.status()?;
+            let code = status
+                .code()
+                .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+            return Ok(json!({"ok":status.success(),"exit_code":code,"attached":seat,"up":reply}));
+        }
+        Ok(reply)
     }
     fn doctor(&self, tail: &[String]) -> Result<Value> {
-        let args = Args::parse(tail, "", "harness", "strict")?;
+        let args = Args::parse(tail, "", "harness", "strict live")?;
         let harness = args.get("harness").map(Harness::parse).transpose()?;
         let config = self
             .api
@@ -1119,6 +1442,15 @@ impl Cli {
             true => Ok(json!({"configured": true, "mode": "runtime", "capabilities": self.runner().skill_runtime_capabilities(None)?})),
         })()
         .unwrap_or_else(|e: ShellError| error_value(&e));
+        let (attachments, att_summary, att_strict_ok) = self.doctor_attachments();
+        let live = if args.has("live") {
+            Some(self.doctor_live(harness))
+        } else {
+            None
+        };
+        let live_ok = live
+            .as_ref()
+            .is_none_or(|v| v.get("ok").and_then(Value::as_bool) == Some(true));
         let ok = config.get("error").is_none()
             && skill_runtime.get("error").is_none()
             && runtime.get("healthy").and_then(Value::as_bool) == Some(true)
@@ -1127,7 +1459,8 @@ impl Cli {
             && session.get("ok").and_then(Value::as_bool) != Some(false)
             && session.get("healthy").and_then(Value::as_bool) != Some(false)
             && (!args.has("strict")
-                || runtime.get("warn_count").and_then(Value::as_i64) == Some(0));
+                || (runtime.get("warn_count").and_then(Value::as_i64) == Some(0) && att_strict_ok))
+            && live_ok;
         let session_summary = if let (Some(healthy), Some(errors), Some(warnings)) = (
             session.get("healthy").and_then(Value::as_bool),
             session.get("error_count").and_then(Value::as_u64),
@@ -1156,10 +1489,206 @@ impl Cli {
                 self.api.render(&session, OutputFormat::Compact)?
             )
         };
-        let human = format!("{human}\n{session_summary}");
+        let mut human = format!("{human}\n{session_summary}");
+        if let Some(summary) = att_summary {
+            human = format!("{human}\n{summary}");
+        }
+        if let Some(live_val) = &live {
+            let status = if live_ok { "ok" } else { "failed" };
+            human = format!("{human}\nLive smoke: {status}");
+            return Ok(json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"skill_runtime":skill_runtime,"attachments":attachments,"live":live_val,"human_report":human}));
+        }
         Ok(
-            json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"skill_runtime":skill_runtime,"human_report":human}),
+            json!({"ok":ok,"config":config,"runtime_provider":runtime,"session_host":session,"skill_runtime":skill_runtime,"attachments":attachments,"human_report":human}),
         )
+    }
+    fn doctor_attachments(&self) -> (Value, Option<String>, bool) {
+        let count = self
+            .api
+            .store
+            .load_effective()
+            .ok()
+            .and_then(|l| l.effective.raw().get("attachments").and_then(Value::as_object).map(serde_json::Map::len))
+            .unwrap_or(0);
+        if count == 0 {
+            return (
+                json!({"configured": false, "overall_status": "ok", "attachments": []}),
+                None,
+                true,
+            );
+        }
+        let store = match SeatStore::discover_from(&self.api.store.paths.home_dir) {
+            Ok(s) => s,
+            Err(e) => return (error_value(&profile_error(e)), Some("Attachments: unavailable".into()), false),
+        };
+        let profile = self.selected(None).ok().flatten().unwrap_or_default();
+        let session_dir = store.active_home().join("sessions/doctor");
+        let ctx = AttachmentContext {
+            op: "check",
+            seat: "doctor",
+            profile: &profile,
+            workspace: "",
+            session_dir: &session_dir,
+        };
+        match check_registered_attachments(&self.api.store, None, &ctx) {
+            Ok(snap) => {
+                let mut line = format!(
+                    "Attachments: {} ({} slots)",
+                    snap.overall_status.as_str(),
+                    snap.attachments.len()
+                );
+                if let Some(banner) = render_degraded_banner(&snap, None) {
+                    line = format!("{line}\n{banner}");
+                }
+                let ok = snap.overall_status != AttachmentStatus::Unavailable;
+                let value = json!({
+                    "configured": true,
+                    "overall_status": snap.overall_status,
+                    "attachments": snap.attachments,
+                });
+                (value, Some(line), ok)
+            }
+            Err(e) => (error_value(&e), Some(format!("Attachments: {}", e.code())), false),
+        }
+    }
+    fn doctor_live(&self, requested: Option<Harness>) -> Value {
+        let loaded = match self.api.store.load_effective() {
+            Ok(l) => l,
+            Err(e) => return json!({"ok": false, "error": error_value(&e)}),
+        };
+        let profile = match self.selected(None) {
+            Ok(Some(p)) => Some(p),
+            Ok(None) => self.profile_names().ok().and_then(|mut v| (!v.is_empty()).then(|| v.remove(0))),
+            Err(e) => return json!({"ok": false, "error": error_value(&e)}),
+        };
+        let target = match requested {
+            Some(h) => Ok(h),
+            None => self.mask().and_then(|mask| {
+                let candidates: Vec<Harness> = loaded
+                    .effective
+                    .raw()
+                    .get("default_agents")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter_map(|name| Harness::parse(name).ok())
+                    .chain(CATALOG)
+                    .filter(|h| harness_effect_allowed(mask, *h).is_ok())
+                    .collect();
+                if let Some(ref p) = profile
+                    && let Some(present) = candidates.iter().copied().find(|h| self.resolve(p, *h).is_ok())
+                {
+                    return Ok(present);
+                }
+                candidates
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| ShellError::from(CoreError::HarnessDisabled))
+            }),
+        };
+        let (env_resolve, launch_compile, resolve_ok, compile_ok) = match (profile, target) {
+            (Some(profile), Ok(harness)) => match self.resolve(&profile, harness) {
+                Ok(resolved) => {
+                    let compile = (|| -> Result<Value> {
+                        let spec = LaunchSpec::parse(&serde_json::to_vec(&json!({
+                            "version": "launch-spec/v1",
+                            "seat": "doctor-live",
+                            "harness": harness.canonical(),
+                            "environment": profile,
+                            "backend": "native"
+                        }))?)?;
+                        let mut req = build_launch_compile_request(
+                            spec,
+                            None,
+                            Some(harness.canonical().into()),
+                            resolved.get("home").and_then(Value::as_str).map(str::to_owned),
+                            None,
+                        );
+                        req.env = Some(compile_request_env(&resolved)?);
+                        let compiled = self.runner().runtime_launch_compile(&req)?;
+                        if Harness::parse(&compiled.system)? != harness {
+                            return Err(WireError::ProviderInvalidResponse.into());
+                        }
+                        let canonical_bin = validated_executable(&compiled.binary)?;
+                        Ok(json!({
+                            "ok": true,
+                            "system": compiled.system,
+                            "binary": canonical_bin,
+                            "tool_release": compiled.tool_release
+                        }))
+                    })();
+                    let (c_val, c_ok) = match compile {
+                        Ok(v) => (v, true),
+                        Err(e) => (error_value(&e), false),
+                    };
+                    (json!({"ok": true, "profile": profile, "harness": harness.canonical(), "env_keys": resolved.get("env").and_then(Value::as_object).map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()}), c_val, true, c_ok)
+                }
+                Err(e) => (error_value(&e), json!({"ok": false, "skipped": true}), false, false),
+            },
+            (None, _) => (
+                json!({"ok": true, "skipped": true, "reason": "no_installed_profile"}),
+                json!({"ok": true, "skipped": true, "reason": "no_installed_profile"}),
+                true,
+                true,
+            ),
+            (_, Err(e)) => (error_value(&e), json!({"ok": false, "skipped": true}), false, false),
+        };
+        let (up_dry_run, up_ok) = match SeatStore::discover_from(&self.api.store.paths.home_dir) {
+            Ok(store) => {
+                let root = store.active_home().join("sessions");
+                match fs::read_dir(&root) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (
+                        json!({"ok": true, "skipped": true, "reason": "no_saved_seats"}),
+                        true,
+                    ),
+                    Err(e) => (error_value(&ShellError::from(e)), false),
+                    Ok(entries) => {
+                        let mut saved_count = 0usize;
+                        for entry in entries.flatten() {
+                            if entry.file_type().is_ok_and(|t| t.is_dir())
+                                && entry.path().join("launch.json").is_file()
+                            {
+                                saved_count += 1;
+                            }
+                        }
+                        if saved_count == 0 {
+                            (
+                                json!({"ok": true, "skipped": true, "reason": "no_saved_seats"}),
+                                true,
+                            )
+                        } else {
+                            match self.up_inner(&["--all".into()], true) {
+                                Ok(rep) => {
+                                    let rows = rep.get("seats").and_then(Value::as_array);
+                                    let bad = rep.get("ok") == Some(&Value::Bool(false))
+                                        || rows.is_none_or(|s| {
+                                            s.len() < saved_count
+                                                || s.iter().any(|x| {
+                                                    x.get("ok") == Some(&Value::Bool(false))
+                                                        || x.get("status").and_then(Value::as_str)
+                                                            == Some("error")
+                                                })
+                                        });
+                                    (
+                                        json!({"ok": !bad, "seats": rows.map(Vec::len).unwrap_or(0)}),
+                                        !bad,
+                                    )
+                                }
+                                Err(e) => (error_value(&e), false),
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => (error_value(&profile_error(e)), false),
+        };
+        json!({
+            "ok": resolve_ok && compile_ok && up_ok,
+            "env_resolve": env_resolve,
+            "launch_compile": launch_compile,
+            "up_dry_run": up_dry_run,
+        })
     }
     /// `skill exec`: one command an installed profile grants `mode: "runtime"` (`HW-CORE-011`). The
     /// caller names only the command; `ProfileManager::exec_skill_command` derives everything else
@@ -1219,6 +1748,7 @@ impl Cli {
                 _ => invalid(),
             },
             "runtime" | "provider" => self.registry(command, action, rest),
+            "attachment" => self.attachment(action, rest),
             "profile" => self.profile(action, rest),
             "env" => self.environment(action, rest),
             "run" => self.launch(tail),
@@ -1319,6 +1849,8 @@ fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
         ("env", Some("config")) => "knob value",
         ("runtime", Some("set")) => "enabled binary credential_store notes",
         ("provider", Some("set")) => "executable entry args timeout_seconds env enabled",
+        ("attachment", Some("set")) => "executable entry args allow_env allowed_env_keys timeout_seconds enabled",
+        ("attachment", Some("check")) => "seat profile workspace",
         ("run", _) => "profile model reasoning effort workspace seat permissions resume",
         ("doctor", _) => "harness",
         ("skill", Some("exec")) => "profile skill command project_root cwd timeout max_output env",
@@ -1356,7 +1888,7 @@ fn detect_help(args: &[String]) -> Option<&'static str> {
     }
     let two_level = matches!(
         command,
-        "profile" | "env" | "runtime" | "provider" | "skill"
+        "profile" | "env" | "runtime" | "provider" | "attachment" | "skill"
     );
     let (action, rest) = if two_level {
         match tail.split_first() {
@@ -1494,12 +2026,70 @@ fn source_identity(source: &str) -> Result<(String, SourceId)> {
     }
     Ok((source.into(), id))
 }
+fn validated_executable(raw: &str) -> Result<PathBuf> {
+    let binary = Path::new(raw);
+    if !binary.is_absolute() {
+        return Err(WireError::ProviderInvalidResponse.into());
+    }
+    let canonical = fs::canonicalize(binary)?;
+    let meta = fs::metadata(&canonical)?;
+    if !meta.is_file() || meta.permissions().mode() & 0o111 == 0 {
+        return Err(WireError::ProviderInvalidResponse.into());
+    }
+    Ok(canonical)
+}
 fn safe_env_key(key: &str) -> bool {
     !key.is_empty()
         && !key.contains(['\0', '='])
         && !["DYLD_", "LD_", "HALIGWARD_"]
             .iter()
             .any(|prefix| key.starts_with(prefix))
+}
+const SAFE_LOOKUP_KEYS: [&str; 8] = [
+    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
+];
+fn baseline_lookup_env() -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    for key in SAFE_LOOKUP_KEYS {
+        if let Ok(value) = std::env::var(key)
+            && !value.contains('\0')
+        {
+            env.insert(key.to_owned(), value);
+        }
+    }
+    env
+}
+fn baseline_host_env(config: &Value) -> BTreeMap<String, String> {
+    let extra = config
+        .pointer("/environments/passable_env_names")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
+    let mut env = baseline_lookup_env();
+    for key in extra {
+        if safe_env_key(key)
+            && valid_env_key(key)
+            && key != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+            && !["ARCHON_", "CURATOR_"].iter().any(|p| key.starts_with(p))
+            && let Ok(value) = std::env::var(key)
+            && !value.contains('\0')
+        {
+            env.insert(key.to_owned(), value);
+        }
+    }
+    env
+}
+fn compile_request_env(resolved: &Value) -> Result<Vec<String>> {
+    let mut merged = baseline_lookup_env();
+    if let Some(env) = resolved.get("env").and_then(Value::as_object) {
+        for (key, value) in env {
+            if let Some(value) = value.as_str() {
+                merged.insert(key.clone(), value.to_owned());
+            }
+        }
+    }
+    Ok(merged.into_iter().map(|(k, v)| format!("{k}={v}")).collect())
 }
 fn provider_env(command: &mut Command, key: &str, value: &str) -> Result<()> {
     if !safe_env_key(key) || value.contains('\0') {
@@ -1788,7 +2378,10 @@ fn run() -> Result<u8> {
             cli.api.render(&value, cli.options.format)?,
         )?;
     }
-    if cli.args.first().is_some_and(|command| command == "run")
+    if cli
+        .args
+        .first()
+        .is_some_and(|command| matches!(command.as_str(), "run" | "up"))
         && let Some(code) = value
             .get("exit_code")
             .and_then(Value::as_u64)

@@ -6,6 +6,23 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 pub const RUNTIME_PROVIDER_PROTOCOL: &str = "runtime-provider/v1";
 pub const SKILL_RUNTIME_PROTOCOL: &str = "skill-runtime/v1";
+pub const ATTACHMENT_PROVIDER_PROTOCOL: &str = "attachment-provider/v1";
+pub const MAX_ATTACHMENT_RESPONSE_BYTES: u64 = 64 * 1024;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeatAttachment {
+    pub slot: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, String>,
+}
+fn is_none_or_empty<T>(value: &Option<Vec<T>>) -> bool {
+    value.as_ref().is_none_or(Vec::is_empty)
+}
+fn is_none_or_empty_str(value: &Option<String>) -> bool {
+    value.as_deref().is_none_or(str::is_empty)
+}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaunchSpec {
@@ -32,6 +49,12 @@ pub struct LaunchSpec {
     pub backend: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "is_none_or_empty_str")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "is_none_or_empty")]
+    pub extra_args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "is_none_or_empty")]
+    pub attachments: Option<Vec<SeatAttachment>>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -198,6 +221,117 @@ fn safe_launch_env(key: &str, value: &str) -> bool {
             .iter()
             .any(|p| key.starts_with(p))
 }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentEntry {
+    pub executable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    #[serde(default)]
+    pub allowed_env_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AttachmentStatus {
+    Ok,
+    Degraded,
+    Unavailable,
+}
+impl AttachmentStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Degraded => "degraded",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentDiagnostic {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentRequest {
+    pub protocol: String,
+    pub op: String,
+    pub slot: String,
+    pub seat: String,
+    pub profile: String,
+    pub workspace: String,
+    pub session_dir: String,
+    pub params: BTreeMap<String, String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentResponse {
+    pub protocol: String,
+    pub provider: String,
+    pub status: AttachmentStatus,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub warnings: Vec<AttachmentDiagnostic>,
+    #[serde(default)]
+    pub error: Option<AttachmentDiagnostic>,
+}
+pub fn valid_attachment_slot(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+pub fn has_ascii_control(s: &str) -> bool {
+    s.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+impl AttachmentEntry {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.unwrap_or(true)
+    }
+    pub fn effective_timeout_seconds(&self) -> i64 {
+        self.timeout_seconds.unwrap_or(2)
+    }
+    pub fn validate(&self) -> Result<()> {
+        let e = &self.executable;
+        if !e.starts_with('/')
+            || e.trim() != e
+            || e.chars().count() > 512
+            || e.chars().any(|c| c.is_control() || ";&|`$<>\"'*?[]{}()!".contains(c))
+            || e.split('/').any(|s| s == "..")
+        {
+            return Err(WireError::InvalidProviderExecutable);
+        }
+        if !(1..=15).contains(&self.effective_timeout_seconds()) {
+            return Err(WireError::ProviderTimeoutOutOfBounds);
+        }
+        if let Some(args) = &self.args
+            && (args.len() > 64 || args.iter().any(|a| a.contains('\0')))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        if self.allowed_env_keys.len() > 64
+            || self.allowed_env_keys.iter().any(|k| !valid_env_key(k))
+            || self
+                .allowed_env_keys
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != self.allowed_env_keys.len()
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        Ok(())
+    }
+}
 impl ProviderEntry {
     pub fn is_enabled(&self) -> bool { self.enabled.unwrap_or(true) }
     pub fn effective_timeout_seconds(&self) -> i64 { self.timeout_seconds.unwrap_or(30) }
@@ -250,12 +384,37 @@ impl LaunchSpec {
         }
         if self.permissions.as_deref().is_some_and(|s| !["", "native", "yolo"].contains(&s))
             || self.backend.as_deref().is_some_and(|s| !["", "native", "tmux"].contains(&s))
+            || self.mode.as_deref().is_some_and(|s| !["", "interactive", "headless"].contains(&s))
+            || (self.mode.as_deref() == Some("headless")
+                && self.backend.as_deref().is_some_and(|s| !s.is_empty()))
         {
             return Err(WireError::InvalidKnobValue);
         }
-        for s in [&self.model, &self.effort, &self.resume].into_iter().flatten() {
-            if s.contains(['\r', '\n', '\0']) {
+        for s in [&self.model, &self.effort, &self.resume, &self.mode].into_iter().flatten() {
+            if has_ascii_control(s) {
                 return Err(WireError::InvalidKnobValue);
+            }
+        }
+        if let Some(extra) = &self.extra_args
+            && extra.iter().any(|s| has_ascii_control(s))
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        if let Some(attachments) = &self.attachments {
+            if attachments.len() > 16 {
+                return Err(WireError::InvalidKnobValue);
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for att in attachments {
+                if !valid_attachment_slot(&att.slot)
+                    || !seen.insert(att.slot.as_str())
+                    || att.params.len() > 16
+                    || att.params.iter().any(|(k, v)| {
+                        !valid_attachment_slot(k) || v.len() > 512 || has_ascii_control(v)
+                    })
+                {
+                    return Err(WireError::InvalidKnobValue);
+                }
             }
         }
         Ok(())

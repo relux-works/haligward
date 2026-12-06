@@ -543,10 +543,17 @@ fn provider_run_compiles_and_executes_with_secret_free_environment() -> Result {
     assert_eq!(request.pointer("/spec/effort"), Some(&json!("high")));
     assert_eq!(request.get("native_args"), Some(&json!(["--format", "native", "--dry-run", "--help"])));
     assert_eq!(request.get("work_dir"), Some(&json!(workspace)));
-    assert_eq!(
-        request.get("env"),
-        Some(&json!([format!("CODEX_HOME={}", f.state().join("environments/starter/codex_cli").display())]))
+    let req_env = request
+        .get("env")
+        .and_then(Value::as_array)
+        .ok_or_else(|| std::io::Error::other("launch-compile env"))?;
+    let codex_binding = format!(
+        "CODEX_HOME={}",
+        f.state().join("environments/starter/codex_cli").display()
     );
+    assert!(req_env.iter().any(|v| v.as_str() == Some(codex_binding.as_str())));
+    assert!(req_env.iter().any(|v| v.as_str().is_some_and(|s| s.starts_with("PATH="))));
+    assert!(!req_env.iter().any(|v| v.as_str().is_some_and(|s| s.starts_with("AMBIENT_SECRET="))));
     let out = f
         .command()
         .env("AMBIENT_SECRET", "must-not-propagate")

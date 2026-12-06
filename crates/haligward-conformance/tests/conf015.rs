@@ -14,7 +14,7 @@ use haligward_conformance::{
 use haligward_core::{Harness, marker_schema_readable};
 use haligward_shell::{
     gitops::{self, ResolvedGitRef},
-    homes::{self, harness_env_spec},
+    homes::{self, harness_env_spec, harness_launch_env},
     mcp_native::{FORBIDDEN_MCP_ENV_NAMES, McpPolicy, validate_mcp_env_name},
     profiles::ProfileError,
 };
@@ -502,43 +502,40 @@ fn conf015_marker_writer_prefers_v3_or_v7_never_v4() {
     }
 }
 
-// Proves (`HW-PARITY-007`): the built-in launch table names the home selector of each of the four
-// catalog harnesses, forces `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` for antigravity only, and the
-// `HW-PARITY-005` native MCP paths; the selectors are distinct and S4 refuses each of them as an
-// MCP env name, so no MCP server can redirect a managed home. A fifth harness does not parse.
+// Proves (`HW-PARITY-007`, `HW-ATT-005`): the built-in launch table names the home selector of
+// each of the four catalog harnesses, emits `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true` ONLY for
+// antigravity under `file` or `isolated` (NEVER `keychain`), and S4 refuses each home selector
+// and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` as an MCP env name. A fifth harness does not parse.
 #[test]
 fn conf015_harness_env_spec_covers_the_four_catalog_harnesses() -> TestResult {
     let expected = [
         (
             Harness::Antigravity,
             "ANTIGRAVITY_HOME",
-            vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")],
             "config/mcp_config.json",
         ),
         (
             Harness::ClaudeCode,
             "CLAUDE_CONFIG_DIR",
-            vec![],
             ".agent-context/mcp/claude_code.json",
         ),
         (
             Harness::CodexCli,
             "CODEX_HOME",
-            vec![],
             "curator-mcp.config.toml",
         ),
-        (Harness::KimiCode, "KIMI_CODE_HOME", vec![], "mcp.json"),
+        (Harness::KimiCode, "KIMI_CODE_HOME", "mcp.json"),
     ];
     let unbounded = McpPolicy {
         passable_env_names: None,
         ..McpPolicy::default()
     };
     let mut selectors = BTreeSet::new();
-    for (harness, env_var, extra, mcp_path) in expected {
+    for (harness, env_var, mcp_path) in expected {
         let spec = harness_env_spec(harness);
         let id = harness.canonical();
         assert_eq!(spec.env_var, env_var, "{id}");
-        assert_eq!(spec.extra_env.to_vec(), extra, "{id}");
+        assert!(spec.extra_env.is_empty(), "{id}");
         assert_eq!(spec.mcp_path, mcp_path, "{id}");
         assert!(!spec.context_path.is_empty() && !spec.skills_path.is_empty());
         assert!(selectors.insert(spec.env_var), "{env_var} reused");
@@ -546,10 +543,19 @@ fn conf015_harness_env_spec_covers_the_four_catalog_harnesses() -> TestResult {
             validate_mcp_env_name(spec.env_var, &unbounded).is_err(),
             "{env_var} passes S4"
         );
-        for (name, _) in spec.extra_env {
-            assert!(validate_mcp_env_name(name, &unbounded).is_err(), "{name}");
-        }
     }
+    assert_eq!(
+        harness_launch_env(Harness::Antigravity, "file", false),
+        &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]
+    );
+    assert_eq!(
+        harness_launch_env(Harness::Antigravity, "native", true),
+        &[("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "true")]
+    );
+    assert!(harness_launch_env(Harness::Antigravity, "keychain", false).is_empty());
+    assert!(harness_launch_env(Harness::Antigravity, "keychain", true).is_empty());
+    assert!(harness_launch_env(Harness::Antigravity, "native", false).is_empty());
+    assert!(validate_mcp_env_name("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", &unbounded).is_err());
     assert_eq!(selectors.len(), CATALOG.len());
     for alias in ["antigravity", "claude_code", "codex_cli", "kimi_code"] {
         assert!(Harness::parse(alias).is_ok(), "{alias}");

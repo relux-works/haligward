@@ -63,6 +63,9 @@ pub enum KnobAddress {
     Provider {
         role: ProviderRole,
     },
+    Attachment {
+        slot: String,
+    },
     Runtime {
         harness: Harness,
     },
@@ -130,6 +133,14 @@ pub fn parse_knob_path(segments: &[String]) -> Result<KnobAddress> {
         ["providers", role] => Provider {
             role: provider_role(role)?,
         },
+        ["attachments", slot] => {
+            if !crate::providers_wire::valid_attachment_slot(slot) {
+                return Err(WireError::InvalidKnobValue);
+            }
+            Attachment {
+                slot: (*slot).to_owned(),
+            }
+        }
         ["runtimes", h] => Runtime {
             harness: Harness::parse(h)?,
         },
@@ -161,6 +172,7 @@ pub fn render_knob_path(address: &KnobAddress) -> Vec<String> {
         }
         NativeHome { harness } => vec!["native_home".into(), harness.canonical().into()],
         Provider { role } => vec!["providers".into(), provider_name(*role).into()],
+        Attachment { slot } => vec!["attachments".into(), slot.clone()],
         Runtime { harness } => vec!["runtimes".into(), harness.canonical().into()],
         _ => vec![
             match address {
@@ -197,7 +209,7 @@ impl KnobAddress {
             Self::CredentialStoreDefault { .. } => KnobKind::CredentialStoreDefault,
             Self::CredentialStoreProfile { .. } => KnobKind::CredentialStoreProfile,
             Self::NativeHome { .. } => KnobKind::NativeHomeFor,
-            Self::Provider { .. } => KnobKind::ProviderRoleEntry,
+            Self::Provider { .. } | Self::Attachment { .. } => KnobKind::ProviderRoleEntry,
             Self::Runtime { .. } => KnobKind::RuntimeEntry,
             Self::StartupVerification => KnobKind::StartupVerification,
         }
@@ -215,6 +227,7 @@ pub enum KnobValue {
     SourceSigners(Value),
     Overlays(Value),
     Provider(crate::providers_wire::ProviderEntry),
+    Attachment(crate::providers_wire::AttachmentEntry),
     Runtime(Value),
     StartupVerification(u8),
 }
@@ -246,6 +259,12 @@ pub fn parse_knob_value(address: &KnobAddress, value: Value) -> Result<KnobValue
                 serde_json::from_value(value).map_err(|_| invalid)?;
             p.validate()?;
             Ok(KnobValue::Provider(p))
+        }
+        Attachment { .. } => {
+            let a: crate::providers_wire::AttachmentEntry =
+                serde_json::from_value(value).map_err(|_| invalid)?;
+            a.validate()?;
+            Ok(KnobValue::Attachment(a))
         }
         Runtime { .. } => {
             crate::config::validate_runtime(&value)?;
