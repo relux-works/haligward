@@ -1,5 +1,5 @@
 {
-  "board_seq": 1037,
+  "board_seq": 1040,
   "edges": [
     {
       "kind": "supports",
@@ -95,6 +95,11 @@
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-024"
+    },
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-025"
     },
     {
       "kind": "supports",
@@ -250,6 +255,11 @@
       "kind": "supports",
       "source": "SPEC-007",
       "target": "SPEC-024"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-007",
+      "target": "SPEC-025"
     },
     {
       "kind": "supports",
@@ -400,6 +410,11 @@
       "kind": "supports",
       "source": "SPEC-024",
       "target": "CONF-015"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-024",
+      "target": "SPEC-025"
     }
   ],
   "nodes": [
@@ -645,6 +660,18 @@
     },
     {
       "depth": 4,
+      "entity_id": "ent_vxceg4l2o6ijndk6myxgx563pa",
+      "file": "specs/SPEC-025.md",
+      "key": "SPEC-025",
+      "rev_id": "rev_zmi6q5v3t74n4btxmv6jmuaoay",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-025: Abstract Seat Attachments (attachment-provider/v1), Launch Env Policy & One-Command Seat Lifecycle (HW-ATT-001..006)",
+      "type": "spec"
+    },
+    {
+      "depth": 4,
       "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
       "file": "specs/REG-001.md",
       "key": "REG-001",
@@ -830,15 +857,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 35
+      "accepted": 36
     },
     "by_type": {
       "axiom": 1,
       "conformance": 14,
       "registry": 1,
-      "spec": 19
+      "spec": 20
     },
-    "support_edges": 80,
-    "total_nodes": 35
+    "support_edges": 83,
+    "total_nodes": 36
   }
 }
