@@ -56,6 +56,8 @@ pub struct LaunchSpec {
     pub extra_args: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "is_none_or_empty")]
     pub attachments: Option<Vec<SeatAttachment>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interactive_delivery: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -410,6 +412,10 @@ impl LaunchSpec {
         if self.permissions.as_deref().is_some_and(|s| !["", "native", "yolo"].contains(&s))
             || self.backend.as_deref().is_some_and(|s| !["", "native", "tmux"].contains(&s))
             || self.mode.as_deref().is_some_and(|s| !["", "interactive", "headless"].contains(&s))
+            || self
+                .interactive_delivery
+                .as_deref()
+                .is_some_and(|s| !["auto", "wait_only"].contains(&s))
             || (self.mode.as_deref() == Some("headless")
                 && self.backend.as_deref().is_some_and(|s| !s.is_empty()))
         {

@@ -1271,6 +1271,7 @@ impl Cli {
             spec.mode = saved.mode.clone();
             spec.extra_args = saved.extra_args.clone();
             spec.attachments = saved.attachments.clone();
+            spec.interactive_delivery = saved.interactive_delivery.clone();
             if spec.mode.as_deref() == Some("headless") {
                 spec.backend = None;
             } else if saved.backend.is_some() {

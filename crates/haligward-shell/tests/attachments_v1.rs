@@ -62,10 +62,22 @@ fn conf016_launch_spec_attachments_and_mode_validation() -> Result {
     let legacy = br#"{"version":"launch-spec/v1","seat":"lead","environment":"lead","harness":"antigravity","backend":"native"}"#;
     let parsed = LaunchSpec::parse(legacy)?;
     let encoded = serde_json::to_string(&parsed)?;
-    for absent in ["\"attachments\"", "\"mode\"", "\"extra_args\""] {
+    for absent in ["\"attachments\"", "\"mode\"", "\"extra_args\"", "\"interactive_delivery\""] {
         assert!(!encoded.contains(absent), "unexpected {absent} in {encoded}");
     }
-    // 2. Valid mode, extra_args, and abstract attachment slots parse cleanly.
+    // 2. Valid mode, extra_args, interactive_delivery (auto|wait_only), and abstract attachment slots parse cleanly.
+    for delivery in ["auto", "wait_only"] {
+        let with_delivery = json!({
+            "version": "launch-spec/v1",
+            "seat": "lead",
+            "harness": "antigravity",
+            "backend": "native",
+            "interactive_delivery": delivery
+        });
+        let spec = LaunchSpec::parse(&serde_json::to_vec(&with_delivery)?)?;
+        assert_eq!(spec.interactive_delivery.as_deref(), Some(delivery));
+        assert!(serde_json::to_string(&spec)?.contains(&format!("\"interactive_delivery\":\"{delivery}\"")));
+    }
     let rich = br#"{
         "version": "launch-spec/v1",
         "seat": "lead",
@@ -101,6 +113,10 @@ fn conf016_launch_spec_attachments_and_mode_validation() -> Result {
         json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","mode":"headless","backend":"native"}),
         json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","mode":"daemon"}),
         json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","extra_args":["ok","bad\x7f"]}),
+        json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","interactive_delivery":""}),
+        json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","interactive_delivery":"invalid"}),
+        json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","interactive_delivery":" wait_only "}),
+        json!({"version":"launch-spec/v1","seat":"s","harness":"codex_cli","interactive_delivery":"AUTO"}),
     ];
     for bad in bad_specs {
         assert!(LaunchSpec::parse(&serde_json::to_vec(&bad)?).is_err(), "expected refusal for {bad}");
@@ -715,6 +731,7 @@ fn conf017_attachment_resolve_ingress_positive_and_negative_cases() -> Result {
             "environment": "starter",
             "harness": "antigravity",
             "backend": "native",
+            "interactive_delivery": "wait_only",
             "attachments": [
                 {"slot": "comms"},
                 {"slot": "alerts"},
