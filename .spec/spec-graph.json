@@ -1,5 +1,5 @@
 {
-  "board_seq": 1040,
+  "board_seq": 1042,
   "edges": [
     {
       "kind": "supports",
@@ -415,6 +415,11 @@
       "kind": "supports",
       "source": "SPEC-024",
       "target": "SPEC-025"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-025",
+      "target": "CONF-016"
     }
   ],
   "nodes": [
@@ -849,6 +854,18 @@
       "support_state": "supported",
       "title": "CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)",
       "type": "conformance"
+    },
+    {
+      "depth": 5,
+      "entity_id": "ent_pjpfkmqdhyygaw7gqehpa7lz4e",
+      "file": "specs/CONF-016.md",
+      "key": "CONF-016",
+      "rev_id": "rev_kykumtyj6lh7eaqxtvmmiohoju",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)",
+      "type": "conformance"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -857,15 +874,15 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 36
+      "accepted": 37
     },
     "by_type": {
       "axiom": 1,
-      "conformance": 14,
+      "conformance": 15,
       "registry": 1,
       "spec": 20
     },
-    "support_edges": 83,
-    "total_nodes": 36
+    "support_edges": 84,
+    "total_nodes": 37
   }
 }
