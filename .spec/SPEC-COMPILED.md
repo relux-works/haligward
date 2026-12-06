@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1042`
+- **Board Sequence (`board_seq`):** `1046`
 - **Published Nodes:** `37` (`84` support edges)
 
 ## Table of Contents
