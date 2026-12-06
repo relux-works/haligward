@@ -9,7 +9,7 @@ use haligward_wire::{
     agentquery::{self, OutputFormat, Query, Statement},
     ident::{HarnessExt, SourceId, provider_role},
     knob::{KnobAddress, ProfileSel, parse_knob_path, parse_knob_string, parse_knob_value},
-    providers_wire::{AttachmentEntry, ProviderEntry, valid_attachment_slot},
+    providers_wire::{ProviderEntry, valid_attachment_slot},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -175,6 +175,7 @@ const OPS: &[Operation] = &[
             "executable",
             "args",
             "allowed_env_keys",
+            "ingress_args",
             "timeout_seconds",
             "enabled",
         ],
@@ -329,25 +330,30 @@ fn mutation(name: &str, args: &Arguments) -> Result<ConfigOp> {
             if !valid_attachment_slot(slot) {
                 return Err(WireError::InvalidKnobValue.into());
             }
-            let value = if let Some(entry) = args.get("entry") {
+            let (patch, replace) = if let Some(entry) = args.get("entry") {
                 if args
                     .keys()
                     .any(|k| !["slot", "entry", "confirm", "dry_run"].contains(&k.as_str()))
                 {
                     return Err(WireError::DuplicateArgument.into());
                 }
-                entry.clone()
+                (entry.clone(), true)
             } else {
-                Value::Object(
-                    args.iter()
-                        .filter(|(k, _)| !["slot", "confirm", "dry_run"].contains(&k.as_str()))
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect(),
-                )
+                let fields: serde_json::Map<String, Value> = args
+                    .iter()
+                    .filter(|(k, _)| !["slot", "confirm", "dry_run"].contains(&k.as_str()))
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                if fields.is_empty() {
+                    return Err(WireError::InvalidKnobValue.into());
+                }
+                (Value::Object(fields), false)
             };
-            let entry: AttachmentEntry = serde_json::from_value(value)?;
-            entry.validate()?;
-            ConfigOp::SetAttachment(slot.into(), entry)
+            ConfigOp::SetAttachment {
+                slot: slot.into(),
+                patch,
+                replace,
+            }
         }
         "unset_attachment" => {
             let slot = string(args, "slot")?;

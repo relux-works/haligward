@@ -154,6 +154,38 @@ impl SeatStore {
         }
         Ok(self.active_root.join("sessions").join(seat))
     }
+    /// Exact tier session directory holding `sessions/<seat>/launch.json`, falling back to `active_session_dir`.
+    pub fn seat_session_dir(&self, seat: &str) -> Result<PathBuf, ProfileError> {
+        let active = self.active_session_dir(seat)?;
+        for root in &self.read_roots {
+            let dir = root.join("sessions").join(seat);
+            if fs::symlink_metadata(dir.join("launch.json")).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+                return Ok(dir);
+            }
+        }
+        Ok(active)
+    }
+    /// Open an explicit Sanctuary home directory (containing `sessions/<seat>/launch.json`)
+    /// after verifying it is an operator-owned, non-symlink, non-group/world-writable directory.
+    pub fn from_explicit_sanctuary_home(sanctuary_home: &Path) -> Result<Self, ProfileError> {
+        let meta = fs::symlink_metadata(sanctuary_home)?;
+        if meta.file_type().is_symlink() {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        check_owned_dir(&meta)?;
+        let root = fs::canonicalize(sanctuary_home)?;
+        let canon_meta = fs::symlink_metadata(&root)?;
+        if canon_meta.file_type().is_symlink() {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        check_owned_dir(&canon_meta)?;
+        Ok(Self {
+            sanctuary_home: root.clone(),
+            active_root: root.clone(),
+            write_root: root.clone(),
+            read_roots: vec![root],
+        })
+    }
     /// Reads try the current tier, then read-only legacy tiers (including `~/.curator/session-host`).
     /// Intra-tier migration symlinks (e.g. `~/.archon/sanctuary -> ~/.curator/session-host`) are
     /// admitted ONLY when operator-owned and targeting an exact sibling tier root; all other

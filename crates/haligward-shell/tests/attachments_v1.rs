@@ -6,7 +6,10 @@ use haligward_shell::{
     attachments::{AttachmentContext, check_registered_attachments, render_degraded_banner, run_seat_attachments},
     config_store::{ConfigPaths, ConfigStore},
 };
-use haligward_wire::providers_wire::{AttachmentEntry, AttachmentStatus, LaunchSpec, SeatAttachment};
+use haligward_wire::providers_wire::{
+    ATTACHMENTS_RESOLVED_PROTOCOL, AttachmentEntry, AttachmentResponse, AttachmentStatus,
+    LaunchSpec, SeatAttachment,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -103,9 +106,9 @@ fn conf016_launch_spec_attachments_and_mode_validation() -> Result {
         assert!(LaunchSpec::parse(&serde_json::to_vec(&bad)?).is_err(), "expected refusal for {bad}");
     }
     // 4. AttachmentEntry config validation: relative executable and out-of-range timeout refuse.
-    let bad_rel = AttachmentEntry { executable: "relative-bin".into(), args: None, allowed_env_keys: vec![], timeout_seconds: None, enabled: None };
+    let bad_rel = AttachmentEntry { executable: "relative-bin".into(), args: None, allowed_env_keys: vec![], ingress_args: None, timeout_seconds: None, enabled: None };
     assert!(bad_rel.validate().is_err());
-    let bad_timeout = AttachmentEntry { executable: "/usr/bin/true".into(), args: None, allowed_env_keys: vec![], timeout_seconds: Some(16), enabled: None };
+    let bad_timeout = AttachmentEntry { executable: "/usr/bin/true".into(), args: None, allowed_env_keys: vec![], ingress_args: None, timeout_seconds: Some(16), enabled: None };
     assert!(bad_timeout.validate().is_err());
     Ok(())
 }
@@ -285,9 +288,14 @@ fn conf016_attachment_runner_dual_env_gate_and_synthesized_errors() -> Result {
     Ok(())
 }
 
-/// Materializes a minimal valid managed home for `profile` (`antigravity` + `codex_cli`) so
-/// `haligward env resolve`, `run`, `up`, and `doctor --live` run end-to-end without mocks.
-fn seed_profile_home(home: &Path, profile: &str) -> Result {
+/// Materializes a minimal valid managed home for `profile` (`antigravity` + `codex_cli`) with
+/// explicit root context and skills so `env resolve`, `run`, `up`, `seat sync-config`, and `doctor --live` run clean.
+fn seed_profile_home_with(
+    home: &Path,
+    profile: &str,
+    context: &[u8],
+    skills: &BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+) -> Result {
     let lock = haligward_wire::context::ContextLock::parse(&serde_json::to_vec(&json!({
         "schema_version": 6,
         "hash_version": 2,
@@ -310,12 +318,15 @@ fn seed_profile_home(home: &Path, profile: &str) -> Result {
         &home.join(".haligward/environments").join(profile),
         profile,
         &lock,
-        b"# Starter context\n",
-        &BTreeMap::new(),
+        context,
+        skills,
         haligward_core::HARNESS_ALL_MASK,
         &BTreeMap::new(),
     )?;
     Ok(())
+}
+fn seed_profile_home(home: &Path, profile: &str) -> Result {
+    seed_profile_home_with(home, profile, b"# Starter context\n", &BTreeMap::new())
 }
 
 #[test]
@@ -385,9 +396,9 @@ fn conf016_cli_attachment_run_up_and_doctor_live() -> Result {
         }))?,
     )?;
     // 1. Register attachments via CLI: set, list, check.
-    let out = run_hw(&home, &["attachment", "set", "comms", "--executable", ok_att.to_str().ok_or("utf8")?, "--allow-env", "[\"MOCK_SOCK\"]", "--timeout-seconds", "3"])?;
+    let out = run_hw(&home, &["attachment", "set", "comms", "--executable", ok_att.to_str().ok_or("utf8")?, "--allow-env", "[\"MOCK_SOCK\"]", "--timeout-seconds", "10"])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let out = run_hw(&home, &["attachment", "set", "board", "--executable", unavail_att.to_str().ok_or("utf8")?, "--allow-env", "[]"])?;
+    let out = run_hw(&home, &["attachment", "set", "board", "--executable", unavail_att.to_str().ok_or("utf8")?, "--allow-env", "[]", "--timeout-seconds", "10"])?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let list = parse_json(&run_hw(&home, &["attachment", "list"])?.stdout)?;
     assert!(list.get("comms").is_some() && list.get("board").is_some());
@@ -535,5 +546,409 @@ fn conf016_non_mock_real_pantheon_launch_compile_smoke() -> Result {
     assert_eq!(val.get("protocol"), Some(&json!("runtime-provider/v1")));
     assert!(matches!(val.get("system").and_then(Value::as_str), Some("codex" | "codex_cli")));
     assert!(val.get("binary").and_then(Value::as_str).is_some_and(|b| b.ends_with("/codex")));
+    Ok(())
+}
+
+/// Runs `haligward` without forcing `--format json` or `--home` before the subcommand so
+/// trailing `--json` and trailing `--home` behavior can be tested directly.
+fn run_hw_raw(home_env: &Path, args: &[&str]) -> Result<Output> {
+    let mut cmd = Command::new(haligward()?);
+    for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+        for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG", "RUNTIME_PROVIDER", "SESSION_HOST"] {
+            cmd.env_remove(format!("{prefix}_{suffix}"));
+        }
+    }
+    Ok(cmd.env("HOME", home_env).args(args).output()?)
+}
+
+#[test]
+fn conf017_ingress_args_validation_and_partial_cli_set() -> Result {
+    // 1. AttachmentEntry.ingress_args bounds: <=16 items, each <=256 bytes, zero NUL/control bytes.
+    let ok_entry = AttachmentEntry {
+        executable: "/usr/bin/true".into(),
+        args: None,
+        allowed_env_keys: vec!["MOCK_SOCK".into()],
+        ingress_args: Some((0..16).map(|_| "x".repeat(256)).collect()),
+        timeout_seconds: Some(2),
+        enabled: Some(true),
+    };
+    ok_entry.validate()?;
+    for bad_ingress in [
+        (0..17).map(|i| format!("a{i}")).collect::<Vec<_>>(),
+        vec!["x".repeat(257)],
+        vec!["ok".into(), "bad\0arg".into()],
+        vec!["bad\narg".into()],
+        vec!["bad\x1farg".into()],
+        vec!["bad\x7farg".into()],
+    ] {
+        let mut entry = ok_entry.clone();
+        entry.ingress_args = Some(bad_ingress);
+        assert!(entry.validate().is_err());
+    }
+    // 2. AttachmentResponse: ingress defaults false, accepts true, refuses unknown fields.
+    let omitted: AttachmentResponse = serde_json::from_str(
+        r#"{"protocol":"attachment-provider/v1","provider":"mock","status":"ok"}"#,
+    )?;
+    assert!(!omitted.ingress);
+    let opted_in: AttachmentResponse = serde_json::from_str(
+        r#"{"protocol":"attachment-provider/v1","provider":"mock","status":"ok","ingress":true}"#,
+    )?;
+    assert!(opted_in.ingress);
+    assert!(serde_json::from_str::<AttachmentResponse>(
+        r#"{"protocol":"attachment-provider/v1","provider":"mock","status":"ok","ingress":true,"executable":"/bin/sh"}"#
+    ).is_err());
+    assert!(serde_json::from_str::<AttachmentResponse>(
+        r#"{"protocol":"attachment-provider/v1","provider":"mock","status":"ok","ingress":true,"args":["-c","id"]}"#
+    ).is_err());
+
+    // 3. CLI partial update (`attachment set <slot> --ingress-args ...`) preserves existing fields,
+    //    surfaces in `attachment list` & `attachment get`, and `[]` clears `ingress_args`.
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let home = temp.path();
+    fs::create_dir_all(home.join(".haligward"))?;
+    fs::write(
+        home.join(".haligward/config.json"),
+        serde_json::to_vec(&json!({"schema_version": 12, "skills_root": home.join("skills"), "projects": {}}))?,
+    )?;
+    let set1 = run_hw(
+        home,
+        &[
+            "attachment", "set", "comms",
+            "--executable", "/usr/bin/true",
+            "--args", "[\"attach-provider\"]",
+            "--allow-env", "[\"MOCK_SOCK\"]",
+            "--timeout-seconds", "5",
+        ],
+    )?;
+    assert!(set1.status.success(), "{}", String::from_utf8_lossy(&set1.stderr));
+    let set2 = run_hw(
+        home,
+        &["attachment", "set", "comms", "--ingress-args", "[\"attach-watch\",\"--poll\",\"2\"]"],
+    )?;
+    assert!(set2.status.success(), "{}", String::from_utf8_lossy(&set2.stderr));
+    let list = parse_json(&run_hw(home, &["attachment", "list"])?.stdout)?;
+    assert_eq!(list.pointer("/comms/executable"), Some(&json!("/usr/bin/true")));
+    assert_eq!(list.pointer("/comms/args"), Some(&json!(["attach-provider"])));
+    assert_eq!(list.pointer("/comms/allowed_env_keys"), Some(&json!(["MOCK_SOCK"])));
+    assert_eq!(list.pointer("/comms/ingress_args"), Some(&json!(["attach-watch", "--poll", "2"])));
+    assert_eq!(list.pointer("/comms/timeout_seconds"), Some(&json!(5)));
+    let got = parse_json(&run_hw(home, &["attachment", "get", "comms"])?.stdout)?;
+    assert_eq!(got.get("observation"), Some(&json!("present")));
+    assert_eq!(got.pointer("/value/ingress_args"), Some(&json!(["attach-watch", "--poll", "2"])));
+    let absent = parse_json(&run_hw(home, &["attachment", "get", "missing_slot"])?.stdout)?;
+    assert_eq!(absent.get("observation"), Some(&json!("absent")));
+    // Clearing ingress_args via `[]` stores an explicit empty array (overriding any system default) while preserving executable & allow-env.
+    let clear = run_hw(home, &["attachment", "set", "comms", "--ingress-args", "[]"])?;
+    assert!(clear.status.success(), "{}", String::from_utf8_lossy(&clear.stderr));
+    let after = parse_json(&run_hw(home, &["attachment", "get", "comms"])?.stdout)?;
+    assert_eq!(after.pointer("/value/ingress_args"), Some(&json!([])));
+    assert_eq!(after.pointer("/value/executable"), Some(&json!("/usr/bin/true")));
+    // Invalid ingress_args on CLI fails closed.
+    assert!(!run_hw(home, &["attachment", "set", "comms", "--ingress-args", "[\"bad\\narg\"]"])?.status.success());
+    Ok(())
+}
+
+#[test]
+fn conf017_attachment_resolve_ingress_positive_and_negative_cases() -> Result {
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let root = temp.path();
+    let home = root.join("home");
+    fs::create_dir_all(home.join(".haligward"))?;
+
+    let ok_ingress = write_exec(
+        &root.join("p-ok-ingress.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-comms\",\"status\":\"ok\",\"env\":{\"MOCK_COMMS_SOCK\":\"/tmp/comms-secret-sock\"},\"warnings\":[],\"error\":null,\"ingress\":true}\\n'\n",
+    )?;
+    let deg_ingress = write_exec(
+        &root.join("p-deg-ingress.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-alerts\",\"status\":\"degraded\",\"env\":{\"MOCK_ALERTS_SOCK\":\"/tmp/alerts-secret-sock\"},\"warnings\":[{\"code\":\"syncing\",\"message\":\"catchup in progress\",\"hint\":\"wait\"}],\"error\":null,\"ingress\":true}\\n'\n",
+    )?;
+    let opt_out = write_exec(
+        &root.join("p-opt-out.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-optout\",\"status\":\"ok\",\"env\":{\"MOCK_OPTOUT\":\"1\"},\"warnings\":[],\"error\":null,\"ingress\":false}\\n'\n",
+    )?;
+    let unavail_ingress = write_exec(
+        &root.join("p-unavail-ingress.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-down\",\"status\":\"unavailable\",\"env\":{},\"warnings\":[],\"error\":{\"code\":\"offline\",\"message\":\"daemon offline\"},\"ingress\":true}\\n'\n",
+    )?;
+    let bad_env = write_exec(
+        &root.join("p-bad-env.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-badenv\",\"status\":\"ok\",\"env\":{\"UNLISTED_KEY\":\"x\",\"MOCK_OK\":\"1\"},\"warnings\":[],\"error\":null,\"ingress\":true}\\n'\n",
+    )?;
+    let s4_env = write_exec(
+        &root.join("p-s4-env.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-s4\",\"status\":\"ok\",\"env\":{\"LD_PRELOAD\":\"/evil.so\"},\"warnings\":[],\"error\":null,\"ingress\":true}\\n'\n",
+    )?;
+    let inject_exec = write_exec(
+        &root.join("p-inject.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-inject\",\"status\":\"ok\",\"env\":{},\"warnings\":[],\"error\":null,\"ingress\":true,\"executable\":\"/bin/sh\",\"args\":[\"-c\",\"id\"]}\\n'\n",
+    )?;
+
+    fs::write(
+        home.join(".haligward/config.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 12,
+            "skills_root": root.join("skills"),
+            "projects": {},
+            "attachments": {
+                "comms": {"executable": ok_ingress, "allowed_env_keys": ["MOCK_COMMS_SOCK"], "ingress_args": ["attach-watch", "--mode", "push"], "timeout_seconds": 10},
+                "alerts": {"executable": deg_ingress, "allowed_env_keys": ["MOCK_ALERTS_SOCK"], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "no_host_ingress": {"executable": ok_ingress, "allowed_env_keys": ["MOCK_COMMS_SOCK"], "timeout_seconds": 10},
+                "opt_out": {"executable": opt_out, "allowed_env_keys": ["MOCK_OPTOUT"], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "unavail_slot": {"executable": unavail_ingress, "allowed_env_keys": [], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "bad_env_slot": {"executable": bad_env, "allowed_env_keys": ["MOCK_OK"], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "s4_env_slot": {"executable": s4_env, "allowed_env_keys": ["LD_PRELOAD"], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "inject_slot": {"executable": inject_exec, "allowed_env_keys": [], "ingress_args": ["watch"], "timeout_seconds": 10},
+                "disabled_slot": {"executable": ok_ingress, "allowed_env_keys": ["MOCK_COMMS_SOCK"], "ingress_args": ["watch"], "enabled": false, "timeout_seconds": 10}
+            }
+        }))?,
+    )?;
+
+    // Seat `alpha`: full positive + negative cases.
+    let alpha_dir = home.join(".haligward/sanctuary/sessions/alpha");
+    fs::create_dir_all(&alpha_dir)?;
+    fs::write(
+        alpha_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "alpha",
+            "environment": "starter",
+            "harness": "antigravity",
+            "backend": "native",
+            "attachments": [
+                {"slot": "comms"},
+                {"slot": "alerts"},
+                {"slot": "no_host_ingress"},
+                {"slot": "opt_out"},
+                {"slot": "unavail_slot"},
+                {"slot": "bad_env_slot"},
+                {"slot": "s4_env_slot"},
+                {"slot": "inject_slot"},
+                {"slot": "disabled_slot"}
+            ]
+        }))?,
+    )?;
+
+    // 1. Trailing `--json` forces pure JSON stdout even while `[WARN]` banners go to stderr!
+    let out = run_hw_raw(&home, &["attachment", "resolve", "--seat", "alpha", "--json"])?;
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("[WARN]"));
+    let val = parse_json(&out.stdout)?;
+    assert_eq!(val.get("protocol"), Some(&json!(ATTACHMENTS_RESOLVED_PROTOCOL)));
+    assert_eq!(val.get("seat"), Some(&json!("alpha")));
+    assert_eq!(val.pointer("/startup_attachments/overall_status"), Some(&json!("unavailable")));
+    let ingress = val.get("ingress").and_then(Value::as_array).ok_or("ingress array")?;
+    assert_eq!(ingress.len(), 2, "expected only comms + alerts ingress: {val}");
+    // Verify host-config executable/args and strict per-slot env isolation (no cross-slot leak).
+    assert_eq!(ingress[0], json!({
+        "slot": "comms",
+        "provider": "mock-comms",
+        "executable": ok_ingress,
+        "args": ["attach-watch", "--mode", "push"],
+        "env": {"MOCK_COMMS_SOCK": "/tmp/comms-secret-sock"}
+    }));
+    assert_eq!(ingress[1], json!({
+        "slot": "alerts",
+        "provider": "mock-alerts",
+        "executable": deg_ingress,
+        "args": ["watch"],
+        "env": {"MOCK_ALERTS_SOCK": "/tmp/alerts-secret-sock"}
+    }));
+    // Verify 0600 key-only startup.log (never raw env values).
+    let log_path = alpha_dir.join("startup.log");
+    assert_eq!(fs::metadata(&log_path)?.permissions().mode() & 0o777, 0o600);
+    let raw_log = fs::read_to_string(&log_path)?;
+    assert!(raw_log.contains("MOCK_COMMS_SOCK") && raw_log.contains("MOCK_ALERTS_SOCK"));
+    assert!(!raw_log.contains("/tmp/comms-secret-sock") && !raw_log.contains("/tmp/alerts-secret-sock"));
+
+    // 2. Trailing `--home` accepts BOTH explicit Sanctuary home (containing `sessions/`) AND operator home.
+    let custom_sanc = root.join("custom-sanctuary");
+    let custom_seat_dir = custom_sanc.join("sessions/custom");
+    fs::create_dir_all(&custom_seat_dir)?;
+    fs::write(
+        custom_seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "custom",
+            "harness": "antigravity",
+            "backend": "native",
+            "attachments": [{"slot": "comms"}]
+        }))?,
+    )?;
+    let custom_out = run_hw_raw(
+        &home,
+        &["attachment", "resolve", "--seat", "custom", "--home", custom_sanc.to_str().ok_or("utf8")?, "--json"],
+    )?;
+    assert!(custom_out.status.success(), "stderr={}", String::from_utf8_lossy(&custom_out.stderr));
+    let custom_val = parse_json(&custom_out.stdout)?;
+    assert_eq!(custom_val.get("ingress").and_then(Value::as_array).map(Vec::len), Some(1));
+    assert!(custom_seat_dir.join("startup.log").is_file());
+    // Symlink `--home` refuses fail-closed.
+    let link_home = root.join("link-sanctuary");
+    std::os::unix::fs::symlink(&custom_sanc, &link_home)?;
+    assert!(!run_hw_raw(&home, &["attachment", "resolve", "--seat", "custom", "--home", link_home.to_str().ok_or("utf8")?, "--json"])?.status.success());
+
+    // 3. Seats with absent or empty `attachments` exit 0 with empty arrays and do NOT write startup.log.
+    for (seat, body) in [
+        ("empty_absent", json!({"version":"launch-spec/v1","seat":"empty_absent","harness":"codex_cli","backend":"native"})),
+        ("empty_list", json!({"version":"launch-spec/v1","seat":"empty_list","harness":"codex_cli","backend":"native","attachments":[]})),
+    ] {
+        let dir = home.join(".haligward/sanctuary/sessions").join(seat);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("launch.json"), serde_json::to_vec(&body)?)?;
+        let res = run_hw_raw(&home, &["attachment", "resolve", "--seat", seat, "--json"])?;
+        assert!(res.status.success(), "{seat}: {}", String::from_utf8_lossy(&res.stderr));
+        let j = parse_json(&res.stdout)?;
+        assert_eq!(j.get("protocol"), Some(&json!(ATTACHMENTS_RESOLVED_PROTOCOL)));
+        assert_eq!(j.pointer("/startup_attachments/overall_status"), Some(&json!("ok")));
+        assert_eq!(j.pointer("/startup_attachments/attachments"), Some(&json!([])));
+        assert_eq!(j.get("ingress"), Some(&json!([])));
+        assert!(!dir.join("startup.log").exists(), "{seat} must not write startup.log");
+    }
+
+    // 4. `--dry-run` sends `op: "check"`, emits zero ingress, and does NOT write startup.log;
+    //    live `required: true` + unavailable writes startup.log BEFORE failing closed!
+    let dry_ok = run_hw_raw(&home, &["attachment", "resolve", "--seat", "custom", "--home", custom_sanc.to_str().ok_or("utf8")?, "--dry-run", "--json"])?;
+    assert!(dry_ok.status.success(), "stderr={}", String::from_utf8_lossy(&dry_ok.stderr));
+    assert_eq!(parse_json(&dry_ok.stdout)?.get("ingress"), Some(&json!([])));
+    let req_dir = home.join(".haligward/sanctuary/sessions/strict_resolve");
+    fs::create_dir_all(&req_dir)?;
+    fs::write(
+        req_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "strict_resolve",
+            "harness": "antigravity",
+            "backend": "native",
+            "attachments": [{"slot": "unavail_slot", "required": true}]
+        }))?,
+    )?;
+    let dry_fail = run_hw_raw(&home, &["attachment", "resolve", "--seat", "strict_resolve", "--dry-run", "--json"])?;
+    assert!(!dry_fail.status.success());
+    assert!(!req_dir.join("startup.log").exists(), "--dry-run must not write startup.log");
+    let live_fail = run_hw_raw(&home, &["attachment", "resolve", "--seat", "strict_resolve", "--json"])?;
+    assert!(!live_fail.status.success());
+    assert!(req_dir.join("startup.log").is_file(), "startup.log must be written BEFORE required abort");
+    assert_eq!(fs::metadata(req_dir.join("startup.log"))?.permissions().mode() & 0o777, 0o600);
+    Ok(())
+}
+
+fn assert_zero_symlinks(dir: &Path) -> Result {
+    let meta = fs::symlink_metadata(dir)?;
+    assert!(!meta.file_type().is_symlink(), "symlink found at {}", dir.display());
+    if meta.is_dir() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            assert!(!entry.file_type()?.is_symlink(), "symlink found at {}", path.display());
+            if entry.file_type()?.is_dir() {
+                assert_zero_symlinks(&path)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn conf017_antigravity_seat_zero_symlink_sync_and_preservation() -> Result {
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let root = temp.path();
+    let home = root.join("home");
+    fs::create_dir_all(home.join(".haligward"))?;
+    let skills_v1 = BTreeMap::from([(
+        "s1".to_owned(),
+        BTreeMap::from([("SKILL.md".to_owned(), b"# Skill 1\n".to_vec())]),
+    )]);
+    seed_profile_home_with(&home, "role-a", b"# Role A v1\n", &skills_v1)?;
+    seed_profile_home(&home, "solo")?;
+
+    // Seed native bin & builtin (zero symlinks) to verify one-time copy into seat antigravity-cli.
+    let native_cli = home.join(".gemini/antigravity-cli");
+    fs::create_dir_all(native_cli.join("bin"))?;
+    fs::create_dir_all(native_cli.join("builtin/skills"))?;
+    write_exec(&native_cli.join("bin/helper"), "#!/bin/sh\necho ok\n")?;
+    fs::write(native_cli.join("builtin/skills/built.txt"), "builtin-v1")?;
+
+    // Seed live antigravity-cli in `solo` to verify seat==profile preserves live state!
+    let solo_cli = home.join(".haligward/environments/solo/antigravity/antigravity-cli");
+    fs::create_dir_all(&solo_cli)?;
+    fs::write(solo_cli.join("history.jsonl"), "{\"live\":true}\n")?;
+
+    // Configure haligward with fake runtime provider that echoes request.home.
+    let fake_runtime = write_exec(
+        &root.join("rt.py"),
+        "#!/usr/bin/env python3\nimport json, sys\nreq = json.load(sys.stdin)\nprint(json.dumps({'protocol':'runtime-provider/v1','provider':'mock','system':req['spec']['harness'],'binary':'/usr/bin/true','argv':['--home-seen', req.get('home') or ''],'env':req.get('env') or [],'env_overlay':{},'home':req.get('home'),'tool_release':'1.5.25','permission_mode':'native'}))\n",
+    )?;
+    fs::write(
+        home.join(".haligward/config.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 12,
+            "skills_root": root.join("skills"),
+            "projects": {},
+            "environments": {"current_profile": "role-a", "credential_store": {"*": {"antigravity": "keychain"}}},
+            "runtimes": {"antigravity": {"enabled": true}},
+            "providers": {"runtime_provider": {"executable": fake_runtime}}
+        }))?,
+    )?;
+
+    // 1. `haligward run antigravity --profile role-a --seat worker-1` creates zero-symlink seat dir,
+    //    syncs config/, seeds bin & builtin once, and hands seat dir as request.home + ANTIGRAVITY_HOME!
+    let run_out = run_hw(&home, &["run", "antigravity", "--profile", "role-a", "--seat", "worker-1", "--no-save"])?;
+    assert!(run_out.status.success(), "stderr={}", String::from_utf8_lossy(&run_out.stderr));
+    let seat_home = home.join(".haligward/sanctuary/sessions/worker-1/antigravity");
+    assert!(seat_home.join("config/AGENTS.md").is_file());
+    assert_eq!(fs::read_to_string(seat_home.join("config/AGENTS.md"))?, "# Role A v1\n");
+    assert_eq!(fs::read_to_string(seat_home.join("config/skills/s1/SKILL.md"))?, "# Skill 1\n");
+    assert!(seat_home.join("antigravity-cli/bin/helper").is_file());
+    assert!(seat_home.join("antigravity-cli/builtin/skills/built.txt").is_file());
+    assert!(!seat_home.join("antigravity-cli/antigravity-oauth-token").exists());
+    assert_zero_symlinks(&seat_home)?;
+
+    // Verify dry-run with seat != profile reports the dedicated seat home without mutating disk.
+    let dry = run_hw(&home, &["--dry-run", "run", "antigravity", "--profile", "role-a", "--seat", "worker-2", "--no-save"])?;
+    assert!(dry.status.success(), "stderr={}", String::from_utf8_lossy(&dry.stderr));
+    let dry_val = parse_json(&dry.stdout)?;
+    assert_eq!(
+        dry_val.get("home").and_then(Value::as_str),
+        Some(home.join(".haligward/sanctuary/sessions/worker-2/antigravity").to_str().ok_or("utf8")?)
+    );
+    assert!(!home.join(".haligward/sanctuary/sessions/worker-2/antigravity").exists());
+
+    // 2. `haligward seat sync-config` propagates updated config, removes stale files, preserves
+    //    seat-local `.migrated`/runtime state, and does NOT overwrite already-seeded bin/builtin!
+    fs::write(seat_home.join("config/.migrated"), "1")?;
+    fs::write(seat_home.join("antigravity-cli/builtin/skills/built.txt"), "seat-owned-v2")?;
+    fs::remove_dir_all(home.join(".haligward/environments/role-a/antigravity/config/skills/s1"))?;
+    let skills_v2 = BTreeMap::from([(
+        "s2".to_owned(),
+        BTreeMap::from([("SKILL.md".to_owned(), b"# Skill 2\n".to_vec())]),
+    )]);
+    seed_profile_home_with(&home, "role-a", b"# Role A v2\n", &skills_v2)?;
+    let sync = run_hw_raw(&home, &["seat", "sync-config", "--seat", "worker-1", "--profile", "role-a", "--json"])?;
+    assert!(sync.status.success(), "stderr={}", String::from_utf8_lossy(&sync.stderr));
+    let sync_val = parse_json(&sync.stdout)?;
+    assert_eq!(sync_val.get("ok"), Some(&json!(true)));
+    assert_eq!(sync_val.get("synced_files"), Some(&json!(2)));
+    assert_eq!(sync_val.get("removed_files"), Some(&json!(1)));
+    assert_eq!(sync_val.get("seeded_dirs"), Some(&json!([])));
+    assert_eq!(fs::read_to_string(seat_home.join("config/AGENTS.md"))?, "# Role A v2\n");
+    assert!(!seat_home.join("config/skills/s1").exists(), "stale skill must be removed");
+    assert_eq!(fs::read_to_string(seat_home.join("config/skills/s2/SKILL.md"))?, "# Skill 2\n");
+    assert!(seat_home.join("config/.migrated").is_file(), "seat runtime marker must survive");
+    assert_eq!(fs::read_to_string(seat_home.join("antigravity-cli/builtin/skills/built.txt"))?, "seat-owned-v2");
+    assert_zero_symlinks(&seat_home)?;
+
+    // 3. `seat == profile` with live `environments/solo/antigravity/antigravity-cli` preserves live home!
+    let solo_dry = run_hw(&home, &["--dry-run", "run", "antigravity", "--profile", "solo", "--seat", "solo", "--no-save"])?;
+    assert!(solo_dry.status.success(), "stderr={}", String::from_utf8_lossy(&solo_dry.stderr));
+    let solo_val = parse_json(&solo_dry.stdout)?;
+    assert_eq!(
+        solo_val.get("home").and_then(Value::as_str),
+        Some(home.join(".haligward/environments/solo/antigravity").to_str().ok_or("utf8")?)
+    );
+    let solo_sync = run_hw_raw(&home, &["seat", "sync-config", "--seat", "solo", "--profile", "solo", "--json"])?;
+    assert!(solo_sync.status.success());
+    assert_eq!(parse_json(&solo_sync.stdout)?.get("preserved_role_home"), Some(&json!(true)));
+    assert_eq!(fs::read_to_string(solo_cli.join("history.jsonl"))?, "{\"live\":true}\n");
     Ok(())
 }

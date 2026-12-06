@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub const RUNTIME_PROVIDER_PROTOCOL: &str = "runtime-provider/v1";
 pub const SKILL_RUNTIME_PROTOCOL: &str = "skill-runtime/v1";
 pub const ATTACHMENT_PROVIDER_PROTOCOL: &str = "attachment-provider/v1";
+pub const ATTACHMENTS_RESOLVED_PROTOCOL: &str = "haligward-attachments-resolved/v1";
 pub const MAX_ATTACHMENT_RESPONSE_BYTES: u64 = 64 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -230,9 +231,20 @@ pub struct AttachmentEntry {
     #[serde(default)]
     pub allowed_env_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingress_args: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachmentIngressSpec {
+    pub slot: String,
+    pub provider: String,
+    pub executable: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -282,6 +294,8 @@ pub struct AttachmentResponse {
     pub warnings: Vec<AttachmentDiagnostic>,
     #[serde(default)]
     pub error: Option<AttachmentDiagnostic>,
+    #[serde(default)]
+    pub ingress: bool,
 }
 pub fn valid_attachment_slot(s: &str) -> bool {
     !s.is_empty()
@@ -299,6 +313,9 @@ impl AttachmentEntry {
     }
     pub fn effective_timeout_seconds(&self) -> i64 {
         self.timeout_seconds.unwrap_or(2)
+    }
+    pub fn ingress_args_slice(&self) -> &[String] {
+        self.ingress_args.as_deref().unwrap_or(&[])
     }
     pub fn validate(&self) -> Result<()> {
         let e = &self.executable;
@@ -326,6 +343,14 @@ impl AttachmentEntry {
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
                 != self.allowed_env_keys.len()
+        {
+            return Err(WireError::InvalidKnobValue);
+        }
+        let ingress = self.ingress_args_slice();
+        if ingress.len() > 16
+            || ingress
+                .iter()
+                .any(|a| a.len() > 256 || has_ascii_control(a))
         {
             return Err(WireError::InvalidKnobValue);
         }

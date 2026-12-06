@@ -167,7 +167,11 @@ pub enum ConfigOp {
     UnsetRuntime(Harness),
     SetProvider(ProviderRole, ProviderEntry),
     UnsetProvider(ProviderRole),
-    SetAttachment(String, AttachmentEntry),
+    SetAttachment {
+        slot: String,
+        patch: Value,
+        replace: bool,
+    },
     UnsetAttachment(String),
     SetTop(String, Value),
     UnsetTop(String),
@@ -639,7 +643,9 @@ fn requires_confirmation(loaded: &LoadedConfig, op: &ConfigOp) -> Result<bool> {
             v.clone(),
         ),
         ConfigOp::SetProvider(_, entry) => return Ok(entry.enabled == Some(false)),
-        ConfigOp::SetAttachment(_, entry) => return Ok(entry.enabled == Some(false)),
+        ConfigOp::SetAttachment { patch, .. } => {
+            return Ok(patch.get("enabled").and_then(Value::as_bool) == Some(false));
+        }
         _ => return Ok(false),
     };
     Ok(match address {
@@ -778,14 +784,31 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
             Some(serde_json::to_value(entry)?),
         ),
         ConfigOp::UnsetProvider(role) => (KnobAddress::Provider { role }, None),
-        ConfigOp::SetAttachment(slot, entry) => {
+        ConfigOp::SetAttachment {
+            slot,
+            patch,
+            replace,
+        } => {
             if !valid_attachment_slot(&slot) {
                 return Err(WireError::InvalidKnobValue.into());
             }
-            (
-                KnobAddress::Attachment { slot },
-                Some(serde_json::to_value(entry)?),
-            )
+            let address = KnobAddress::Attachment { slot };
+            let merged_obj = if replace {
+                patch
+            } else {
+                let mut base = at(&raw, &address_path(&address))
+                    .or_else(|| at(loaded.effective.raw(), &address_path(&address)))
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let patch_obj = patch.as_object().ok_or(WireError::InvalidKnobValue)?;
+                for (k, v) in patch_obj {
+                    put(&mut base, &segments(&[k]), Some(v.clone()))?;
+                }
+                base
+            };
+            let entry: AttachmentEntry = serde_json::from_value(merged_obj)?;
+            entry.validate()?;
+            (address, Some(serde_json::to_value(entry)?))
         }
         ConfigOp::UnsetAttachment(slot) => {
             if !valid_attachment_slot(&slot) {

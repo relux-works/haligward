@@ -4,11 +4,11 @@ use haligward_core::{CoreError, Harness, ProviderRole, harness_bit, harness_effe
 use haligward_shell::{
     Result, ShellError,
     agentapi::{AgentApi, ApiOptions, error_value},
-    attachments::{AttachmentContext, append_startup_log, check_registered_attachments, remove_owned_seat_file, render_degraded_banner, run_seat_attachments},
+    attachments::{AttachmentContext, append_startup_log, check_registered_attachments, empty_snapshot, remove_owned_seat_file, render_degraded_banner, run_seat_attachments},
     config_store::{ConfigPaths, ConfigStore},
     fs_safe::{Observation, atomic_write_file, read_state_observation},
     gitops::RANGE_PREFIX,
-    homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, harness_launch_env, inspect_managed_homes, pre_trust_workspace_with_policy},
+    homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, harness_launch_env, inspect_managed_homes, pre_trust_workspace_with_policy, seat_antigravity_home, sync_antigravity_seat_home},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
     mcp_native::McpBatchReport,
     profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, credential_stores, isolations, skill_declaration},
@@ -21,7 +21,7 @@ use haligward_wire::{
     ident::{HarnessExt, ProfileId, SourceId, provider_role},
     json_ccj,
     knob::{KnobAddress, parse_knob_string},
-    providers_wire::{AttachmentStatus, LaunchSpec, valid_env_key},
+    providers_wire::{ATTACHMENTS_RESOLVED_PROTOCOL, AttachmentStatus, LaunchSpec, valid_attachment_slot, valid_env_key},
     skill::SkillInstallMode,
 };
 use serde_json::{Value, json};
@@ -46,7 +46,8 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   env config get|show|set|unset [KNOB] [VALUE]\n\
   runtime guide|list|set|enable|disable|unset [HARNESS] [--binary PATH] [--enabled BOOL] [--credential-store STORE] [--notes TEXT]\n\
   provider list|set|unset|check [ROLE] [--executable PATH] [--args JSON] [--env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
-  attachment list|set|unset|check [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--timeout-seconds N] [--enabled BOOL]\n\
+  attachment list|get|set|unset|check|resolve [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--ingress-args JSON] [--timeout-seconds N] [--enabled BOOL]\n\
+  seat sync-config [--seat NAME | NAME] [--profile ROLE] [--home DIR] [--dry-run] [--json]\n\
   run HARNESS [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n\
   up [SEAT|--all] [--fresh] [--restart] [--attach] | doctor [--harness ID] [--strict] [--live] | skill check PATH\n\
   skill exec --skill NAME --command CMD [--profile NAME] [--project-root DIR] [--cwd DIR] [--timeout N] [--max-output N] [--env K=V]... [-- ARGS]\n\
@@ -117,8 +118,14 @@ Options:\n\
             "Usage: haligward runtime <guide|list|set|enable|disable|unset> [HARNESS] [OPTIONS]"
         }
         ("provider", _) => "Usage: haligward provider <list|set|unset|check> [ROLE] [OPTIONS]",
+        ("attachment", Some("resolve")) => {
+            "Usage: haligward attachment resolve [--seat <SEAT> | <SEAT>] [--home DIR] [--dry-run] [--json]\nEvaluate saved seat attachments via host providers, append 0600 key-only startup.log, and emit haligward-attachments-resolved/v1 JSON (startup_attachments + host-approved ingress[])."
+        }
         ("attachment", _) => {
-            "Usage: haligward attachment <list|set|unset|check> [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--timeout-seconds N] [--enabled BOOL]\nManage host-bound abstract seat attachment providers (`attachment-provider/v1`)."
+            "Usage: haligward attachment <list|get|set|unset|check|resolve> [SLOT] [--executable PATH] [--args JSON] [--allow-env JSON] [--ingress-args JSON] [--timeout-seconds N] [--enabled BOOL]\nManage and resolve host-bound abstract seat attachment providers (`attachment-provider/v1`, `attachment-ingress/v1`)."
+        }
+        ("seat", _) => {
+            "Usage: haligward seat sync-config [--seat <SEAT> | <SEAT>] [--profile <ROLE>] [--home DIR] [--dry-run] [--json]\nSync a seat's real, zero-symlink Antigravity config/ from its role profile."
         }
         ("run", _) => {
             "Usage: haligward run <HARNESS> [--profile NAME] [--model M] [--reasoning R] [--workspace DIR] [--seat NAME] [-- ARGS]\n--workspace is canonicalized, pre-trusted in the managed harness config and used as the child's cwd."
@@ -181,10 +188,13 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 struct Cli {
     api: AgentApi,
+    config_override: Option<PathBuf>,
     options: ApiOptions,
     args: Vec<String>,
     /// Set when the command's value is plain text for the terminal (`env resolve --format shell|env`).
     raw: Cell<bool>,
+    /// Set when a subcommand receives a trailing `--json` switch (`up`, `attachment resolve`).
+    force_json: Cell<bool>,
 }
 impl Cli {
     fn parse(input: Vec<String>) -> Result<Self> {
@@ -243,10 +253,12 @@ impl Cli {
             Err(_) => home,
         };
         Ok(Self {
-            api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config))),
+            api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config.clone()))),
+            config_override: config,
             options,
             args,
             raw: Cell::new(false),
+            force_json: Cell::new(false),
         })
     }
     fn manager(&self) -> ProfileManager {
@@ -371,7 +383,7 @@ impl Cli {
         let arguments = args
             .into_iter()
             .map(|(key, value)| {
-                let typed = words("enabled entry args timeout_seconds env allowed_env_keys", &key)
+                let typed = words("enabled entry args timeout_seconds env allowed_env_keys ingress_args", &key)
                     || key == "value" && env_json;
                 let value = if typed {
                     json_ccj::parse(value.as_bytes())?
@@ -461,11 +473,29 @@ impl Cli {
                 Args::parse(tail, "", "", "")?;
                 self.api_call("attachments", BTreeMap::new())
             }
+            "get" => {
+                let args = Args::parse(tail, "slot", "", "")?;
+                let slot = args.required("slot")?;
+                if !valid_attachment_slot(slot) {
+                    return invalid_detail("invalid attachment slot name");
+                }
+                let loaded = self.api.store.load_effective()?;
+                let value = loaded
+                    .effective
+                    .raw()
+                    .get("attachments")
+                    .and_then(|m| m.get(slot))
+                    .cloned();
+                Ok(match value {
+                    Some(entry) => json!({"slot": slot, "observation": "present", "value": entry}),
+                    None => json!({"slot": slot, "observation": "absent", "value": null}),
+                })
+            }
             "set" => {
                 let mut args = Args::parse(
                     tail,
                     "slot executable",
-                    "executable entry args allow_env allowed_env_keys timeout_seconds enabled",
+                    "executable entry args allow_env allowed_env_keys ingress_args timeout_seconds enabled",
                     "",
                 )?;
                 args.required("slot")?;
@@ -507,8 +537,203 @@ impl Cli {
                     "attachments": snap
                 }))
             }
+            "resolve" => {
+                let args = Args::parse(tail, "seat", "seat home", "json dry_run")?;
+                if args.has("json") {
+                    self.force_json.set(true);
+                }
+                let seat = args.required("seat")?;
+                ProfileId::parse(seat)?;
+                if seat.len() > 64 || seat.contains("..") {
+                    return invalid_detail("invalid seat name");
+                }
+                let dry_run = self.options.dry_run || args.has("dry_run");
+                let (cfg_store, seat_store) = self.seat_stores(args.get("home"))?;
+                let spec = shared(seat_store.read_launch(seat))?;
+                let Some(decls) = spec.attachments.as_deref().filter(|d| !d.is_empty()) else {
+                    return Ok(json!({
+                        "protocol": ATTACHMENTS_RESOLVED_PROTOCOL,
+                        "seat": seat,
+                        "startup_attachments": empty_snapshot(seat),
+                        "ingress": []
+                    }));
+                };
+                let session_dir = shared(seat_store.seat_session_dir(seat))?;
+                let ctx = AttachmentContext {
+                    op: if dry_run { "check" } else { "prepare" },
+                    seat,
+                    profile: spec.environment.as_deref().unwrap_or(""),
+                    workspace: spec.cwd.as_deref().unwrap_or(""),
+                    session_dir: &session_dir,
+                };
+                let run = run_seat_attachments(&cfg_store, &ctx, decls, !dry_run)?;
+                if let Some(banner) =
+                    render_degraded_banner(&run.snapshot, run.startup_log.as_deref())
+                {
+                    let _ = output(&mut io::stderr().lock(), banner);
+                }
+                if let Some((slot, code)) = &run.required_failure {
+                    return Err(ShellError::from(CoreError::EvidenceUnavailable).with_detail(format!(
+                        "seat {}: required attachment '{slot}' unavailable: {code}",
+                        sanitize_token(seat)
+                    )));
+                }
+                Ok(json!({
+                    "protocol": ATTACHMENTS_RESOLVED_PROTOCOL,
+                    "seat": seat,
+                    "startup_attachments": run.snapshot,
+                    "ingress": run.ingress
+                }))
+            }
             _ => invalid(),
         }
+    }
+    fn seat_stores(&self, raw_home: Option<&str>) -> Result<(ConfigStore, SeatStore)> {
+        let Some(raw_home) = raw_home else {
+            return Ok((
+                self.api.store.clone(),
+                SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?,
+            ));
+        };
+        if fs::symlink_metadata(raw_home)?.file_type().is_symlink() {
+            return Err(CoreError::PathEscapeRefused.into());
+        }
+        let dir = fs::canonicalize(raw_home)?;
+        let is_operator_home = [".haligward", ".archon", ".curator"]
+            .iter()
+            .any(|t| fs::symlink_metadata(dir.join(t)).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()));
+        if is_operator_home {
+            return Ok((
+                ConfigStore::new(ConfigPaths::new(dir.clone(), self.config_override.clone())),
+                SeatStore::discover_from(&dir).map_err(profile_error)?,
+            ));
+        }
+        match fs::symlink_metadata(dir.join("sessions")) {
+            Ok(m) if m.file_type().is_symlink() => Err(CoreError::PathEscapeRefused.into()),
+            Ok(m) if m.is_dir() => Ok((
+                self.api.store.clone(),
+                SeatStore::from_explicit_sanctuary_home(&dir).map_err(profile_error)?,
+            )),
+            Ok(_) => Err(CoreError::PathEscapeRefused.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((
+                ConfigStore::new(ConfigPaths::new(dir.clone(), self.config_override.clone())),
+                SeatStore::discover_from(&dir).map_err(profile_error)?,
+            )),
+            Err(e) => Err(e.into()),
+        }
+    }
+    fn seat(&self, action: &str, tail: &[String]) -> Result<Value> {
+        if action != "sync-config" {
+            return invalid();
+        }
+        let args = Args::parse(tail, "seat", "seat profile home", "dry_run json")?;
+        if args.has("json") {
+            self.force_json.set(true);
+        }
+        let seat = args.required("seat")?;
+        ProfileId::parse(seat)?;
+        if seat.len() > 64 || seat.contains("..") {
+            return invalid_detail("invalid seat name");
+        }
+        let dry_run = self.options.dry_run || args.has("dry_run");
+        let (cfg_store, seat_store) = self.seat_stores(args.get("home"))?;
+        let scoped = Cli {
+            api: AgentApi::new(cfg_store.clone()),
+            config_override: self.config_override.clone(),
+            options: self.options,
+            args: Vec::new(),
+            raw: Cell::new(false),
+            force_json: Cell::new(false),
+        };
+        let profile = match args.get("profile") {
+            Some(p) => {
+                ProfileId::parse(p)?;
+                p.to_owned()
+            }
+            None => match seat_store.read_launch(seat) {
+                Ok(spec) if spec.environment.is_some() => spec.environment.unwrap_or_default(),
+                Ok(_) => scoped.current(None)?,
+                Err(ProfileError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                    scoped.current(None)?
+                }
+                Err(e) => return Err(profile_error(e)),
+            },
+        };
+        let role_resolved = scoped.resolve(&profile, Harness::Antigravity)?;
+        let role_home = PathBuf::from(text(&role_resolved, "/home").ok_or(WireError::InvalidKnobValue)?);
+        let seat_dir = shared(seat_store.seat_session_dir(seat))?;
+        let (seat_home, needs_sync) =
+            shared(seat_antigravity_home(&role_home, &seat_dir, seat, &profile))?;
+        if !needs_sync || dry_run {
+            return Ok(json!({
+                "ok": true,
+                "dry_run": dry_run,
+                "seat": seat,
+                "profile": profile,
+                "seat_home": seat_home,
+                "preserved_role_home": !needs_sync,
+                "synced_files": 0,
+                "removed_files": 0,
+                "seeded_dirs": []
+            }));
+        }
+        let report = shared(sync_antigravity_seat_home(
+            &role_home,
+            &seat_home,
+            &cfg_store.paths.home_dir,
+        ))?;
+        Ok(json!({
+            "ok": true,
+            "dry_run": false,
+            "seat": seat,
+            "profile": profile,
+            "seat_home": report.seat_home,
+            "preserved_role_home": false,
+            "synced_files": report.synced_files,
+            "removed_files": report.removed_files,
+            "seeded_dirs": report.seeded_dirs
+        }))
+    }
+    fn sync_profile_antigravity_seats(&self, profile: &str) -> Result<Vec<String>> {
+        if self.mask()? & harness_bit(Harness::Antigravity) == 0 {
+            return Ok(Vec::new());
+        }
+        let Ok(role_resolved) = self.resolve(profile, Harness::Antigravity) else {
+            return Ok(Vec::new());
+        };
+        let Some(role_home) = text(&role_resolved, "/home").map(PathBuf::from) else {
+            return Ok(Vec::new());
+        };
+        let store = SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
+        let sessions = store.active_home().join("sessions");
+        if !exists_no_links(&sessions)? {
+            return Ok(Vec::new());
+        }
+        let mut seats = Vec::new();
+        for entry in fs::read_dir(&sessions)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Ok(spec) = store.read_launch(&name) else { continue };
+            if spec.harness != "antigravity" || spec.environment.as_deref() != Some(profile) {
+                continue;
+            }
+            let seat_dir = shared(store.active_session_dir(&name))?;
+            let (seat_home, needs_sync) =
+                shared(seat_antigravity_home(&role_home, &seat_dir, &name, profile))?;
+            if needs_sync {
+                shared(sync_antigravity_seat_home(
+                    &role_home,
+                    &seat_home,
+                    &self.api.store.paths.home_dir,
+                ))?;
+                seats.push(name);
+            }
+        }
+        seats.sort();
+        Ok(seats)
     }
 
     fn environment(&self, action: &str, tail: &[String]) -> Result<Value> {
@@ -879,6 +1104,14 @@ impl Cli {
                     obj.insert("homes".into(), json!(home_values(status.homes)));
                 }
             }
+            if action == "sync" && !self.options.dry_run {
+                let synced_seats = self.sync_profile_antigravity_seats(&report.name)?;
+                if !synced_seats.is_empty()
+                    && let Some(obj) = out.as_object_mut()
+                {
+                    obj.insert("synced_seats".into(), json!(synced_seats));
+                }
+            }
             if action == "install" && args.has("use") {
                 if !self.options.dry_run {
                     self.activate_profile(&manager, &report.name)?;
@@ -972,7 +1205,7 @@ impl Cli {
             return invalid();
         }
         let profile = self.current(args.get("profile"))?;
-        let resolved = self.resolve(&profile, harness)?;
+        let mut resolved = self.resolve(&profile, harness)?;
         // `HW-ENV-010`: the workspace is validated before any provider call (and under `--dry-run`).
         let workspace = match args.get("workspace") {
             Some(raw) => Some(self.workspace(harness, &resolved, &cli_workspace_path(raw)?, false, true)?.workspace),
@@ -983,6 +1216,28 @@ impl Cli {
         let saved_seat = if let Some(explicit_seat) = args.get("seat") {
             let store =
                 SeatStore::discover_from(&self.api.store.paths.home_dir).map_err(profile_error)?;
+            if harness == Harness::Antigravity
+                && let Some(role_home) = text(&resolved, "/home").map(PathBuf::from)
+            {
+                let seat_dir = shared(store.active_session_dir(explicit_seat))?;
+                let (effective_home, needs_sync) =
+                    shared(seat_antigravity_home(&role_home, &seat_dir, explicit_seat, &profile))?;
+                if needs_sync {
+                    if !self.options.dry_run {
+                        shared(sync_antigravity_seat_home(
+                            &role_home,
+                            &effective_home,
+                            &self.api.store.paths.home_dir,
+                        ))?;
+                    }
+                    if let Some(obj) = resolved.as_object_mut() {
+                        obj.insert("home".into(), json!(effective_home));
+                        if let Some(env_map) = obj.get_mut("env").and_then(Value::as_object_mut) {
+                            env_map.insert("ANTIGRAVITY_HOME".into(), json!(effective_home));
+                        }
+                    }
+                }
+            }
             match store.read_launch(explicit_seat) {
                 Ok(saved) => Some((saved, store)),
                 Err(ProfileError::Io(e)) if e.kind() == io::ErrorKind::NotFound => None,
@@ -1160,6 +1415,9 @@ impl Cli {
             return invalid_detail("cannot specify both a seat name and --all");
         }
         let dry_run = force_dry_run || args.has("dry_run");
+        if args.has("json") {
+            self.force_json.set(true);
+        }
         let all = args.has("all") || !args.has("seat");
         let fresh = args.has("fresh");
         let restart = args.has("restart") || fresh;
@@ -1749,6 +2007,7 @@ impl Cli {
             },
             "runtime" | "provider" => self.registry(command, action, rest),
             "attachment" => self.attachment(action, rest),
+            "seat" => self.seat(action, rest),
             "profile" => self.profile(action, rest),
             "env" => self.environment(action, rest),
             "run" => self.launch(tail),
@@ -1849,8 +2108,10 @@ fn command_value_flags(command: &str, action: Option<&str>) -> &'static str {
         ("env", Some("config")) => "knob value",
         ("runtime", Some("set")) => "enabled binary credential_store notes",
         ("provider", Some("set")) => "executable entry args timeout_seconds env enabled",
-        ("attachment", Some("set")) => "executable entry args allow_env allowed_env_keys timeout_seconds enabled",
+        ("attachment", Some("set")) => "executable entry args allow_env allowed_env_keys ingress_args timeout_seconds enabled",
         ("attachment", Some("check")) => "seat profile workspace",
+        ("attachment", Some("resolve")) => "seat home",
+        ("seat", Some("sync-config")) => "seat profile home",
         ("run", _) => "profile model reasoning effort workspace seat permissions resume",
         ("doctor", _) => "harness",
         ("skill", Some("exec")) => "profile skill command project_root cwd timeout max_output env",
@@ -1888,7 +2149,7 @@ fn detect_help(args: &[String]) -> Option<&'static str> {
     }
     let two_level = matches!(
         command,
-        "profile" | "env" | "runtime" | "provider" | "attachment" | "skill"
+        "profile" | "env" | "runtime" | "provider" | "attachment" | "seat" | "skill"
     );
     let (action, rest) = if two_level {
         match tail.split_first() {
@@ -2366,17 +2627,19 @@ fn run() -> Result<u8> {
     }
     let cli = Cli::parse(args)?;
     let value = cli.dispatch()?;
+    let format = if cli.force_json.get() {
+        OutputFormat::Json
+    } else {
+        cli.options.format
+    };
     if let Some(text) = value
         .as_str()
         .or_else(|| text(&value, "/human_report"))
-        .filter(|_| cli.raw.get() || matches!(cli.options.format, OutputFormat::Compact))
+        .filter(|_| cli.raw.get() || matches!(format, OutputFormat::Compact))
     {
         output(&mut io::stdout().lock(), text)?;
     } else {
-        output(
-            &mut io::stdout().lock(),
-            cli.api.render(&value, cli.options.format)?,
-        )?;
+        output(&mut io::stdout().lock(), cli.api.render(&value, format)?)?;
     }
     if cli
         .args

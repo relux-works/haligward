@@ -13,9 +13,9 @@ use haligward_wire::{
     WireError,
     json_ccj,
     providers_wire::{
-        ATTACHMENT_PROVIDER_PROTOCOL, AttachmentDiagnostic, AttachmentEntry, AttachmentRequest,
-        AttachmentResponse, AttachmentStatus, MAX_ATTACHMENT_RESPONSE_BYTES, SeatAttachment,
-        has_ascii_control, valid_attachment_slot,
+        ATTACHMENT_PROVIDER_PROTOCOL, AttachmentDiagnostic, AttachmentEntry,
+        AttachmentIngressSpec, AttachmentRequest, AttachmentResponse, AttachmentStatus,
+        MAX_ATTACHMENT_RESPONSE_BYTES, SeatAttachment, has_ascii_control, valid_attachment_slot,
     },
 };
 use nix::{fcntl::OFlag, unistd::Uid};
@@ -55,9 +55,18 @@ pub struct SeatAttachmentSnapshot {
 pub struct SeatAttachmentRun {
     pub snapshot: SeatAttachmentSnapshot,
     pub env: BTreeMap<String, String>,
+    pub ingress: Vec<AttachmentIngressSpec>,
     pub status_summary: String,
     pub startup_log: Option<PathBuf>,
     pub required_failure: Option<(String, String)>,
+}
+pub fn empty_snapshot(seat: &str) -> SeatAttachmentSnapshot {
+    SeatAttachmentSnapshot {
+        ts: now_rfc3339(),
+        seat: seat.into(),
+        overall_status: AttachmentStatus::Ok,
+        attachments: Vec::new(),
+    }
 }
 pub struct AttachmentContext<'a> {
     pub op: &'a str,
@@ -131,7 +140,7 @@ fn synth(
     message: impl Into<String>,
     hint: Option<&str>,
     duration_ms: u64,
-) -> (AttachmentReportEntry, BTreeMap<String, String>) {
+) -> (AttachmentReportEntry, BTreeMap<String, String>, Option<AttachmentIngressSpec>) {
     (
         AttachmentReportEntry {
             slot: slot.into(),
@@ -148,6 +157,7 @@ fn synth(
             duration_ms,
         },
         BTreeMap::new(),
+        None,
     )
 }
 fn overall_status(entries: &[AttachmentReportEntry]) -> AttachmentStatus {
@@ -241,7 +251,7 @@ fn probe_one(
     registry: &BTreeMap<String, AttachmentEntry>,
     ctx: &AttachmentContext<'_>,
     decl: &SeatAttachment,
-) -> (AttachmentReportEntry, BTreeMap<String, String>) {
+) -> (AttachmentReportEntry, BTreeMap<String, String>, Option<AttachmentIngressSpec>) {
     let started = Instant::now();
     let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let Some(entry) = registry.get(&decl.slot) else {
@@ -401,6 +411,21 @@ fn probe_one(
         .map(|w| sanitize_diag(w, &value_refs))
         .collect();
     let error = resp.error.map(|e| sanitize_diag(e, &value_refs));
+    let ingress = if ctx.op == "prepare"
+        && resp.ingress
+        && matches!(resp.status, AttachmentStatus::Ok | AttachmentStatus::Degraded)
+        && !entry.ingress_args_slice().is_empty()
+    {
+        Some(AttachmentIngressSpec {
+            slot: decl.slot.clone(),
+            provider: provider_clean.clone(),
+            executable: entry.executable.clone(),
+            args: entry.ingress_args_slice().to_vec(),
+            env: env.clone(),
+        })
+    } else {
+        None
+    };
     (
         AttachmentReportEntry {
             slot: decl.slot.clone(),
@@ -413,6 +438,7 @@ fn probe_one(
             duration_ms: elapsed(),
         },
         env,
+        ingress,
     )
 }
 pub fn check_owned_private_dir(dir: &Path) -> Result<()> {
@@ -482,7 +508,7 @@ pub fn append_startup_log(session_dir: &Path, snapshot: &SeatAttachmentSnapshot)
             }
         })?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != euid || meta.nlink() != 1 || meta.permissions().mode() & 0o077 != 0 {
+    if !meta.is_file() || meta.uid() != euid || meta.nlink() != 1 || meta.permissions().mode() & 0o777 != 0o600 {
         return Err(CoreError::PathEscapeRefused.into());
     }
     let mut line = serde_json::to_vec(snapshot)?;
@@ -500,9 +526,10 @@ pub fn run_seat_attachments(
     let registry = registered_attachments(store)?;
     let mut entries = Vec::with_capacity(declarations.len());
     let mut env = BTreeMap::new();
+    let mut ingress = Vec::new();
     let mut required_failure = None;
     for decl in declarations {
-        let (entry, slot_env) = probe_one(&registry, ctx, decl);
+        let (entry, slot_env, slot_ingress) = probe_one(&registry, ctx, decl);
         if decl.required
             && entry.status == AttachmentStatus::Unavailable
             && required_failure.is_none()
@@ -516,6 +543,9 @@ pub fn run_seat_attachments(
         }
         for (k, v) in slot_env {
             env.entry(k).or_insert(v);
+        }
+        if let Some(spec) = slot_ingress {
+            ingress.push(spec);
         }
         entries.push(entry);
     }
@@ -534,6 +564,7 @@ pub fn run_seat_attachments(
     Ok(SeatAttachmentRun {
         snapshot,
         env,
+        ingress,
         status_summary: summary,
         startup_log,
         required_failure,

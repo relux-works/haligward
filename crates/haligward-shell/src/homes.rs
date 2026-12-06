@@ -24,7 +24,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{ErrorKind, Read},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -1118,4 +1118,190 @@ pub fn inspect_managed_homes(
         report.homes.push(inspection);
     }
     Ok(report)
+}
+/// Result of zero-symlink per-seat Antigravity home sync.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeatConfigSyncReport {
+    pub seat_home: PathBuf,
+    pub synced_files: usize,
+    pub removed_files: usize,
+    pub seeded_dirs: Vec<String>,
+}
+/// Resolves a seat's Antigravity home and whether per-seat sync applies. Preserves `role_home`
+/// ONLY when `seat == profile`, `role_home/antigravity-cli` is a real dir, and `<seat>/antigravity` is absent.
+pub fn seat_antigravity_home(role_home: &Path, seat_dir: &Path, seat: &str, profile: &str) -> Result<(PathBuf, bool), ProfileError> {
+    let dedicated = seat_dir.join("antigravity");
+    match fs::symlink_metadata(&dedicated) {
+        Ok(m) if m.file_type().is_symlink() => return Err(CoreError::PathEscapeRefused.into()),
+        Ok(m) if m.is_dir() => return Ok((dedicated, true)),
+        Ok(_) => return Err(ProfileError::Invalid("seat antigravity path is not a directory")),
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    if seat == profile && fs::symlink_metadata(role_home.join("antigravity-cli")).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) {
+        return Ok((role_home.to_path_buf(), false));
+    }
+    Ok((dedicated, true))
+}
+fn rel_cfg(root: &Path, path: &Path) -> Result<String, ProfileError> {
+    let rel = path.strip_prefix(root).map_err(|_| ProfileError::Invalid("seat config path"))?.to_str().ok_or(ProfileError::Invalid("seat config UTF-8"))?;
+    if rel.contains('\\') { return Err(ProfileError::Invalid("backslash refused in seat config path")); }
+    RepoRelPath::parse(rel)?;
+    Ok(rel.to_owned())
+}
+fn verify_no_symlinks_tree(path: &Path, depth: u32) -> Result<(), ProfileError> {
+    if depth > 64 { return Err(CoreError::PathDepthExceeded.into()); }
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() { return Err(CoreError::PathEscapeRefused.into()); }
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? { verify_no_symlinks_tree(&entry?.path(), depth + 1)?; }
+    }
+    Ok(())
+}
+fn read_role_antigravity_config(src_cfg: &Path) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>, total: &mut usize, depth: u32) -> Result<(), ProfileError> {
+        if depth > 64 { return Err(CoreError::PathDepthExceeded.into()); }
+        reject_symlinks(dir)?;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if depth == 0 && (name == ".migrated" || name == "projects") { continue; }
+            let kind = entry.file_type()?;
+            if kind.is_symlink() { return Err(CoreError::PathEscapeRefused.into()); }
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(root, &path, out, total, depth + 1)?;
+            } else if kind.is_file() {
+                let bytes = read_file(&path)?;
+                *total += bytes.len();
+                if out.len() >= 16384 || *total > 64 * 1024 * 1024 { return Err(CoreError::ClosureBudgetExceeded.into()); }
+                out.insert(rel_cfg(root, &path)?, bytes);
+            } else {
+                return Err(ProfileError::Invalid("special file refused in role config"));
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(src_cfg, src_cfg, &mut out, &mut 0, 0)?;
+    Ok(out)
+}
+fn prune_stale_seat_config(root: &Path, dir: &Path, desired: &BTreeMap<String, Vec<u8>>, removed: &mut usize, depth: u32) -> Result<(), ProfileError> {
+    if depth > 64 { return Err(CoreError::PathDepthExceeded.into()); }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() { return Err(CoreError::PathEscapeRefused.into()); }
+        let name = entry.file_name();
+        let path = entry.path();
+        if depth == 0 && (name == ".migrated" || name == "projects" || (name == "config.json" && !desired.contains_key("config.json"))) {
+            verify_no_symlinks_tree(&path, depth + 1)?;
+            continue;
+        }
+        if kind.is_dir() {
+            let rel = rel_cfg(root, &path)?;
+            if desired.contains_key(&rel) {
+                verify_no_symlinks_tree(&path, depth + 1)?;
+                fs::remove_dir_all(&path)?;
+                *removed += 1;
+            } else {
+                prune_stale_seat_config(root, &path, desired, removed, depth + 1)?;
+                if fs::read_dir(&path)?.next().is_none() { fs::remove_dir(&path)?; }
+            }
+        } else if kind.is_file() {
+            let rel = rel_cfg(root, &path)?;
+            if !desired.contains_key(&rel) {
+                fs::remove_file(&path)?;
+                *removed += 1;
+            }
+        } else {
+            return Err(ProfileError::Invalid("special file refused in seat config"));
+        }
+    }
+    Ok(())
+}
+fn copy_seed_tree(src: &Path, dst: &Path, depth: u32) -> Result<(), ProfileError> {
+    if depth > 64 { return Err(CoreError::PathDepthExceeded.into()); }
+    reject_symlinks(src)?;
+    private_dir(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() { return Err(CoreError::PathEscapeRefused.into()); }
+        let (from, to) = (entry.path(), dst.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_seed_tree(&from, &to, depth + 1)?;
+        } else if kind.is_file() {
+            fs::copy(&from, &to)?;
+            fs::set_permissions(&to, fs::Permissions::from_mode((fs::symlink_metadata(&from)?.mode() & 0o700) | 0o600))?;
+        } else {
+            return Err(ProfileError::Invalid("special file refused in seed dir"));
+        }
+    }
+    Ok(())
+}
+/// Atomically syncs `role_home/config/` into `seat_home/config/` with ZERO symlinks, prunes stale
+/// role files, creates real `antigravity-cli/`, and copies (APFS clonefile) `bin` & `builtin` once.
+pub fn sync_antigravity_seat_home(role_home: &Path, seat_home: &Path, operator_home: &Path) -> Result<SeatConfigSyncReport, ProfileError> {
+    let src_cfg = role_home.join("config");
+    reject_symlinks(role_home)?;
+    reject_symlinks(&src_cfg)?;
+    if !src_cfg.is_dir() { return Err(ProfileError::Invalid("role antigravity config missing")); }
+    let parent = seat_home.parent().ok_or(ProfileError::Invalid("seat home parent"))?;
+    reject_symlinks(parent)?;
+    private_dir(parent)?;
+    let lock_path = parent.join(".antigravity-sync.lock");
+    reject_symlinks(&lock_path)?;
+    let _lock = Flock::lock(open_regular(&lock_path, true)?, FlockArg::LockExclusive).map_err(|(_, e)| e)?;
+    reject_symlinks(seat_home)?;
+    private_dir(seat_home)?;
+    let (dst_cfg, dst_cli) = (seat_home.join("config"), seat_home.join("antigravity-cli"));
+    for dir in [&dst_cfg, &dst_cli] { reject_symlinks(dir)?; private_dir(dir)?; }
+    if fs::symlink_metadata(dst_cli.join("antigravity-oauth-token")).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(CoreError::PathEscapeRefused.into());
+    }
+    let desired = read_role_antigravity_config(&src_cfg)?;
+    let mut removed_files = 0usize;
+    prune_stale_seat_config(&dst_cfg, &dst_cfg, &desired, &mut removed_files, 0)?;
+    let mut synced_files = 0usize;
+    for (rel, bytes) in &desired {
+        let dst = dst_cfg.join(rel);
+        for ancestor in dst.ancestors().take_while(|a| *a != dst_cfg) { reject_symlinks(ancestor)?; }
+        if !dst.try_exists()? || read_file(&dst)? != *bytes {
+            atomic_write(&dst, bytes)?;
+            synced_files += 1;
+        }
+    }
+    let mut seed_roots = vec![role_home.join("antigravity-cli")];
+    if let Some(native) = harness_env_spec(Harness::Antigravity).native_dir {
+        seed_roots.push(operator_home.join(native).join("antigravity-cli"));
+    }
+    let mut seeded_dirs = Vec::new();
+    for sub in ["bin", "builtin"] {
+        let dst = dst_cli.join(sub);
+        match fs::symlink_metadata(&dst) {
+            Ok(m) if m.file_type().is_symlink() => return Err(CoreError::PathEscapeRefused.into()),
+            Ok(_) => {
+                verify_no_symlinks_tree(&dst, 0)?;
+                continue;
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let Some(src) = seed_roots.iter().map(|r| r.join(sub)).find(|p| fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())) else { continue };
+        let stage = dst_cli.join(format!(".{sub}.seed-{}", std::process::id()));
+        if stage.try_exists()? { let _ = fs::remove_dir_all(&stage); }
+        if let Err(err) = copy_seed_tree(&src, &stage, 0) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(err);
+        }
+        match fs::rename(&stage, &dst) {
+            Ok(()) => seeded_dirs.push(sub.to_owned()),
+            Err(err) => {
+                let _ = fs::remove_dir_all(&stage);
+                if !fs::symlink_metadata(&dst).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir()) { return Err(err.into()); }
+            }
+        }
+    }
+    Ok(SeatConfigSyncReport { seat_home: seat_home.to_path_buf(), synced_files, removed_files, seeded_dirs })
 }
