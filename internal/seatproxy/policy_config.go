@@ -3,6 +3,7 @@ package seatproxy
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -13,8 +14,9 @@ const PolicyConfigSchemaVersion = "haligward-proxy-policy/v1"
 
 // PolicyConfig declaratively configures a dedicated per-seat haligward-proxy
 // instance (capability rules + optional sign.sock config). All real secrets
-// are loaded strictly from explicit 0600 files or env vars into host RAM —
-// NEVER from macOS Keychain or seat home directories.
+// come from explicit 0600 files, environment variables, or vault_ref (the
+// VaultWard PQ operational broker over UDS) and are held in host RAM.
+// The proxy never reads macOS Keychain or seat home directories.
 type PolicyConfig struct {
 	Version string            `json:"version"`
 	SeatID  string            `json:"seat_id"`
@@ -31,8 +33,10 @@ type GitHubPolicySpec struct {
 	Access         string            `json:"access,omitempty"` // "read_only" (default) | "read_write"
 	GitMacro       string            `json:"git_macro,omitempty"`
 	APIMacro       string            `json:"api_macro,omitempty"`
-	TokenFile      string            `json:"token_file,omitempty"`      // FG-PAT 0600 file fallback
-	TokenEnv       string            `json:"token_env,omitempty"`       // FG-PAT env fallback
+	TokenFile      string            `json:"token_file,omitempty"` // FG-PAT 0600 file fallback
+	TokenEnv       string            `json:"token_env,omitempty"`  // FG-PAT env fallback
+	VaultRef       string            `json:"vault_ref,omitempty"`
+	VaultSocket    string            `json:"vault_socket,omitempty"`
 	AppID          string            `json:"app_id,omitempty"`          // GitHub App ID
 	InstallationID string            `json:"installation_id,omitempty"` // GitHub App Installation ID
 	AppKeyFile     string            `json:"app_key_file,omitempty"`    // 0600 RSA private key PEM
@@ -42,13 +46,15 @@ type GitHubPolicySpec struct {
 
 // GitLabPolicySpec configures scoped GitLab git-HTTPS and REST API access.
 type GitLabPolicySpec struct {
-	Host      string   `json:"host,omitempty"`
-	Repos     []string `json:"repos"`
-	Access    string   `json:"access,omitempty"` // "read_only" (default) | "read_write"
-	GitMacro  string   `json:"git_macro,omitempty"`
-	APIMacro  string   `json:"api_macro,omitempty"`
-	TokenFile string   `json:"token_file,omitempty"`
-	TokenEnv  string   `json:"token_env,omitempty"`
+	Host        string   `json:"host,omitempty"`
+	Repos       []string `json:"repos"`
+	Access      string   `json:"access,omitempty"` // "read_only" (default) | "read_write"
+	GitMacro    string   `json:"git_macro,omitempty"`
+	APIMacro    string   `json:"api_macro,omitempty"`
+	TokenFile   string   `json:"token_file,omitempty"`
+	TokenEnv    string   `json:"token_env,omitempty"`
+	VaultRef    string   `json:"vault_ref,omitempty"`
+	VaultSocket string   `json:"vault_socket,omitempty"`
 }
 
 // APIPolicySpec configures Axiloom or any generic HTTPS bearer/header tool.
@@ -66,6 +72,8 @@ type APIPolicySpec struct {
 	Macro        string   `json:"macro,omitempty"`
 	TokenFile    string   `json:"token_file,omitempty"`
 	TokenEnv     string   `json:"token_env,omitempty"`
+	VaultRef     string   `json:"vault_ref,omitempty"`
+	VaultSocket  string   `json:"vault_socket,omitempty"`
 }
 
 // LoadPolicyConfig reads and validates a declarative proxy policy JSON file.
@@ -80,18 +88,73 @@ func LoadPolicyConfig(path string) (PolicyConfig, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return PolicyConfig{}, fmt.Errorf("seatproxy: decoding policy %s: %w", path, err)
 	}
-	if cfg.Version != "" && cfg.Version != PolicyConfigSchemaVersion {
-		return PolicyConfig{}, fmt.Errorf("seatproxy: unsupported policy version %q (want %s)", cfg.Version, PolicyConfigSchemaVersion)
-	}
-	if strings.TrimSpace(cfg.SeatID) == "" {
-		return PolicyConfig{}, fmt.Errorf("seatproxy: policy %s requires non-empty seat_id", path)
+	if err := cfg.Validate(); err != nil {
+		return PolicyConfig{}, err
 	}
 	return cfg, nil
+}
+
+// Validate checks the declarative policy without accessing credential sources.
+func (cfg PolicyConfig) Validate() error {
+	if cfg.Version != "" && cfg.Version != PolicyConfigSchemaVersion {
+		return fmt.Errorf("seatproxy: unsupported policy version %q (want %s)", cfg.Version, PolicyConfigSchemaVersion)
+	}
+	if strings.TrimSpace(cfg.SeatID) == "" {
+		return errors.New("seatproxy: policy requires non-empty seat_id")
+	}
+	return cfg.validateVaultSources()
+}
+
+func (cfg PolicyConfig) validateVaultSources() error {
+	if gh := cfg.GitHub; gh != nil {
+		appPermsSet := ""
+		if len(gh.AppPermissions) > 0 {
+			appPermsSet = "app_permissions"
+		}
+		if err := validateVaultSource(gh.VaultRef, gh.VaultSocket, gh.TokenFile, gh.TokenEnv, gh.AppID, gh.InstallationID, gh.AppKeyFile, gh.AppAPIBaseURL, appPermsSet); err != nil {
+			return err
+		}
+	}
+	if gl := cfg.GitLab; gl != nil {
+		if err := validateVaultSource(gl.VaultRef, gl.VaultSocket, gl.TokenFile, gl.TokenEnv); err != nil {
+			return err
+		}
+	}
+	for _, api := range cfg.APIs {
+		if err := validateVaultSource(api.VaultRef, api.VaultSocket, api.TokenFile, api.TokenEnv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateVaultSource(ref, socket string, otherSources ...string) error {
+	if ref == "" {
+		if socket != "" {
+			return errors.New("seatproxy: vault_socket requires vault_ref")
+		}
+		return nil
+	}
+	if _, _, err := ParseVaultRef(ref); err != nil {
+		return err
+	}
+	for _, source := range otherSources {
+		if source != "" {
+			return errors.New("seatproxy: vault_ref conflicts with another credential source")
+		}
+	}
+	if socket != "" {
+		return validateVaultPath(socket)
+	}
+	return nil
 }
 
 // BuildCapabilityRules materializes live host-RAM TokenSources and L7
 // CredentialRules from cfg (NEVER reading macOS Keychain).
 func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]CredentialRule, error) {
+	if err := cfg.validateVaultSources(); err != nil {
+		return nil, err
+	}
 	if lookupEnv == nil {
 		lookupEnv = os.Getenv
 	}
@@ -119,7 +182,7 @@ func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]C
 				Permissions:    perms,
 			})
 		} else {
-			src, err = loadFileOrEnvTokenSource("github", gh.TokenFile, gh.TokenEnv, lookupEnv)
+			src, err = loadPolicyTokenSource("github", gh.TokenFile, gh.TokenEnv, gh.VaultRef, gh.VaultSocket, lookupEnv)
 		}
 		if err != nil {
 			return nil, err
@@ -133,7 +196,7 @@ func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]C
 
 	if gl := cfg.GitLab; gl != nil && len(gl.Repos) > 0 {
 		readOnly := !strings.EqualFold(strings.TrimSpace(gl.Access), "read_write")
-		src, err := loadFileOrEnvTokenSource("gitlab", gl.TokenFile, gl.TokenEnv, lookupEnv)
+		src, err := loadPolicyTokenSource("gitlab", gl.TokenFile, gl.TokenEnv, gl.VaultRef, gl.VaultSocket, lookupEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -145,7 +208,7 @@ func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]C
 	}
 
 	for _, api := range cfg.APIs {
-		src, err := loadFileOrEnvTokenSource(api.Provider, api.TokenFile, api.TokenEnv, lookupEnv)
+		src, err := loadPolicyTokenSource(api.Provider, api.TokenFile, api.TokenEnv, api.VaultRef, api.VaultSocket, lookupEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +225,10 @@ func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]C
 	return out, nil
 }
 
-func loadFileOrEnvTokenSource(name, tokenFile, tokenEnv string, lookupEnv func(string) string) (TokenSource, error) {
+func loadPolicyTokenSource(name, tokenFile, tokenEnv, vaultRef, vaultSocket string, lookupEnv func(string) string) (TokenSource, error) {
+	if vaultRef != "" {
+		return NewVaultWardTokenSource(name, vaultRef, vaultSocket, lookupEnv)
+	}
 	if strings.TrimSpace(tokenFile) != "" {
 		return LoadStaticTokenFile(name, tokenFile)
 	}
@@ -171,5 +237,5 @@ func loadFileOrEnvTokenSource(name, tokenFile, tokenEnv string, lookupEnv func(s
 			return NewStaticTokenSource(name, val)
 		}
 	}
-	return nil, fmt.Errorf("seatproxy: %s requires token_file (0600) or token_env (never reads Keychain)", name)
+	return nil, fmt.Errorf("seatproxy: %s requires token_file (0600), token_env, or vault_ref", name)
 }
