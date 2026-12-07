@@ -520,3 +520,123 @@ func TestModeALoopbackCallerAndHardeningGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestModeAAuthHeaderAbsentMatchAndMismatch(t *testing.T) {
+	const realTok = "real-axiloom-token-strict-auth-999"
+	const dummyMacro = "hwproxy_dummy_axiloom"
+
+	var upstreamCalls atomic.Int32
+	var lastAuth atomic.Value
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		lastAuth.Store(r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/healthz", "/v1/auth/methods":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("public-ok"))
+		case "/v1/query":
+			if r.Header.Get("Authorization") != "Bearer "+realTok {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("query-ok"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer upstream.Close()
+
+	src, err := NewStaticTokenSource("axiloom", realTok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := NewBearerAPIRuleWithMount(
+		"axiloom", "",
+		[]string{"/healthz", "/v1/auth/methods", "/v1/query"},
+		[]string{"GET", "POST"},
+		[]string{"DELETE"},
+		"Authorization", dummyMacro, src,
+		"/axiloom", upstream.URL,
+		"AXILOOM_DUMMY_MACRO", "AXILOOM_URL",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewBroker(BrokerConfig{CapabilityRules: []CredentialRule{rule}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	addr, err := b.StartTCP("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// 1. Unauthenticated discovery (/healthz, /v1/auth/methods) without Authorization: forwarded WITHOUT injecting real token!
+	for _, p := range []string{"/healthz", "/v1/auth/methods"} {
+		resp, err := client.Get("http://" + addr + "/axiloom" + p)
+		if err != nil {
+			t.Fatalf("GET %s: %v", p, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status %d, want 200", p, resp.StatusCode)
+		}
+		if got, _ := lastAuth.Load().(string); got != "" {
+			t.Fatalf("GET %s: expected empty upstream Authorization, got %q", p, got)
+		}
+	}
+
+	// 2. Protected path WITHOUT Authorization: forwarded without real token -> upstream enforces 401!
+	respNoAuth, err := client.Post("http://"+addr+"/axiloom/v1/query", "application/json", bytes.NewReader([]byte(`{}`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	respNoAuth.Body.Close()
+	if respNoAuth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("POST /v1/query without auth: status %d, want 401", respNoAuth.StatusCode)
+	}
+
+	// 3. Matching dummy macro: swapped with real host-RAM token -> 200!
+	reqMatch, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/axiloom/v1/query", bytes.NewReader([]byte(`{}`)))
+	reqMatch.Header.Set("Authorization", "Bearer "+dummyMacro)
+	respMatch, err := client.Do(reqMatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respMatch.Body.Close()
+	if respMatch.StatusCode != http.StatusOK {
+		t.Fatalf("POST /v1/query with dummy macro: status %d, want 200", respMatch.StatusCode)
+	}
+
+	// 4. Non-matching / forged / duplicate Authorization headers: FAIL CLOSED with 403, NEVER forwarded upstream!
+	callsBefore := upstreamCalls.Load()
+	for _, tc := range []struct {
+		name string
+		vals []string
+	}{
+		{"wrong_bearer", []string{"Bearer wrong_token"}},
+		{"suffix_smuggle", []string{"Bearer " + dummyMacro + " extra"}},
+		{"basic_scheme", []string{"Basic dXNlcjpwYXNz"}},
+		{"empty_bearer", []string{"Bearer "}},
+		{"duplicate_header", []string{"Bearer " + dummyMacro, "Bearer other"}},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/axiloom/v1/query", bytes.NewReader([]byte(`{}`)))
+		for _, v := range tc.vals {
+			req.Header.Add("Authorization", v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("%s: status %d, want 403", tc.name, resp.StatusCode)
+		}
+	}
+	if upstreamCalls.Load() != callsBefore {
+		t.Fatalf("mismatched auth headers reached upstream (%d -> %d)", callsBefore, upstreamCalls.Load())
+	}
+}

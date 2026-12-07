@@ -592,6 +592,58 @@ func methodInList(method string, allowed []string) bool {
 	return false
 }
 
+// validateModeAAuthHeader enforces strict fail-closed auth header handling on
+// Mode A capability mounts:
+//   - Absent auth header: allowed (forwarded without injecting the real token,
+//     so unauthenticated discovery endpoints like /healthz or /v1/auth/methods
+//     work cleanly while the upstream enforces 401 on protected paths).
+//   - Present auth header matching rule.Macro: allowed (swapped with host-RAM token).
+//   - Present auth header with any non-matching/forged/duplicate value: refused 403.
+func validateModeAAuthHeader(h http.Header, rule *CredentialRule) (bool, string) {
+	if rule == nil || rule.Macro == "" {
+		return true, ""
+	}
+	hdrName := rule.InjectHeader
+	if hdrName == "" {
+		hdrName = "Authorization"
+	}
+	hdrCandidates := []string{hdrName}
+	if !strings.EqualFold(hdrName, "Authorization") {
+		hdrCandidates = append(hdrCandidates, "Authorization")
+	}
+	presentCount := 0
+	for _, candidate := range hdrCandidates {
+		vals := h.Values(candidate)
+		if len(vals) == 0 {
+			continue
+		}
+		presentCount++
+		if len(vals) > 1 {
+			return false, "auth_header_mismatch"
+		}
+		v := strings.TrimSpace(vals[0])
+		if strings.EqualFold(candidate, "Authorization") && rule.InjectMode == InjectBearer {
+			if len(v) < 7 || !strings.EqualFold(v[:7], "Bearer ") || strings.TrimSpace(v[7:]) != rule.Macro {
+				return false, "auth_header_mismatch"
+			}
+			continue
+		}
+		if strings.EqualFold(candidate, "Authorization") {
+			if v != rule.Macro && (len(v) < 7 || !strings.EqualFold(v[:7], "Bearer ") || strings.TrimSpace(v[7:]) != rule.Macro) {
+				return false, "auth_header_mismatch"
+			}
+			continue
+		}
+		if v != rule.Macro {
+			return false, "auth_header_mismatch"
+		}
+	}
+	if presentCount > 1 {
+		return false, "auth_header_mismatch"
+	}
+	return true, ""
+}
+
 // injectCapabilityHeader substitutes rule.Macro with the real host-RAM token
 // from rule.Source strictly according to rule.InjectMode. Returns (injected, err).
 func injectCapabilityHeader(ctx context.Context, h http.Header, rule *CredentialRule) (bool, error) {

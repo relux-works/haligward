@@ -467,6 +467,12 @@ func (b *Broker) handleCapabilityModeA(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "haligward_proxy_"+reason, ev.Status)
 		return
 	}
+	if okAuth, authReason := validateModeAAuthHeader(r.Header, rule); !okAuth {
+		ev.Decision, ev.Action, ev.Status, ev.Error = string(DecisionDenyPolicy), "capability_denied", http.StatusForbidden, authReason
+		b.recordAudit(ev)
+		http.Error(w, "haligward_proxy_"+authReason, ev.Status)
+		return
+	}
 	out := r.Clone(r.Context())
 	injected, err := injectCapabilityHeader(r.Context(), out.Header, rule)
 	if err != nil {
