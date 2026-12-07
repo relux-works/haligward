@@ -357,7 +357,18 @@ fn execute(
         .args(entry.args.as_deref().unwrap_or_default())
         .args(args)
         .env_clear();
-    for key in ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"] {
+    for key in [
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "TERM",
+        "TERM_PROGRAM",
+        "COLORTERM",
+        "LANG",
+        "LC_ALL",
+    ] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }

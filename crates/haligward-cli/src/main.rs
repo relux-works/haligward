@@ -1643,8 +1643,8 @@ impl Cli {
                 ])
                 .env_clear();
             for key in [
-                "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
-                "COLORTERM", "SSH_TTY",
+                "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "TERM_PROGRAM", "LANG",
+                "LC_ALL", "COLORTERM", "SSH_TTY",
             ] {
                 if let Some(value) = std::env::var_os(key) {
                     cmd.env(key, value);
@@ -2307,8 +2307,16 @@ fn safe_env_key(key: &str) -> bool {
             .iter()
             .any(|prefix| key.starts_with(prefix))
 }
-const SAFE_LOOKUP_KEYS: [&str; 8] = [
-    "PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TERM", "LANG", "LC_ALL",
+const SAFE_LOOKUP_KEYS: [&str; 9] = [
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "TERM",
+    "TERM_PROGRAM",
+    "LANG",
+    "LC_ALL",
 ];
 fn baseline_lookup_env() -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();

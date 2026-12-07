@@ -1745,3 +1745,91 @@ fn up_checks_every_seat_before_trusting_any() -> Result {
     assert_eq!(fs::read_to_string(&codex)?, untrusted.replace("\"untrusted\"", "\"trusted\""));
     Ok(())
 }
+// Claim: TERM_PROGRAM propagates through run, up, and attach while ambient secrets stay stripped,
+// and `up` preserves existing headless plan.json untouched while forwarding mode="headless".
+#[test]
+fn term_program_propagates_through_run_up_and_attach_without_leaking_secrets() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.providers()?;
+    f.install()?;
+    f.ok(&["profile", "use", "starter"])?;
+    // Replace session_host script to capture env on both `up` and `attach` and return seat ok.
+    let session = f.root.join("figantuary");
+    script(
+        &session,
+        "#!/bin/sh\ncmd=\"$1\"\nprintf '%s\\n' \"$@\" >> \"$LOG/session-args\"\nenv > \"$LOG/session-$cmd.env\"\ncat > \"$LOG/session-$cmd\"\nif [ \"$cmd\" = \"up\" ]; then\n  printf '%s\\n' '{\"ok\":true,\"seats\":[{\"seat\":\"desk\",\"status\":\"started\",\"ok\":true},{\"seat\":\"headless-lead\",\"status\":\"started\",\"ok\":true}]}'\nelse\n  printf '%s\\n' '{\"ok\":true}'\nfi\n",
+    )?;
+
+    // 1. `haligward --dry-run run` forwards TERM_PROGRAM into launch-compile env and strips secrets.
+    let dry = f
+        .command()
+        .env("TERM", "xterm-256color")
+        .env("TERM_PROGRAM", "Apple_Terminal")
+        .env("AMBIENT_SECRET", "must-not-leak")
+        .env("LD_PRELOAD", "/tmp/evil.so")
+        .env("OPENAI_API_KEY", "sk-test-must-not-leak")
+        .args(["--dry-run", "run", "codex"])
+        .output()?;
+    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
+    let req: Value = serde_json::from_slice(&fs::read(f.root.join("provider-log/request-launch-compile"))?)?;
+    let req_env = req.get("env").and_then(Value::as_array).context("launch-compile env")?;
+    assert!(req_env.iter().any(|v| v.as_str() == Some("TERM_PROGRAM=Apple_Terminal")), "{req_env:?}");
+    assert!(req_env.iter().any(|v| v.as_str() == Some("TERM=xterm-256color")), "{req_env:?}");
+    assert!(!req_env.iter().any(|v| v.as_str().is_some_and(|s| {
+        s.starts_with("AMBIENT_SECRET=")
+            || s.starts_with("LD_PRELOAD=")
+            || s.starts_with("OPENAI_API_KEY=")
+    })));
+
+    // 2. `haligward run --seat desk` forwards TERM_PROGRAM into spawned harness child env.
+    let run_out = f
+        .command()
+        .env("TERM", "xterm-256color")
+        .env("TERM_PROGRAM", "Apple_Terminal")
+        .env("AMBIENT_SECRET", "must-not-leak")
+        .env("LD_PRELOAD", "/tmp/evil.so")
+        .env("OPENAI_API_KEY", "sk-test-must-not-leak")
+        .args(["run", "codex", "--seat", "desk"])
+        .output()?;
+    assert!(run_out.status.success(), "{}", String::from_utf8_lossy(&run_out.stderr));
+    let child_env = fs::read_to_string(f.root.join("child-log.env"))?;
+    assert!(child_env.lines().any(|l| l == "TERM_PROGRAM=Apple_Terminal"), "{child_env}");
+    assert!(!child_env.contains("AMBIENT_SECRET="), "{child_env}");
+    assert!(!child_env.contains("LD_PRELOAD="), "{child_env}");
+    assert!(!child_env.contains("OPENAI_API_KEY="), "{child_env}");
+
+    // 3. `haligward up desk --attach` forwards TERM_PROGRAM to both session_host `up` and `attach`.
+    let up_att = f
+        .command()
+        .env("TERM", "xterm-256color")
+        .env("TERM_PROGRAM", "Apple_Terminal")
+        .env("AMBIENT_SECRET", "must-not-leak")
+        .env("LD_PRELOAD", "/tmp/evil.so")
+        .env("OPENAI_API_KEY", "sk-test-must-not-leak")
+        .args(["up", "desk", "--attach"])
+        .output()?;
+    assert!(up_att.status.success(), "{}", String::from_utf8_lossy(&up_att.stderr));
+    for phase in ["up", "attach"] {
+        let env_dump = fs::read_to_string(f.root.join(format!("provider-log/session-{phase}.env")))?;
+        assert!(env_dump.lines().any(|l| l == "TERM_PROGRAM=Apple_Terminal"), "{phase}: {env_dump}");
+        assert!(env_dump.lines().any(|l| l == "TERM=xterm-256color"), "{phase}: {env_dump}");
+        assert!(!env_dump.contains("AMBIENT_SECRET="), "{phase}: {env_dump}");
+        assert!(!env_dump.contains("LD_PRELOAD="), "{phase}: {env_dump}");
+        assert!(!env_dump.contains("OPENAI_API_KEY="), "{phase}: {env_dump}");
+    }
+
+    // 4. `haligward up headless-lead` preserves existing plan.json byte-for-byte and forwards mode="headless".
+    let seats = haligward_shell::launch::SeatStore::new(f.state().join("sanctuary"));
+    seats.write_launch(&haligward_wire::providers_wire::LaunchSpec::parse(&serde_json::to_vec(
+        &json!({"version":"launch-spec/v1","seat":"headless-lead","harness":"codex_cli","environment":"starter","mode":"headless"}),
+    )?)?)?;
+    let plan_path = f.state().join("sanctuary/sessions/headless-lead/plan.json");
+    let plan_bytes = br#"{"binary":"/bin/bash","args":["/tmp/run_lead.sh"],"cwd":"/tmp","env":[]}"#;
+    fs::write(&plan_path, plan_bytes)?;
+    f.ok(&["up", "headless-lead"])?;
+    assert_eq!(fs::read(&plan_path)?, plan_bytes);
+    let up_req: Value = serde_json::from_slice(&fs::read(f.root.join("provider-log/session-up"))?)?;
+    assert_eq!(up_req.pointer("/launch_specs/0/mode"), Some(&json!("headless")));
+    Ok(())
+}
