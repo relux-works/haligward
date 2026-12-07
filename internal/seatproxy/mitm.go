@@ -28,7 +28,7 @@ func (b *Broker) isMITMHost(host string) bool {
 		}
 	}
 	for _, rule := range b.cfg.CapabilityRules {
-		if strings.EqualFold(rule.MatchHost, host) {
+		if rule.MatchHost != "" && strings.EqualFold(rule.MatchHost, host) {
 			return true
 		}
 	}
@@ -83,8 +83,31 @@ func (b *Broker) handleConnect(w http.ResponseWriter, r *http.Request) {
 // hosts with ZERO TLS interception, ZERO cert minting, and ZERO secret
 // substitution.
 func (b *Broker) handleConnectPassthrough(w http.ResponseWriter, r *http.Request, host, port string) {
-	upstreamConn, err := b.dialContext(r.Context(), "tcp", net.JoinHostPort(host, port))
-	if err != nil {
+	addrs, denyReason, dialErr := resolveAndValidatePassthrough(r.Context(), host, port, b.passthroughPortSet(), b.lookupIPAddrFn())
+	if denyReason != "" {
+		b.recordAudit(AuditEvent{
+			Mode:     "mode_b",
+			Action:   "connect_ssrf_denied",
+			Method:   http.MethodConnect,
+			Host:     host,
+			Injected: false,
+			Decision: string(DecisionDeny),
+			Status:   http.StatusForbidden,
+			Error:    denyReason,
+		})
+		http.Error(w, "haligward_proxy_ssrf_denied", http.StatusForbidden)
+		return
+	}
+	// Dial only addresses from the validated snapshot. A second hostname
+	// lookup here could return a different destination.
+	var upstreamConn net.Conn
+	for _, ip := range addrs {
+		upstreamConn, dialErr = b.dialContext(r.Context(), "tcp", net.JoinHostPort(ip.String(), port))
+		if dialErr == nil || r.Context().Err() != nil {
+			break
+		}
+	}
+	if dialErr != nil {
 		b.recordAudit(AuditEvent{
 			Mode:     "mode_b",
 			Action:   "connect_passthrough_error",

@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/relux-works/haligward/internal/harnessregistry"
@@ -300,13 +304,165 @@ func MintDummyJWT(p harnessregistry.SeatProxyProfile, accountIDMacro string) (st
 	return hdr + "." + pay + "." + sig, nil
 }
 
+// SeatArtifactPerms controls access to seat-visible dummy files and directories.
+type SeatArtifactPerms struct {
+	DirMode  os.FileMode
+	FileMode os.FileMode
+	GID      int
+}
+
+func defaultSeatArtifactPerms() SeatArtifactPerms {
+	return SeatArtifactPerms{DirMode: 0o700, FileMode: 0o600, GID: -1}
+}
+
+// LookupSeatEnvGroup resolves the optional reader group before any artifacts are created.
+func LookupSeatEnvGroup(groupName string) (SeatArtifactPerms, error) {
+	if groupName == "" {
+		return defaultSeatArtifactPerms(), nil
+	}
+	group, err := user.LookupGroup(groupName)
+	if err != nil && strings.Trim(groupName, "0123456789") == "" {
+		group, err = user.LookupGroupId(groupName)
+	}
+	if err != nil {
+		return SeatArtifactPerms{}, fmt.Errorf("seatproxy: lookup seat env group %q: %w", groupName, err)
+	}
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil || gid < 0 {
+		return SeatArtifactPerms{}, fmt.Errorf("seatproxy: invalid group ID %q", group.Gid)
+	}
+	return SeatArtifactPerms{DirMode: 0o750, FileMode: 0o640, GID: gid}, nil
+}
+
+// Check existing ancestors as well as the leaf. On Darwin the system's
+// /tmp and /var aliases may enclose an artifact (including os.TempDir()).
+func rejectSeatArtifactSymlinks(path string) error {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	for p := absolute; p != filepath.Dir(p); p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if runtime.GOOS == "darwin" && p != absolute && (p == "/var" || p == "/tmp") {
+			target, err := os.Readlink(p)
+			if err == nil && (target == "private"+p || target == "/private"+p) {
+				continue
+			}
+		}
+		return fmt.Errorf("seatproxy: refusing artifact symlink %s", p)
+	}
+	return nil
+}
+
+// EnsureSeatArtifactDir creates a seat directory and explicitly sets its
+// permissions even when it already exists or the host has a restrictive umask.
+func EnsureSeatArtifactDir(dir string, perms SeatArtifactPerms) error {
+	if dir == "" {
+		return errors.New("seatproxy: empty artifact directory")
+	}
+	dir = filepath.Clean(dir)
+	if err := rejectSeatArtifactSymlinks(dir); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		parent := filepath.Dir(dir)
+		if _, err := os.Lstat(parent); errors.Is(err, os.ErrNotExist) {
+			if err := EnsureSeatArtifactDir(parent, perms); err != nil {
+				return err
+			}
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if !info.IsDir() {
+		return fmt.Errorf("seatproxy: expected a directory at %s", dir)
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if info, statErr := f.Stat(); statErr != nil {
+		return statErr
+	} else {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Uid != uint32(os.Geteuid()) {
+			return fmt.Errorf("seatproxy: refusing artifact directory %s not owned by current user", dir)
+		}
+		if info.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("seatproxy: refusing group/world-writable artifact directory %s (mode %04o)", dir, info.Mode().Perm())
+		}
+	}
+	if perms.GID >= 0 {
+		if err := f.Chown(-1, perms.GID); err != nil {
+			return err
+		}
+	}
+	return f.Chmod(perms.DirMode)
+}
+
+// WriteSeatArtifactFile publishes a complete dummy artifact with its final
+// mode and group. The parent directory's permissions are preserved.
+func WriteSeatArtifactFile(path string, data []byte, perms SeatArtifactPerms) error {
+	path = filepath.Clean(path)
+	if err := rejectSeatArtifactSymlinks(path); err != nil {
+		return err
+	}
+	parent := filepath.Dir(path)
+	info, err := os.Lstat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("seatproxy: refusing non-regular artifact %s", path)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.CreateTemp(parent, ".seat-artifact-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err == nil {
+		err = f.Chmod(perms.FileMode)
+	}
+	if err == nil && perms.GID >= 0 {
+		err = f.Chown(-1, perms.GID)
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
+}
+
 // MaterializeSeatMacroFiles writes ONLY worthless dummy macro files (and
 // optional non-secret onboarding companions) into seatDir for b. Real secrets
 // are NEVER written to disk.
 func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (map[string]string, error) {
+	return MaterializeSeatMacroFilesWithPerms(seatDir, operatorHome, b, defaultSeatArtifactPerms())
+}
+
+// MaterializeSeatMacroFilesWithPerms writes seat-visible dummy artifacts under seatDir.
+func MaterializeSeatMacroFilesWithPerms(seatDir, operatorHome string, b *SecretBinding, perms SeatArtifactPerms) (map[string]string, error) {
+	if err := EnsureSeatArtifactDir(seatDir, perms); err != nil {
+		return nil, err
+	}
 	p := b.Profile
 	harnessDir := filepath.Join(filepath.Clean(seatDir), p.Name)
-	if err := os.MkdirAll(harnessDir, 0o700); err != nil {
+	if err := EnsureSeatArtifactDir(harnessDir, perms); err != nil {
 		return nil, err
 	}
 	envOut := map[string]string{}
@@ -315,7 +471,7 @@ func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (
 	}
 	if p.AppDataEnvVar != "" {
 		appDir := filepath.Join(filepath.Clean(seatDir), p.Name+"-app-data")
-		if err := os.MkdirAll(appDir, 0o700); err != nil {
+		if err := EnsureSeatArtifactDir(appDir, perms); err != nil {
 			return nil, err
 		}
 		envOut[p.AppDataEnvVar] = appDir
@@ -333,7 +489,7 @@ func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (
 	case "jwt-auth-json":
 		if p.SeatCredRelPath != "" {
 			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCredRelPath))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			if err := ensureMacroParents(harnessDir, filepath.Dir(dst), perms); err != nil {
 				return nil, err
 			}
 			doc := map[string]any{
@@ -355,7 +511,7 @@ func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (
 			if err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(dst, append(raw, '\n'), 0o600); err != nil {
+			if err := WriteSeatArtifactFile(dst, append(raw, '\n'), perms); err != nil {
 				return nil, err
 			}
 		}
@@ -383,16 +539,16 @@ func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (
 		raw = append(raw, '\n')
 		if p.SeatCredRelPath != "" {
 			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCredRelPath))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			if err := ensureMacroParents(harnessDir, filepath.Dir(dst), perms); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(dst, raw, 0o600); err != nil {
+			if err := WriteSeatArtifactFile(dst, raw, perms); err != nil {
 				return nil, err
 			}
 		}
 		if p.AppDataEnvVar != "" {
 			appDst := filepath.Join(filepath.Clean(seatDir), p.Name+"-app-data", filepath.Base(p.SeatCredRelPath))
-			if err := os.WriteFile(appDst, raw, 0o600); err != nil {
+			if err := WriteSeatArtifactFile(appDst, raw, perms); err != nil {
 				return nil, err
 			}
 		}
@@ -400,19 +556,41 @@ func MaterializeSeatMacroFiles(seatDir, operatorHome string, b *SecretBinding) (
 		// or synthesize minimal completed onboarding flags so seat skips TUI prompt.
 		if p.SeatCompanionRel != "" {
 			compBytes := []byte(`{"onboardingComplete":true,"consumerOnboardingComplete":true}` + "\n")
-			if operatorHome != "" && p.CompanionRelPath != "" {
+			if perms.GID < 0 && operatorHome != "" && p.CompanionRelPath != "" {
 				if srcRaw, rerr := os.ReadFile(filepath.Join(operatorHome, filepath.FromSlash(p.CompanionRelPath))); rerr == nil && len(srcRaw) > 0 {
 					compBytes = srcRaw
 				}
 			}
 			dst := filepath.Join(harnessDir, filepath.FromSlash(p.SeatCompanionRel))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err == nil {
-				_ = os.WriteFile(dst, compBytes, 0o600)
+			if err := ensureMacroParents(harnessDir, filepath.Dir(dst), perms); err != nil {
+				return nil, err
+			}
+			if err := WriteSeatArtifactFile(dst, compBytes, perms); err != nil {
+				return nil, err
 			}
 		}
 	}
 
 	return envOut, nil
+}
+
+// Apply the reader group to each component of nested profile paths,
+// including directories left behind by a previous private run.
+func ensureMacroParents(root, dir string, perms SeatArtifactPerms) error {
+	if dir == root {
+		return nil
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return fmt.Errorf("seatproxy: invalid macro directory %s", dir)
+	}
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		root = filepath.Join(root, component)
+		if err := EnsureSeatArtifactDir(root, perms); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func randomHex(numBytes int) (string, error) {

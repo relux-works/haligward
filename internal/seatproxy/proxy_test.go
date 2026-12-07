@@ -32,8 +32,8 @@ func TestRunSelfTestAllPass(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("RunSelfTest failed: %+v", rep)
 	}
-	if len(rep.Checks) < 5 {
-		t.Fatalf("expected >= 5 checks, got %d", len(rep.Checks))
+	if len(rep.Checks) < 7 {
+		t.Fatalf("expected >= 7 checks, got %d", len(rep.Checks))
 	}
 }
 
@@ -124,7 +124,8 @@ func TestPathPrefixAllowlistBlocksUnallowedPathAndTraversal(t *testing.T) {
 
 	upAddr := strings.TrimPrefix(up.URL, "https://")
 	broker, err := NewBroker(BrokerConfig{
-		Bindings: []*SecretBinding{bind},
+		Bindings:     []*SecretBinding{bind},
+		LookupIPAddr: selfTestLookupIPAddr,
 		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)
 		},
@@ -453,7 +454,8 @@ func TestModeBWebSocketUpgradeAndInject(t *testing.T) {
 
 	upAddr := strings.TrimPrefix(up.URL, "https://")
 	broker, err := NewBroker(BrokerConfig{
-		Bindings: []*SecretBinding{bind},
+		Bindings:     []*SecretBinding{bind},
+		LookupIPAddr: selfTestLookupIPAddr,
 		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)
 		},
@@ -597,7 +599,8 @@ func TestBidirectionalAccountIDAliasingOverGzip(t *testing.T) {
 
 	upAddr := strings.TrimPrefix(up.URL, "https://")
 	broker, err := NewBroker(BrokerConfig{
-		Bindings: []*SecretBinding{bind},
+		Bindings:     []*SecretBinding{bind},
+		LookupIPAddr: selfTestLookupIPAddr,
 		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)
 		},

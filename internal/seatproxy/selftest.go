@@ -36,8 +36,11 @@ type SelfTestReport struct {
 // running in mode ("auto" | "base-url" | "mitm") against proxyAddr.
 func BuildSeatProxyEnv(mode, proxyAddr, caBundlePath string, bind *SecretBinding) map[string]string {
 	env := map[string]string{}
+	var p harnessregistry.SeatProxyProfile
+	if bind != nil {
+		p = bind.Profile
+	}
 	proxyURL := "http://" + proxyAddr
-	p := bind.Profile
 	m := strings.ToLower(strings.TrimSpace(mode))
 	if m == "" || m == "auto" {
 		// Default to Mode B selective HTTPS MITM when supported (covers 100% of
@@ -71,6 +74,21 @@ func BuildSeatProxyEnv(mode, proxyAddr, caBundlePath string, bind *SecretBinding
 	return env
 }
 
+// BuildSeatProxyEnvWithCapabilities includes both harness and capability exports.
+func BuildSeatProxyEnvWithCapabilities(mode, proxyAddr, caBundlePath string, bind *SecretBinding, rules []CredentialRule) map[string]string {
+	env := BuildSeatProxyEnv(mode, proxyAddr, caBundlePath, bind)
+	for k, v := range BuildCapabilitySeatEnv(proxyAddr, rules) {
+		env[k] = v
+	}
+	return env
+}
+
+const selfTestPublicIP = "93.184.216.34"
+
+func selfTestLookupIPAddr(context.Context, string) ([]net.IPAddr, error) {
+	return []net.IPAddr{{IP: net.ParseIP(selfTestPublicIP)}}, nil
+}
+
 // RunSelfTest executes a fast, hermetic localhost proof verifying:
 //  1. Mode A BASE_URL injection + SSE streaming + response reflection scrubbing.
 //  2. Mode B selective HTTPS MITM injection on an allowlisted provider host.
@@ -79,6 +97,7 @@ func BuildSeatProxyEnv(mode, proxyAddr, caBundlePath string, bind *SecretBinding
 //  4. Mode B --block-unknown returns HTTP 403 on a non-allowlisted evil host.
 //  5. Host-side OAuth refresh intercept rotates host RAM without leaking real
 //     tokens back to the seat.
+//  6. CONNECT to loopback and private destinations is refused and audited.
 func RunSelfTest() SelfTestReport {
 	report := SelfTestReport{Passed: true}
 	add := func(name string, ok bool, detail string) {
@@ -219,7 +238,7 @@ func RunSelfTest() SelfTestReport {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	routeDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		h, _, _ := net.SplitHostPort(addr)
-		if strings.EqualFold(h, evilHost) {
+		if h == selfTestPublicIP {
 			return dialer.DialContext(ctx, network, evilAddr)
 		}
 		return dialer.DialContext(ctx, network, upstreamAddr)
@@ -228,6 +247,7 @@ func RunSelfTest() SelfTestReport {
 	broker, err := NewBroker(BrokerConfig{
 		Bindings:            []*SecretBinding{bindA, bindR},
 		UpstreamDialContext: routeDial,
+		LookupIPAddr:        selfTestLookupIPAddr,
 		UpstreamTLSConfig:   &tls.Config{InsecureSkipVerify: true}, // mock localhost upstream only
 	})
 	if err != nil {
@@ -349,11 +369,26 @@ func RunSelfTest() SelfTestReport {
 			evilResp.StatusCode, !mitmed, gotEvil == "Bearer "+macroAccessA))
 	}
 
+	for _, authority := range []string{"127.0.0.1:443", "192.168.1.23:22"} {
+		host, _, _ := net.SplitHostPort(authority)
+		before := len(broker.AuditEvents())
+		status, err := selfTestConnect(proxyAddr, authority)
+		denied := false
+		for _, ev := range broker.AuditEvents()[before:] {
+			if ev.Action == "connect_ssrf_denied" && ev.Decision == string(DecisionDeny) && ev.Status == http.StatusForbidden && ev.Host == host && ev.Method == http.MethodConnect {
+				denied = true
+			}
+		}
+		add("mode_b_ssrf_denied_"+authority, err == nil && status == http.StatusForbidden && denied,
+			fmt.Sprintf("status=%d audited=%t err=%v", status, denied, err))
+	}
+
 	// Check 5: BlockNonAllowlisted denies CONNECT to evil host with 403.
 	strictBroker, err := NewBroker(BrokerConfig{
 		Bindings:            []*SecretBinding{bindA},
 		BlockNonAllowlisted: true,
 		UpstreamDialContext: routeDial,
+		LookupIPAddr:        selfTestLookupIPAddr,
 	})
 	if err != nil {
 		add("mode_b_block_unknown", false, err.Error())
@@ -363,18 +398,30 @@ func RunSelfTest() SelfTestReport {
 		if serr != nil {
 			add("mode_b_block_unknown", false, serr.Error())
 		} else {
-			conn, derr := net.DialTimeout("tcp", strictAddr, 3*time.Second)
-			if derr != nil {
-				add("mode_b_block_unknown", false, derr.Error())
-			} else {
-				_, _ = fmt.Fprintf(conn, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", evilHost, evilHost)
-				respLine, _ := bufio.NewReader(conn).ReadString('\n')
-				_ = conn.Close()
-				ok := strings.Contains(respLine, "403")
-				add("mode_b_block_unknown", ok, strings.TrimSpace(respLine))
-			}
+			status, err := selfTestConnect(strictAddr, evilHost+":443")
+			add("mode_b_block_unknown", err == nil && status == http.StatusForbidden, fmt.Sprintf("status=%d err=%v", status, err))
 		}
 	}
 
 	return report
+}
+
+func selfTestConnect(proxyAddr, authority string) (int, error) {
+	conn, err := net.DialTimeout("tcp", proxyAddr, 3*time.Second)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		return 0, err
+	}
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", authority, authority); err != nil {
+		return 0, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode, nil
 }

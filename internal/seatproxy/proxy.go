@@ -43,10 +43,13 @@ type AuditEvent struct {
 // Each Broker instance is strictly bound to one SeatID (never resolved from
 // untrusted client headers).
 type BrokerConfig struct {
-	SeatID          string
-	Bindings        []*SecretBinding
-	CapabilityRules []CredentialRule
-	CA              *EphemeralCA
+	SeatID           string
+	Bindings         []*SecretBinding
+	CapabilityRules  []CredentialRule
+	CATTL            time.Duration
+	PassthroughPorts []int
+	LookupIPAddr     func(context.Context, string) ([]net.IPAddr, error)
+	CA               *EphemeralCA
 
 	// BlockNonAllowlisted denies CONNECT requests to non-allowlisted hosts with
 	// HTTP 403 instead of transparent TCP passthrough.
@@ -68,11 +71,13 @@ type BrokerConfig struct {
 // forward proxy with ephemeral CA + pure TCP passthrough on non-allowlisted
 // hosts). Real credentials exist strictly in host RAM inside Bindings.
 type Broker struct {
-	cfg         BrokerConfig
-	ca          *EphemeralCA
-	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
-	transport   *http.Transport
-	wsTransport *http.Transport
+	allowedPassthroughPorts map[int]struct{}
+	lookupIPAddr            func(context.Context, string) ([]net.IPAddr, error)
+	cfg                     BrokerConfig
+	ca                      *EphemeralCA
+	dialContext             func(ctx context.Context, network, addr string) (net.Conn, error)
+	transport               *http.Transport
+	wsTransport             *http.Transport
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -89,10 +94,28 @@ type Broker struct {
 
 // NewBroker constructs a Broker holding real credentials strictly in RAM.
 func NewBroker(cfg BrokerConfig) (*Broker, error) {
+	if err := validateModeAMounts(cfg.CapabilityRules, cfg.Bindings); err != nil {
+		return nil, err
+	}
+	ports := cfg.PassthroughPorts
+	if len(ports) == 0 {
+		ports = DefaultPassthroughPorts()
+	}
+	allowed := make(map[int]struct{}, len(ports))
+	for _, port := range ports {
+		if port < 1 || port > 65535 {
+			return nil, fmt.Errorf("seatproxy: invalid passthrough port %d", port)
+		}
+		allowed[port] = struct{}{}
+	}
+	lookup := cfg.LookupIPAddr
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupIPAddr
+	}
 	ca := cfg.CA
 	if ca == nil {
 		var err error
-		ca, err = NewEphemeralCA()
+		ca, err = NewEphemeralCAWithOptions(EphemeralCAOptions{CATTL: cfg.CATTL})
 		if err != nil {
 			return nil, err
 		}
@@ -137,14 +160,54 @@ func NewBroker(cfg BrokerConfig) (*Broker, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Broker{
-		cfg:         cfg,
-		ca:          ca,
-		dialContext: dialFn,
-		transport:   h2Transport,
-		wsTransport: wsTransport,
-		ctx:         ctx,
-		cancel:      cancel,
+		allowedPassthroughPorts: allowed,
+		lookupIPAddr:            lookup,
+		cfg:                     cfg,
+		ca:                      ca,
+		dialContext:             dialFn,
+		transport:               h2Transport,
+		wsTransport:             wsTransport,
+		ctx:                     ctx,
+		cancel:                  cancel,
 	}, nil
+}
+
+func (b *Broker) passthroughPortSet() map[int]struct{} { return b.allowedPassthroughPorts }
+
+func (b *Broker) lookupIPAddrFn() func(context.Context, string) ([]net.IPAddr, error) {
+	return b.lookupIPAddr
+}
+
+func mountMatches(mount, reqPath string) bool {
+	return reqPath == mount || strings.HasPrefix(reqPath, mount+"/")
+}
+
+func validateModeAMounts(rules []CredentialRule, bindings []*SecretBinding) error {
+	var mounts []string
+	for _, bind := range bindings {
+		if bind == nil {
+			return errors.New("seatproxy: nil harness binding")
+		}
+		if bind.Profile.ModeAMount != "" {
+			mounts = append(mounts, strings.TrimRight(bind.Profile.ModeAMount, "/"))
+		}
+	}
+	for _, rule := range rules {
+		if (rule.ModeAMount == "") != (rule.ModeAUpstream == nil) {
+			return errors.New("seatproxy: incomplete capability mount")
+		}
+		if rule.ModeAMount != "" {
+			mounts = append(mounts, strings.TrimRight(rule.ModeAMount, "/"))
+		}
+	}
+	for i, mount := range mounts {
+		for _, other := range mounts[:i] {
+			if mountMatches(mount, other) || mountMatches(other, mount) {
+				return fmt.Errorf("seatproxy: overlapping Mode A mounts %q and %q", mount, other)
+			}
+		}
+	}
+	return nil
 }
 
 // CA returns the ephemeral local root CA used for selective Mode B MITM.
@@ -203,6 +266,9 @@ func (b *Broker) StartUnix(sockPath string, allowedUID uint32, mode os.FileMode)
 	srv := &http.Server{
 		Handler:           b,
 		ReadHeaderTimeout: 30 * time.Second,
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+			return context.WithValue(ctx, unixPeerCtxKey{}, true)
+		},
 	}
 	b.mu.Lock()
 	b.unixLn = authLn
@@ -284,7 +350,12 @@ func (b *Broker) allRealSecrets() []string {
 }
 
 func (b *Broker) responseReplacePairs() []replacePair {
-	pairs := secretPairs(b.allRealSecrets())
+	var pairs []replacePair
+	for _, secret := range b.allRealSecrets() {
+		if secret != "" {
+			pairs = append(pairs, replacePair{from: []byte(secret), to: []byte(redactedMarker)})
+		}
+	}
 	for _, bind := range b.cfg.Bindings {
 		pairs = append(pairs, bind.AccountIDReplacePairs()...)
 	}
@@ -307,7 +378,140 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.handleModeA(w, r, bind, upstream, restPath)
 		return
 	}
+	if rule, rawRest := b.matchCapabilityModeA(r.URL.Path, r.URL.RawPath); rule != nil {
+		b.handleCapabilityModeA(w, r, rule, rawRest)
+		return
+	}
 	http.Error(w, "haligward_proxy_unknown_route", http.StatusNotFound)
+}
+
+// matchCapabilityModeA routes on the decoded path and preserves the original
+// escaping of the suffix, even when the mount itself was percent-encoded.
+func (b *Broker) matchCapabilityModeA(reqPath, rawPath string) (*CredentialRule, string) {
+	var best *CredentialRule
+	for i := range b.cfg.CapabilityRules {
+		rule := &b.cfg.CapabilityRules[i]
+		if rule.ModeAMount != "" && mountMatches(rule.ModeAMount, reqPath) && (best == nil || len(rule.ModeAMount) > len(best.ModeAMount)) {
+			best = rule
+		}
+	}
+	if best == nil || rawPath == "" {
+		return best, ""
+	}
+	// Each escape represents exactly one byte of URL.Path.
+	offset := 0
+	for i := 0; i < len(best.ModeAMount) && offset < len(rawPath); i++ {
+		if rawPath[offset] == '%' {
+			offset += 3
+		} else {
+			offset++
+		}
+	}
+	if offset >= len(rawPath) {
+		return best, ""
+	}
+	suffix := rawPath[offset:]
+	// The separator belongs to the mount boundary, even when encoded.
+	if len(suffix) >= 3 && strings.EqualFold(suffix[:3], "%2f") {
+		suffix = "/" + suffix[3:]
+	}
+	return best, suffix
+}
+
+type unixPeerCtxKey struct{}
+
+// checkModeALoopbackCaller rejects browser cross-origin and DNS-rebinding calls
+// against Mode A loopback mounts (Host must be loopback on TCP; Origin and
+// cross-site Sec-Fetch-Site are always refused).
+func checkModeALoopbackCaller(r *http.Request) (bool, string) {
+	if strings.TrimSpace(r.Header.Get("Origin")) != "" {
+		return false, "origin_denied"
+	}
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "none" && sfs != "same-origin" {
+		return false, "cross_site_denied"
+	}
+	if isUnix, _ := r.Context().Value(unixPeerCtxKey{}).(bool); isUnix {
+		return true, ""
+	}
+	if strings.TrimSpace(r.Host) != "" {
+		h, _ := splitHostPortDefault(r.Host, "")
+		if h != "127.0.0.1" && h != "localhost" && h != "::1" {
+			return false, "host_header_denied"
+		}
+	}
+	return true, ""
+}
+
+func (b *Broker) handleCapabilityModeA(w http.ResponseWriter, r *http.Request, rule *CredentialRule, rawRest string) {
+	upstream := rule.ModeAUpstream
+	unsafePath := capabilityPathTraversal(r.URL.Path) || capabilityPathTraversal(r.URL.RawPath)
+	rest := strings.TrimPrefix(r.URL.Path, rule.ModeAMount)
+	if rest == "" {
+		rest = "/"
+	}
+	ev := AuditEvent{Mode: "mode_a", Provider: rule.Provider, Method: r.Method, Host: upstream.Host, Path: rest}
+	if okCaller, callerReason := checkModeALoopbackCaller(r); !okCaller {
+		ev.Decision, ev.Action, ev.Status, ev.Error = string(DecisionDenyPolicy), "capability_denied", http.StatusForbidden, callerReason
+		b.recordAudit(ev)
+		http.Error(w, "haligward_proxy_"+callerReason, ev.Status)
+		return
+	}
+	decision, reason := DecisionDenyPolicy, "path_traversal_denied"
+	if !unsafePath {
+		decision, reason = evaluateCapabilityRule(rule, rest, rawRest, r.URL.RawQuery, r.Method)
+	}
+	ev.Decision = string(decision)
+	if decision == DecisionDenyPolicy || decision == DecisionDenyScope {
+		ev.Action, ev.Status, ev.Error = "capability_denied", http.StatusForbidden, reason
+		b.recordAudit(ev)
+		http.Error(w, "haligward_proxy_"+reason, ev.Status)
+		return
+	}
+	out := r.Clone(r.Context())
+	injected, err := injectCapabilityHeader(r.Context(), out.Header, rule)
+	if err != nil {
+		ev.Action, ev.Status, ev.Decision = "capability_token_error", http.StatusBadGateway, string(DecisionDenyPolicy)
+		ev.Error = "token source failed"
+		b.recordAudit(ev)
+		http.Error(w, "haligward_proxy_token_source_error", ev.Status)
+		return
+	}
+	ev.Injected = injected
+	if !injected {
+		ev.Decision = string(DecisionAllowNoSwap)
+	}
+	suffix := &url.URL{Path: rest, RawPath: rawRest}
+	base := *upstream
+	if base.Path == "" {
+		base.Path = "/"
+	}
+	target := base.JoinPath(suffix.EscapedPath())
+	rp := httputil.ReverseProxy{
+		Transport:     b.selectTransport(r),
+		FlushInterval: -1,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			u := *target
+			u.RawQuery, u.ForceQuery = r.URL.RawQuery, r.URL.ForceQuery
+			pr.Out.URL, pr.Out.Host = &u, u.Host
+			pr.Out.Header.Del("Accept-Encoding")
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			b.scrubResponse(resp)
+			if ce := resp.Header.Get("Content-Encoding"); resp.Body != http.NoBody && ce != "" && !strings.EqualFold(ce, "identity") {
+				return errors.New("unsupported response encoding")
+			}
+			ev.Action, ev.Status = "capability_forward", resp.StatusCode
+			b.recordAudit(ev)
+			return nil
+		},
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
+			ev.Action, ev.Status = "upstream_error", http.StatusBadGateway
+			ev.Error = "upstream request failed"
+			b.recordAudit(ev)
+			http.Error(rw, "haligward_proxy_upstream_error", ev.Status)
+		},
+	}
+	rp.ServeHTTP(w, out)
 }
 
 func (b *Broker) matchModeA(reqPath string) (*SecretBinding, *url.URL, string, bool) {
@@ -317,7 +521,7 @@ func (b *Broker) matchModeA(reqPath string) (*SecretBinding, *url.URL, string, b
 			continue
 		}
 		mount := strings.TrimRight(p.ModeAMount, "/")
-		if reqPath == mount || strings.HasPrefix(reqPath, mount+"/") {
+		if mountMatches(mount, reqPath) {
 			u, err := url.Parse(p.ModeAUpstream)
 			if err != nil {
 				continue
@@ -333,6 +537,21 @@ func (b *Broker) matchModeA(reqPath string) (*SecretBinding, *url.URL, string, b
 }
 
 func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *SecretBinding, upstream *url.URL, restPath string) {
+	if okCaller, callerReason := checkModeALoopbackCaller(r); !okCaller {
+		b.recordAudit(AuditEvent{
+			Mode:     "mode_a",
+			Action:   "mode_a_denied",
+			Harness:  bind.Profile.Name,
+			Method:   r.Method,
+			Host:     upstream.Host,
+			Path:     restPath,
+			Decision: string(DecisionDenyPolicy),
+			Status:   http.StatusForbidden,
+			Error:    callerReason,
+		})
+		http.Error(w, "haligward_proxy_"+callerReason, http.StatusForbidden)
+		return
+	}
 	injected := false
 	rp := &httputil.ReverseProxy{
 		Transport:     b.selectTransport(r),
@@ -426,10 +645,27 @@ func (b *Broker) scrubResponse(resp *http.Response) {
 		}
 	}
 	if ce == "" || ce == "identity" {
-		resp.Body = newStreamReplacer(resp.Body, pairs)
+		resp.Body = &scrubbedResponseBody{
+			ReadCloser: &streamReplacer{src: resp.Body, pairs: pairs},
+			resp:       resp,
+			pairs:      pairs,
+		}
 		resp.ContentLength = -1
 		resp.Header.Del("Content-Length")
 	}
+}
+
+// ReverseProxy closes the body after EOF and before forwarding trailers.
+type scrubbedResponseBody struct {
+	io.ReadCloser
+	resp  *http.Response
+	pairs []replacePair
+}
+
+func (b *scrubbedResponseBody) Close() error {
+	err := b.ReadCloser.Close()
+	rewriteHeaders(b.resp.Trailer, b.pairs)
+	return err
 }
 
 type gzipBodyCloser struct {

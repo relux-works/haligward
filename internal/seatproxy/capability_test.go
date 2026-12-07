@@ -171,9 +171,10 @@ func TestCapabilityProxyL7PolicyGitHubGitLabAxiloomAndEvilSink(t *testing.T) {
 	broker, err := NewBroker(BrokerConfig{
 		SeatID:          "hw-seat-alpha",
 		CapabilityRules: allRules,
+		LookupIPAddr:    selfTestLookupIPAddr,
 		UpstreamDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			h, _, _ := net.SplitHostPort(addr)
-			if strings.EqualFold(h, evilHost) {
+			if h == selfTestPublicIP {
 				return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, evilAddr)
 			}
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, upAddr)

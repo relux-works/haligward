@@ -54,7 +54,11 @@ type GitLabPolicySpec struct {
 // APIPolicySpec configures Axiloom or any generic HTTPS bearer/header tool.
 type APIPolicySpec struct {
 	Provider     string   `json:"provider"`
-	Host         string   `json:"host"`
+	Host         string   `json:"host,omitempty"`
+	Mount        string   `json:"mount,omitempty"`
+	Upstream     string   `json:"upstream,omitempty"`
+	MacroEnvVar  string   `json:"macro_env_var,omitempty"`
+	URLEnvVar    string   `json:"url_env_var,omitempty"`
 	MatchPaths   []string `json:"match_paths,omitempty"`
 	MatchMethods []string `json:"match_methods,omitempty"`
 	DenyMethods  []string `json:"deny_methods,omitempty"`
@@ -145,13 +149,16 @@ func (cfg PolicyConfig) BuildCapabilityRules(lookupEnv func(string) string) ([]C
 		if err != nil {
 			return nil, err
 		}
-		rule, rerr := NewBearerAPIRule(api.Provider, api.Host, api.MatchPaths, api.MatchMethods, api.DenyMethods, api.Header, api.Macro, src)
+		rule, rerr := NewBearerAPIRuleWithMount(api.Provider, api.Host, api.MatchPaths, api.MatchMethods, api.DenyMethods, api.Header, api.Macro, src, api.Mount, api.Upstream, api.MacroEnvVar, api.URLEnvVar)
 		if rerr != nil {
 			return nil, rerr
 		}
 		out = append(out, rule)
 	}
 
+	if err := validateModeAMounts(out, nil); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

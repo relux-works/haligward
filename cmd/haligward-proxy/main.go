@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/relux-works/haligward/internal/harnessregistry"
 	"github.com/relux-works/haligward/internal/seatproxy"
@@ -90,15 +91,25 @@ func cmdSelfTest(args []string, stdout, stderr io.Writer) int {
 }
 
 type runSummary struct {
-	SeatID          string                    `json:"seat_id,omitempty"`
-	ListenAddr      string                    `json:"listen_addr"`
-	UnixSocket      string                    `json:"unix_socket,omitempty"`
-	SignSocket      string                    `json:"sign_socket,omitempty"`
-	SignPublicKey   string                    `json:"sign_public_key,omitempty"`
-	CABundlePath    string                    `json:"ca_bundle_path,omitempty"`
-	SeatEnvDir      string                    `json:"seat_env_dir,omitempty"`
-	CapabilityRules int                       `json:"capability_rules,omitempty"`
-	Profiles        map[string]profileSummary `json:"profiles"`
+	Capabilities    map[string]capabilitySummary `json:"capabilities,omitempty"`
+	CapabilityEnv   map[string]string            `json:"capability_env,omitempty"`
+	SeatID          string                       `json:"seat_id,omitempty"`
+	ListenAddr      string                       `json:"listen_addr"`
+	UnixSocket      string                       `json:"unix_socket,omitempty"`
+	SignSocket      string                       `json:"sign_socket,omitempty"`
+	SignPublicKey   string                       `json:"sign_public_key,omitempty"`
+	CABundlePath    string                       `json:"ca_bundle_path,omitempty"`
+	SeatEnvDir      string                       `json:"seat_env_dir,omitempty"`
+	CapabilityRules int                          `json:"capability_rules,omitempty"`
+	Profiles        map[string]profileSummary    `json:"profiles"`
+}
+
+// capabilitySummary is seat-visible. Keep host token sources out of ready metadata.
+type capabilitySummary struct {
+	Host     string `json:"host,omitempty"`
+	Mount    string `json:"mount,omitempty"`
+	ModeAURL string `json:"mode_a_url,omitempty"`
+	Macro    string `json:"macro,omitempty"`
 }
 
 type profileSummary struct {
@@ -128,6 +139,19 @@ func resolveTokenFiles(flagPtrs map[string]*string) map[string]string {
 	return out
 }
 
+func registerBrokerFlags(fs *flag.FlagSet) (*time.Duration, *string) {
+	ttl := fs.Duration("ca-ttl", seatproxy.DefaultCATTL, "lifetime of the ephemeral proxy CA")
+	ports := fs.String("passthrough-ports", "443", "comma-separated ports allowed for CONNECT passthrough")
+	return ttl, ports
+}
+
+func parseBrokerFlags(ttl time.Duration, ports string) ([]int, error) {
+	if err := seatproxy.ValidateCATTL(ttl); err != nil {
+		return nil, err
+	}
+	return seatproxy.ParsePassthroughPorts(ports)
+}
+
 func cmdRun(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -141,17 +165,29 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	signingKeyFile := fs.String("signing-key-file", "", "explicit 0600 Ed25519 signing key file for --sign-sock (never auto-scrapes ~/.ssh or Keychain)")
 	signNamespaces := fs.String("sign-namespaces", "git", "comma-separated allowed SSHSIG namespaces for --sign-sock (Phase-1 default: git)")
 	harnessesCSV := fs.String("harnesses", "", "comma-separated profile names (default: all; pass 'none' to disable LLM profiles)")
+	seatEnvGroup := fs.String("seat-env-group", "", "optional group allowed to read seat artifacts")
 	seatEnvDir := fs.String("seat-env-dir", "", "optional directory to write CA bundle and dummy seat macro files")
 	operatorHome := fs.String("operator-home", "", "operator home directory for file-backed credentials (never reads Keychain)")
 	blockUnknown := fs.Bool("block-unknown", false, "return 403 on CONNECT to non-allowlisted hosts instead of pure TCP passthrough")
 	readyFile := fs.String("ready-file", "", "optional path to write ready JSON metadata (contains zero real secrets)")
 	auditStderr := fs.Bool("audit-stderr", false, "log sanitized proxy audit events to stderr")
 	auditLog := fs.String("audit-log", "", "optional 0600 JSONL host audit log file path (contains zero real secrets)")
+	caTTL, passthroughPorts := registerBrokerFlags(fs)
 	tokFlags := registerTokenFileFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 
+	ports, err := parseBrokerFlags(*caTTL, *passthroughPorts)
+	if err != nil {
+		fmt.Fprintf(stderr, "haligward-proxy: %v\n", err)
+		return 2
+	}
+	seatPerms, err := seatproxy.LookupSeatEnvGroup(*seatEnvGroup)
+	if err != nil {
+		fmt.Fprintf(stderr, "haligward-proxy: %v\n", err)
+		return 2
+	}
 	resolvedSeatID := strings.TrimSpace(*seatID)
 	var capRules []seatproxy.CredentialRule
 	if strings.TrimSpace(*policyPath) != "" {
@@ -209,7 +245,18 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		summary.Profiles[p.Name] = profileSummary{Loaded: true}
 	}
 
-	auditSink, closeAudit, aerr := makeAuditSink(*auditStderr, strings.TrimSpace(*auditLog), stderr)
+	auditLogClean := strings.TrimSpace(*auditLog)
+	if auditLogClean != "" && strings.TrimSpace(*seatEnvDir) != "" {
+		absLog, err1 := filepath.Abs(auditLogClean)
+		absSeat, err2 := filepath.Abs(strings.TrimSpace(*seatEnvDir))
+		if err1 == nil && err2 == nil {
+			if rel, rerr := filepath.Rel(absSeat, absLog); rerr == nil && filepath.IsLocal(rel) {
+				fmt.Fprintln(stderr, "haligward-proxy: refusing --audit-log inside --seat-env-dir")
+				return 2
+			}
+		}
+	}
+	auditSink, closeAudit, aerr := makeAuditSink(*auditStderr, auditLogClean, stderr)
 	if aerr != nil {
 		fmt.Fprintf(stderr, "haligward-proxy: %v\n", aerr)
 		return 1
@@ -221,6 +268,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		Bindings:            bindings,
 		CapabilityRules:     capRules,
 		BlockNonAllowlisted: *blockUnknown,
+		CATTL:               *caTTL,
+		PassthroughPorts:    ports,
 		AuditSink:           auditSink,
 	})
 	if err != nil {
@@ -235,6 +284,15 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	summary.ListenAddr = boundAddr
+	summary.CapabilityEnv = seatproxy.BuildCapabilitySeatEnv(boundAddr, capRules)
+	summary.Capabilities = make(map[string]capabilitySummary, len(capRules))
+	for _, rule := range capRules {
+		entry := capabilitySummary{Host: rule.MatchHost, Mount: rule.ModeAMount, Macro: rule.Macro}
+		if rule.ModeAMount != "" {
+			entry.ModeAURL = "http://" + boundAddr + rule.ModeAMount
+		}
+		summary.Capabilities[rule.Provider] = entry
+	}
 
 	if strings.TrimSpace(*unixSocket) != "" {
 		if *allowUID < 0 {
@@ -292,19 +350,27 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 
 	if strings.TrimSpace(*seatEnvDir) != "" {
 		caPath := filepath.Join(*seatEnvDir, "ca-bundle.pem")
-		if err := broker.CA().WriteCombinedCABundle(caPath); err != nil {
+		if err := seatproxy.EnsureSeatArtifactDir(*seatEnvDir, seatPerms); err != nil {
+			fmt.Fprintf(stderr, "haligward-proxy: prepare seat env directory: %v\n", err)
+			return 1
+		}
+		caFileMode := os.FileMode(0o644)
+		if seatPerms.GID >= 0 {
+			caFileMode = seatPerms.FileMode
+		}
+		if err := broker.CA().WriteCombinedCABundleWithPerms(caPath, seatPerms.DirMode, caFileMode, seatPerms.GID); err != nil {
 			fmt.Fprintf(stderr, "haligward-proxy: write CA bundle: %v\n", err)
 			return 1
 		}
 		summary.CABundlePath = caPath
 		summary.SeatEnvDir = *seatEnvDir
 		for _, bind := range bindings {
-			envMap, merr := seatproxy.MaterializeSeatMacroFiles(*seatEnvDir, opHome, bind)
+			envMap, merr := seatproxy.MaterializeSeatMacroFilesWithPerms(*seatEnvDir, opHome, bind, seatPerms)
 			if merr != nil {
 				fmt.Fprintf(stderr, "haligward-proxy: materialize seat macros for %s: %v\n", bind.Profile.Name, merr)
 				return 1
 			}
-			for k, v := range seatproxy.BuildSeatProxyEnv("mitm", boundAddr, caPath, bind) {
+			for k, v := range seatproxy.BuildSeatProxyEnvWithCapabilities("mitm", boundAddr, caPath, bind, capRules) {
 				envMap[k] = v
 			}
 			ps := summary.Profiles[bind.Profile.Name]
@@ -319,7 +385,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	metaJSON, _ := json.MarshalIndent(summary, "", "  ")
 	metaJSON = append(metaJSON, '\n')
 	if strings.TrimSpace(*readyFile) != "" {
-		if err := os.WriteFile(*readyFile, metaJSON, 0o600); err != nil {
+		if err := seatproxy.WriteSeatArtifactFile(*readyFile, metaJSON, seatPerms); err != nil {
 			fmt.Fprintf(stderr, "haligward-proxy: write ready file: %v\n", err)
 			return 1
 		}
@@ -341,8 +407,14 @@ func cmdExec(args []string, stdout, stderr io.Writer) int {
 	blockUnknown := fs.Bool("block-unknown", false, "return 403 on CONNECT to non-allowlisted hosts instead of pure TCP passthrough")
 	auditStderr := fs.Bool("audit-stderr", false, "log sanitized proxy audit events to stderr")
 	keepSeatDir := fs.Bool("keep-seat-dir", false, "preserve ephemeral dummy seat directory after exit")
+	caTTL, passthroughPorts := registerBrokerFlags(fs)
 	tokFlags := registerTokenFileFlags(fs)
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	ports, err := parseBrokerFlags(*caTTL, *passthroughPorts)
+	if err != nil {
+		fmt.Fprintf(stderr, "haligward-proxy: %v\n", err)
 		return 2
 	}
 	cmdArgs := fs.Args()
@@ -393,6 +465,8 @@ func cmdExec(args []string, stdout, stderr io.Writer) int {
 	broker, err := seatproxy.NewBroker(seatproxy.BrokerConfig{
 		Bindings:            []*seatproxy.SecretBinding{bind},
 		BlockNonAllowlisted: *blockUnknown,
+		CATTL:               *caTTL,
+		PassthroughPorts:    ports,
 		AuditSink:           auditSink,
 	})
 	if err != nil {
@@ -532,9 +606,17 @@ func makeAuditSink(toStderr bool, logPath string, stderr io.Writer) (func(seatpr
 		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err != nil {
 			return nil, func() {}, err
 		}
-		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 		if err != nil {
 			return nil, func() {}, err
+		}
+		info, serr := f.Stat()
+		if serr != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+			_ = f.Close()
+			if serr != nil {
+				return nil, func() {}, serr
+			}
+			return nil, func() {}, fmt.Errorf("haligward-proxy: refusing audit log %s with unsafe mode %04o (want 0600 regular file)", logPath, info.Mode().Perm())
 		}
 		logFile = f
 	}

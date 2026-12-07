@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // InjectMode defines how a CredentialRule substitutes a seat's dummy macro
@@ -88,9 +91,9 @@ func LoadStaticTokenFile(name, path string) (*StaticTokenSource, error) {
 	return NewStaticTokenSource(name, string(raw))
 }
 
-func (s *StaticTokenSource) Name() string                              { return s.name }
-func (s *StaticTokenSource) Token(_ context.Context) (string, error)   { return s.token, nil }
-func (s *StaticTokenSource) AllActiveSecrets() []string                { return []string{s.token} }
+func (s *StaticTokenSource) Name() string                            { return s.name }
+func (s *StaticTokenSource) Token(_ context.Context) (string, error) { return s.token, nil }
+func (s *StaticTokenSource) AllActiveSecrets() []string              { return []string{s.token} }
 
 // DynamicTokenSource wraps a thread-safe provider function (e.g., GitLab
 // scoped project/group token mint+revoke or external refresher) in host RAM.
@@ -172,6 +175,10 @@ func appendSecretBounded(hist []string, sec string, maxN int) []string {
 // CredentialRule declaratively binds a host-RAM TokenSource to an exact L7
 // (host, path_prefix, method) capability boundary for one seat.
 type CredentialRule struct {
+	ModeAMount    string
+	ModeAUpstream *url.URL
+	MacroEnvVar   string
+	URLEnvVar     string
 	Provider      string
 	MatchHost     string
 	MatchPaths    []string
@@ -332,11 +339,75 @@ func NewGitLabRepoRules(host string, repos []string, readOnly bool, gitMacro, ap
 // NewBearerAPIRule constructs a declarative L7 capability rule for Axiloom or
 // any generic HTTPS bearer/header API.
 func NewBearerAPIRule(provider, host string, matchPaths, matchMethods, denyMethods []string, headerName, macro string, src TokenSource) (CredentialRule, error) {
+	return NewBearerAPIRuleWithMount(provider, host, matchPaths, matchMethods, denyMethods, headerName, macro, src, "", "", "", "")
+}
+
+var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+var reservedSeatEnvKeys = map[string]struct{}{
+	"HTTPS_PROXY":                     {},
+	"HTTP_PROXY":                      {},
+	"NO_PROXY":                        {},
+	"SSL_CERT_FILE":                   {},
+	"NODE_EXTRA_CA_CERTS":             {},
+	"REQUESTS_CA_BUNDLE":              {},
+	"CURL_CA_BUNDLE":                  {},
+	"GRPC_DEFAULT_SSL_ROOTS_FILE_PATH": {},
+	"PATH":                            {},
+	"HOME":                            {},
+	"LD_PRELOAD":                      {},
+	"DYLD_INSERT_LIBRARIES":           {},
+}
+
+func isLoopbackUpstreamHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return ip.Unmap().IsLoopback()
+	}
+	return false
+}
+
+// NewBearerAPIRuleWithMount optionally exposes the same policy on a local Mode A mount.
+func NewBearerAPIRuleWithMount(provider, host string, matchPaths, matchMethods, denyMethods []string, headerName, macro string, src TokenSource, mount, upstream, macroEnvVar, urlEnvVar string) (CredentialRule, error) {
+	if (mount == "") != (upstream == "") {
+		return CredentialRule{}, errors.New("seatproxy: mount and upstream must be configured together")
+	}
+	for _, key := range []string{macroEnvVar, urlEnvVar} {
+		if key != "" {
+			if !envKey.MatchString(key) {
+				return CredentialRule{}, fmt.Errorf("seatproxy: invalid environment key %q", key)
+			}
+			if _, reserved := reservedSeatEnvKeys[strings.ToUpper(key)]; reserved {
+				return CredentialRule{}, fmt.Errorf("seatproxy: reserved environment key %q", key)
+			}
+		}
+	}
+	var target *url.URL
+	if mount != "" {
+		mount = strings.TrimRight(mount, "/")
+		invalidChar := strings.IndexFunc(mount, func(r rune) bool {
+			return unicode.IsSpace(r) || r < 0x20 || r == 0x7f
+		})
+		if !strings.HasPrefix(mount, "/") || mount == "/healthz" || capabilityPathTraversal(mount) || strings.ContainsAny(mount, "?#") || invalidChar >= 0 {
+			return CredentialRule{}, fmt.Errorf("seatproxy: invalid capability mount %q", mount)
+		}
+		var err error
+		target, err = url.Parse(upstream)
+		if err != nil || target.Hostname() == "" || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil || target.RawQuery != "" || target.ForceQuery || strings.Contains(upstream, "#") {
+			return CredentialRule{}, errors.New("seatproxy: invalid capability upstream")
+		}
+		if target.Scheme == "http" && !isLoopbackUpstreamHost(target.Hostname()) {
+			return CredentialRule{}, fmt.Errorf("seatproxy: cleartext http upstream %q is restricted to loopback hosts", upstream)
+		}
+	}
 	if src == nil {
 		return CredentialRule{}, fmt.Errorf("seatproxy: %s rule requires non-nil TokenSource", provider)
 	}
 	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" {
+	if host == "" && mount == "" {
 		return CredentialRule{}, fmt.Errorf("seatproxy: %s rule requires MatchHost", provider)
 	}
 	mode := InjectBearer
@@ -349,16 +420,56 @@ func NewBearerAPIRule(provider, host string, matchPaths, matchMethods, denyMetho
 		macro = "hwproxy_dummy_" + strings.ToLower(strings.TrimSpace(provider))
 	}
 	return CredentialRule{
-		Provider:     provider,
-		MatchHost:    host,
-		MatchPaths:   matchPaths,
-		MatchMethods: matchMethods,
-		DenyMethods:  denyMethods,
-		InjectMode:   mode,
-		InjectHeader: headerName,
-		Macro:        macro,
-		Source:       src,
+		Provider:      provider,
+		ModeAMount:    mount,
+		ModeAUpstream: target,
+		MacroEnvVar:   macroEnvVar,
+		URLEnvVar:     urlEnvVar,
+		MatchHost:     host,
+		MatchPaths:    matchPaths,
+		MatchMethods:  matchMethods,
+		DenyMethods:   denyMethods,
+		InjectMode:    mode,
+		InjectHeader:  headerName,
+		Macro:         macro,
+		Source:        src,
 	}, nil
+}
+
+// BuildCapabilitySeatEnv exports only the dummy credentials and local URLs
+// selected by the operator's policy.
+func BuildCapabilitySeatEnv(proxyAddr string, rules []CredentialRule) map[string]string {
+	env := make(map[string]string)
+	for _, rule := range rules {
+		key := rule.MacroEnvVar
+		if key == "" && rule.ModeAMount != "" && rule.Provider != "" {
+			key = sanitizeEnvIdent(rule.Provider) + "_DUMMY_MACRO"
+		}
+		if key != "" && rule.Macro != "" {
+			env[key] = rule.Macro
+		}
+		if rule.ModeAMount != "" && proxyAddr != "" && rule.URLEnvVar != "" {
+			env[rule.URLEnvVar] = "http://" + proxyAddr + rule.ModeAMount
+		}
+	}
+	return env
+}
+
+func sanitizeEnvIdent(provider string) string {
+	ident := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		default:
+			return '_'
+		}
+	}, provider)
+	if ident != "" && ident[0] >= '0' && ident[0] <= '9' {
+		return "_" + ident
+	}
+	return ident
 }
 
 func validRepoSlug(repo string) bool {
@@ -384,63 +495,55 @@ func validRepoSlug(repo string) bool {
 //     DenyPaths, DenyQuerySubs, MatchMethods, or outside all MatchPaths fails
 //     closed with DecisionDenyPolicy or DecisionDenyScope (HTTP 403).
 func evaluateCapabilityHost(rules []CredentialRule, host, reqPath, rawPath, rawQuery, method string) (*CredentialRule, PolicyDecision, string) {
-	var hostRules []*CredentialRule
+	var matched *CredentialRule
+	verdict := DecisionPassthrough
+	var reason string
 	for i := range rules {
-		if strings.EqualFold(rules[i].MatchHost, host) {
-			hostRules = append(hostRules, &rules[i])
-		}
-	}
-	if len(hostRules) == 0 {
-		return nil, DecisionPassthrough, ""
-	}
-	// Reject path traversal immediately on capability-managed hosts.
-	if strings.Contains(reqPath, "..") || strings.Contains(rawPath, "..") {
-		return hostRules[0], DecisionDenyPolicy, "path_traversal_denied"
-	}
-
-	upperMethod := strings.ToUpper(strings.TrimSpace(method))
-	var deniedRule *CredentialRule
-	var deniedReason string
-
-	for _, rule := range hostRules {
-		if !capabilityPathMatches(rule.MatchPaths, reqPath, rawPath) {
+		rule := &rules[i]
+		if rule.MatchHost == "" || !strings.EqualFold(rule.MatchHost, host) {
 			continue
 		}
-		// Path matched this rule: check explicit denies first (deny wins!).
-		for _, dm := range rule.DenyMethods {
-			if strings.EqualFold(dm, upperMethod) {
-				deniedRule = rule
-				deniedReason = "method_denied:" + upperMethod
-				goto nextRule
-			}
+		decision, why := evaluateCapabilityRule(rule, reqPath, rawPath, rawQuery, method)
+		if decision == DecisionAllowInject {
+			return rule, decision, why
 		}
-		for _, dp := range rule.DenyPaths {
-			if pathHasSegmentOrSuffix(reqPath, dp) || pathHasSegmentOrSuffix(rawPath, dp) {
-				deniedRule = rule
-				deniedReason = "path_denied:" + dp
-				goto nextRule
-			}
+		if matched == nil || decision == DecisionDenyPolicy {
+			matched, verdict, reason = rule, decision, why
 		}
-		for _, dq := range rule.DenyQuerySubs {
-			if dq != "" && strings.Contains(strings.ToLower(rawQuery), strings.ToLower(dq)) {
-				deniedRule = rule
-				deniedReason = "query_denied:" + dq
-				goto nextRule
-			}
-		}
-		if len(rule.MatchMethods) > 0 && !methodInList(upperMethod, rule.MatchMethods) {
-			deniedRule = rule
-			deniedReason = "method_not_allowed:" + upperMethod
-			goto nextRule
-		}
-		return rule, DecisionAllowInject, ""
-	nextRule:
 	}
+	return matched, verdict, reason
+}
 
-	if deniedRule != nil {
-		return deniedRule, DecisionDenyPolicy, deniedReason
+func capabilityPathTraversal(p string) bool {
+	lower := strings.ToLower(p)
+	return strings.Contains(p, "..") || strings.Contains(p, `\`) || strings.Contains(lower, "%2e") || strings.Contains(lower, "%5c")
+}
+
+func evaluateCapabilityRule(rule *CredentialRule, reqPath, rawPath, rawQuery, method string) (PolicyDecision, string) {
+	if capabilityPathTraversal(reqPath) || capabilityPathTraversal(rawPath) {
+		return DecisionDenyPolicy, "path_traversal_denied"
 	}
-	return hostRules[0], DecisionDenyScope, "path_outside_seat_scope"
+	if !capabilityPathMatches(rule.MatchPaths, reqPath, rawPath) {
+		return DecisionDenyScope, "path_outside_seat_scope"
+	}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if methodInList(method, rule.DenyMethods) {
+		return DecisionDenyPolicy, "method_denied:" + method
+	}
+	for _, p := range rule.DenyPaths {
+		if pathHasSegmentOrSuffix(reqPath, p) || pathHasSegmentOrSuffix(rawPath, p) || pathHasSegmentOrSuffix(path.Clean(reqPath), p) {
+			return DecisionDenyPolicy, "path_denied:" + p
+		}
+	}
+	for _, q := range rule.DenyQuerySubs {
+		if q != "" && strings.Contains(strings.ToLower(rawQuery), strings.ToLower(q)) {
+			return DecisionDenyPolicy, "query_denied:" + q
+		}
+	}
+	if len(rule.MatchMethods) > 0 && !methodInList(method, rule.MatchMethods) {
+		return DecisionDenyPolicy, "method_not_allowed:" + method
+	}
+	return DecisionAllowInject, ""
 }
 
 func capabilityPathMatches(prefixes []string, reqPath, rawPath string) bool {

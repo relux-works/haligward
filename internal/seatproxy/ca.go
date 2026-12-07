@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -20,21 +21,76 @@ import (
 	"time"
 )
 
+const (
+	DefaultCATTL             = 720 * time.Hour
+	MinCATTL                 = time.Hour
+	DefaultLeafTTL           = 24 * time.Hour
+	DefaultLeafRefreshMargin = time.Hour
+)
+
+// ValidateCATTL requires the CA lifetime to exceed MinCATTL.
+func ValidateCATTL(ttl time.Duration) error {
+	if ttl <= MinCATTL {
+		return fmt.Errorf("seatproxy: CA TTL %s must be greater than %s", ttl, MinCATTL)
+	}
+	return nil
+}
+
+// EphemeralCAOptions configures certificate lifetimes and the clock. Zero
+// durations and a nil clock select the defaults.
+type EphemeralCAOptions struct {
+	CATTL         time.Duration
+	LeafTTL       time.Duration
+	RefreshMargin time.Duration
+	Now           func() time.Time
+}
+
 // EphemeralCA holds an in-memory per-run ECDSA P-256 root CA and mints leaf
 // certificates strictly for explicitly allowlisted provider hostnames.
 // The CA private key NEVER touches disk.
 type EphemeralCA struct {
-	cert    *x509.Certificate
-	key     *ecdsa.PrivateKey
-	certPEM []byte
+	cert          *x509.Certificate
+	key           *ecdsa.PrivateKey
+	certPEM       []byte
+	leafTTL       time.Duration
+	refreshMargin time.Duration
+	now           func() time.Time
 
 	mu    sync.RWMutex
 	cache map[string]*tls.Certificate
 }
 
-// NewEphemeralCA generates a fresh ephemeral ECDSA P-256 root CA valid for
-// 24 hours strictly in host RAM.
+// NewEphemeralCA generates an in-memory root CA with the default options.
 func NewEphemeralCA() (*EphemeralCA, error) {
+	return NewEphemeralCAWithOptions(EphemeralCAOptions{})
+}
+
+// NewEphemeralCAWithOptions generates an in-memory ECDSA P-256 root CA.
+func NewEphemeralCAWithOptions(opts EphemeralCAOptions) (*EphemeralCA, error) {
+	if opts.CATTL == 0 {
+		opts.CATTL = DefaultCATTL
+	} else if err := ValidateCATTL(opts.CATTL); err != nil {
+		return nil, err
+	}
+	if opts.LeafTTL < 0 {
+		return nil, fmt.Errorf("seatproxy: leaf TTL %s must be > 0", opts.LeafTTL)
+	}
+	if opts.LeafTTL == 0 {
+		opts.LeafTTL = DefaultLeafTTL
+	}
+	if opts.RefreshMargin < 0 {
+		return nil, fmt.Errorf("seatproxy: refresh margin %s must be >= 0", opts.RefreshMargin)
+	}
+	if opts.RefreshMargin == 0 {
+		opts.RefreshMargin = DefaultLeafRefreshMargin
+	}
+	if opts.LeafTTL <= opts.RefreshMargin {
+		return nil, fmt.Errorf("seatproxy: leaf TTL %s must exceed refresh margin %s", opts.LeafTTL, opts.RefreshMargin)
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("seatproxy: generating CA key: %w", err)
@@ -43,7 +99,7 @@ func NewEphemeralCA() (*EphemeralCA, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := opts.Now().UTC()
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
@@ -51,7 +107,7 @@ func NewEphemeralCA() (*EphemeralCA, error) {
 			Organization: []string{"Haligward Local Broker"},
 		},
 		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.Add(24 * time.Hour),
+		NotAfter:              now.Add(opts.CATTL),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
@@ -67,10 +123,13 @@ func NewEphemeralCA() (*EphemeralCA, error) {
 	}
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	return &EphemeralCA{
-		cert:    cert,
-		key:     key,
-		certPEM: pemBytes,
-		cache:   make(map[string]*tls.Certificate),
+		cert:          cert,
+		key:           key,
+		certPEM:       pemBytes,
+		leafTTL:       opts.LeafTTL,
+		refreshMargin: opts.RefreshMargin,
+		now:           opts.Now,
+		cache:         make(map[string]*tls.Certificate),
 	}, nil
 }
 
@@ -87,7 +146,21 @@ func (ca *EphemeralCA) CertPEM() []byte {
 // bundle for SSL_CERT_FILE / REQUESTS_CA_BUNDLE ensures both allowlisted MITM
 // hosts and non-allowlisted pure-passthrough HTTPS hosts verify cleanly.
 func (ca *EphemeralCA) WriteCombinedCABundle(dstPath string) error {
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+	return ca.WriteCombinedCABundleWithPerms(dstPath, 0o755, 0o644, -1)
+}
+
+// WriteCombinedCABundleWithPerms atomically replaces the bundle with the
+// requested file mode and, when gid is nonnegative, group ownership.
+func (ca *EphemeralCA) WriteCombinedCABundleWithPerms(dstPath string, dirMode, fileMode os.FileMode, gid int) (err error) {
+	info, err := os.Lstat(dstPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("seatproxy: refusing to replace CA bundle symlink %q", dstPath)
+	}
+	dir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
 	var combined []byte
@@ -105,18 +178,50 @@ func (ca *EphemeralCA) WriteCombinedCABundle(dstPath string) error {
 		}
 	}
 	combined = append(combined, ca.certPEM...)
-	return os.WriteFile(dstPath, combined, 0o644)
+
+	tmp, err := os.CreateTemp(dir, ".ca-bundle-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+		}
+	}()
+	if _, err := tmp.Write(combined); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(fileMode); err != nil {
+		return err
+	}
+	if gid >= 0 {
+		if err := tmp.Chown(-1, gid); err != nil {
+			return err
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dstPath)
 }
 
 // LeafCert returns a cached or freshly minted leaf TLS certificate signed by
 // this ephemeral CA for host.
 func (ca *EphemeralCA) LeafCert(host string) (*tls.Certificate, error) {
+	now := ca.now().UTC()
+	if !now.Before(ca.cert.NotAfter) {
+		return nil, errors.New("seatproxy: ephemeral CA certificate expired")
+	}
+	// A negative margin must still leave expired certificates ineligible.
+	refreshAt := now.Add(max(ca.refreshMargin, 0))
 	ca.mu.RLock()
-	if cached, ok := ca.cache[host]; ok {
-		ca.mu.RUnlock()
+	cached := ca.cache[host]
+	fresh := leafIsFresh(cached, refreshAt)
+	ca.mu.RUnlock()
+	if fresh {
 		return cached, nil
 	}
-	ca.mu.RUnlock()
 
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -126,12 +231,15 @@ func (ca *EphemeralCA) LeafCert(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	notAfter := now.Add(ca.leafTTL)
+	if ca.cert.NotAfter.Before(notAfter) {
+		notAfter = ca.cert.NotAfter
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: host},
 		NotBefore:    now.Add(-5 * time.Minute),
-		NotAfter:     now.Add(24 * time.Hour),
+		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -144,14 +252,32 @@ func (ca *EphemeralCA) LeafCert(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsedLeaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
 	leaf := &tls.Certificate{
 		Certificate: [][]byte{der, ca.cert.Raw},
 		PrivateKey:  key,
+		Leaf:        parsedLeaf,
 	}
 	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	// Another caller may have filled the cache while this leaf was minted.
+	if cached := ca.cache[host]; leafIsFresh(cached, refreshAt) {
+		return cached, nil
+	}
 	ca.cache[host] = leaf
-	ca.mu.Unlock()
+	for hostname, cached := range ca.cache {
+		if hostname != host && !leafIsFresh(cached, refreshAt) {
+			delete(ca.cache, hostname)
+		}
+	}
 	return leaf, nil
+}
+
+func leafIsFresh(leaf *tls.Certificate, refreshAt time.Time) bool {
+	return leaf != nil && leaf.Leaf != nil && refreshAt.Before(leaf.Leaf.NotAfter)
 }
 
 func randomSerial() (*big.Int, error) {
