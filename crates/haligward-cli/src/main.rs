@@ -11,7 +11,7 @@ use haligward_shell::{
     homes::{CATALOG, HomeMaterializeReport, WorkspaceTrustReport, canonicalize_trusted_workspace, check_workspace_trust_plan, harness_env_spec, harness_launch_env, inspect_managed_homes, pre_trust_workspace_with_policy, seat_antigravity_home, sync_antigravity_seat_home},
     launch::{SeatStore, build_launch_compile_request, render_drift_report, render_runtime_guide},
     mcp_native::McpBatchReport,
-    profiles::{InstallRequest, McpAction, ProfileError, ProfileManager, SkillExecInput, credential_stores, isolations, skill_declaration},
+    profiles::{InstallRequest, McpAction, PolicyVerifyCache, ProfileError, ProfileManager, SkillExecInput, credential_stores, isolations, skill_declaration},
     providers::ProviderRunner,
 };
 use haligward_wire::{
@@ -26,7 +26,7 @@ use haligward_wire::{
 };
 use serde_json::{Value, json};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read, Write},
@@ -195,6 +195,10 @@ struct Cli {
     raw: Cell<bool>,
     /// Set when a subcommand receives a trailing `--json` switch (`up`, `attachment resolve`).
     force_json: Cell<bool>,
+    /// Per-invocation in-memory memoization caches (never persisted across CLI runs).
+    policy_cache: RefCell<PolicyVerifyCache>,
+    profile_reports: RefCell<BTreeMap<(String, u32), Value>>,
+    validated_policies: RefCell<BTreeSet<(String, String)>>,
 }
 impl Cli {
     fn parse(input: Vec<String>) -> Result<Self> {
@@ -259,6 +263,9 @@ impl Cli {
             args,
             raw: Cell::new(false),
             force_json: Cell::new(false),
+            policy_cache: RefCell::new(PolicyVerifyCache::default()),
+            profile_reports: RefCell::new(BTreeMap::new()),
+            validated_policies: RefCell::new(BTreeSet::new()),
         })
     }
     fn manager(&self) -> ProfileManager {
@@ -644,6 +651,9 @@ impl Cli {
             args: Vec::new(),
             raw: Cell::new(false),
             force_json: Cell::new(false),
+            policy_cache: RefCell::new(PolicyVerifyCache::default()),
+            profile_reports: RefCell::new(BTreeMap::new()),
+            validated_policies: RefCell::new(BTreeSet::new()),
         };
         let profile = match args.get("profile") {
             Some(p) => {
@@ -835,9 +845,19 @@ impl Cli {
         }))
     }
     fn resolve(&self, profile: &str, harness: Harness) -> Result<Value> {
-        harness_effect_allowed(self.mask()?, harness)?;
+        let mask = self.mask()?;
+        harness_effect_allowed(mask, harness)?;
         ProfileId::parse(profile)?;
-        let report = self.profile_report(profile)?;
+        let report_key = (profile.to_owned(), mask);
+        let report = if let Some(cached) = self.profile_reports.borrow().get(&report_key) {
+            cached.clone()
+        } else {
+            let fresh = self.profile_report(profile)?;
+            self.profile_reports
+                .borrow_mut()
+                .insert(report_key, fresh.clone());
+            fresh
+        };
         if !report
             .get("homes")
             .and_then(Value::as_array)
@@ -853,9 +873,22 @@ impl Cli {
         let manager = self.read_manager(profile)?;
         let loaded = self.api.store.load_effective()?;
         // `P0-4`/`P1-3`: an installed lock is re-admitted under the live policy before its home is
-        // handed out (revocations, hardened floor, allowlist and signer policy).
+        // handed out (revocations, hardened floor, allowlist and signer policy). Within a single
+        // CLI batch (`up --all`, `doctor --live`), memoize identical `(profile, config_sha256)`
+        // and `(repo, commit, policy)` checks strictly in memory.
         if exists_no_links(&manager.home.join("profiles").join(profile).join("lock.json"))? {
-            shared(manager.validate_installed_policy(profile, &loaded.effective))?;
+            let config_digest = json_ccj::sha256_hex(&loaded.effective.canonical()?);
+            let policy_key = (profile.to_owned(), config_digest);
+            if !self.validated_policies.borrow().contains(&policy_key) {
+                let mut cache = self.policy_cache.borrow_mut();
+                shared(manager.validate_installed_policy_cached(
+                    profile,
+                    &loaded.effective,
+                    &mut cache,
+                ))?;
+                drop(cache);
+                self.validated_policies.borrow_mut().insert(policy_key);
+            }
         }
         let home = manager.home.join("environments").join(profile).join(harness.canonical());
         // `HW-PARITY-007` + `HW-ATT-005`: built-in selector plus credential-store/isolation-gated

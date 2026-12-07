@@ -1833,3 +1833,194 @@ fn term_program_propagates_through_run_up_and_attach_without_leaking_secrets() -
     assert_eq!(up_req.pointer("/launch_specs/0/mode"), Some(&json!("headless")));
     Ok(())
 }
+// Claim: `up --all` and `doctor --live` memoize identical `(profile, repo, commit)` gitops
+// verification in memory (O(unique repos) git forks across N seats) while still failing closed on
+// tampered/unsigned commits and skill hash revocations.
+#[test]
+fn up_all_and_doctor_live_memoize_git_verification_and_fail_closed_on_tampered_commit() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.providers()?;
+    // Install two profiles from the exact same signed repo & commit (each has context + skill).
+    f.install()?;
+    f.ok(&[
+        "profile",
+        "install",
+        utf8(&f.root.join("repo"))?,
+        "--name",
+        "starter-alt",
+        "--ref",
+        "refs/heads/main",
+    ])?;
+    f.ok(&["profile", "use", "starter"])?;
+
+    let ws = f.root.join("ws");
+    fs::create_dir(&ws)?;
+    let seats_store = haligward_shell::launch::SeatStore::new(f.state().join("sanctuary"));
+    let write_seat = |seat: &str, env: &str| -> Result {
+        seats_store.write_launch(&haligward_wire::providers_wire::LaunchSpec::parse(
+            &serde_json::to_vec(&json!({
+                "version": "launch-spec/v1",
+                "seat": seat,
+                "harness": "codex_cli",
+                "environment": env,
+                "cwd": ws,
+            }))?,
+        )?)?;
+        Ok(())
+    };
+
+    // Session host mock returning valid `up` seats array matching input launch_specs length.
+    let session = f.root.join("figantuary");
+    script(
+        &session,
+        "#!/bin/sh\ncmd=\"$1\"\ncat > \"$LOG/session-$cmd\"\nif [ \"$cmd\" = \"up\" ]; then\n  printf '%s\\n' '{\"ok\":true,\"seats\":[{\"seat\":\"seat-1\",\"status\":\"dry_run\",\"ok\":true},{\"seat\":\"seat-2\",\"status\":\"dry_run\",\"ok\":true},{\"seat\":\"seat-3\",\"status\":\"dry_run\",\"ok\":true},{\"seat\":\"seat-4\",\"status\":\"dry_run\",\"ok\":true},{\"seat\":\"seat-5\",\"status\":\"dry_run\",\"ok\":true},{\"seat\":\"seat-6\",\"status\":\"dry_run\",\"ok\":true}]}'\nelse\n  printf '%s\\n' '{\"ok\":true,\"provider\":\"figantuary\"}'\nfi\n",
+    )?;
+
+    // Build a PATH-prepended `git` wrapper that counts every git fork even across env_clear().
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .context("locate real git binary")?;
+    let bin_dir = f.root.join("git-wrap");
+    fs::create_dir(&bin_dir)?;
+    let count_log = f.root.join("git-forks.log");
+    script(
+        &bin_dir.join("git"),
+        &format!(
+            "#!/bin/sh\nprintf '1\\n' >> '{}'\nexec '{}' \"$@\"\n",
+            utf8(&count_log)?,
+            utf8(&real_git)?,
+        ),
+    )?;
+    let wrapped_path = format!(
+        "{}:{}",
+        utf8(&bin_dir)?,
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run_counted = |args: &[&str]| -> Result<(Output, usize)> {
+        let _ = fs::remove_file(&count_log);
+        let out = f
+            .command()
+            .env("PATH", &wrapped_path)
+            .args(args)
+            .output()?;
+        let forks = fs::read_to_string(&count_log)
+            .map(|s| s.lines().count())
+            .unwrap_or(0);
+        Ok((out, forks))
+    };
+
+    // Baseline: 1 seat on 1 profile verifies the repo commit once (>0 forks).
+    write_seat("seat-1", "starter")?;
+    let (out1, forks_1) = run_counted(&["--dry-run", "up", "--all"])?;
+    assert!(out1.status.success(), "{}", String::from_utf8_lossy(&out1.stderr));
+    assert!(forks_1 > 0, "expected signature verification to run git at least once");
+
+    // Scale to 6 seats spanning BOTH `starter` and `starter-alt` (same signed repo+commit).
+    // Memoization must keep total git forks IDENTICAL to 1 seat (O(unique repos)).
+    write_seat("seat-2", "starter")?;
+    write_seat("seat-3", "starter")?;
+    write_seat("seat-4", "starter-alt")?;
+    write_seat("seat-5", "starter-alt")?;
+    write_seat("seat-6", "starter-alt")?;
+    let (out6, forks_6) = run_counted(&["--dry-run", "up", "--all"])?;
+    assert!(out6.status.success(), "{}", String::from_utf8_lossy(&out6.stderr));
+    assert_eq!(
+        forks_6, forks_1,
+        "expected O(unique repos) git forks across 6 seats / 2 profiles (1 seat={forks_1}, 6 seats={forks_6})"
+    );
+
+    // `doctor --live` runs env_resolve + launch_compile + up_inner(--all) in one invocation and
+    // must share the exact same in-memory memoization (zero extra git forks).
+    let (doc_out, forks_doc) = run_counted(&["doctor", "--live"])?;
+    assert!(doc_out.status.success(), "{}", String::from_utf8_lossy(&doc_out.stderr));
+    let doc_val: Value = serde_json::from_slice(&doc_out.stdout)?;
+    assert_eq!(doc_val.pointer("/live/ok"), Some(&json!(true)), "{doc_val}");
+    assert_eq!(
+        forks_doc, forks_1,
+        "doctor --live should not re-run git verification (expected {forks_1}, got {forks_doc})"
+    );
+
+    // Negative 1: a different commit in the SAME repo signed by a DIFFERENT (now unauthorized) key
+    // must STILL fail closed inside the same `up --all` invocation after seat-1 warms the cache.
+    let orig_cfg = fs::read(f.config())?;
+    let signed_sha = f.git(&["rev-parse", "HEAD"])?;
+    let other_key = f.root.join("other-signer");
+    assert!(Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "other", "-f"])
+        .arg(&other_key)
+        .status()?
+        .success());
+    let other_pub = fs::read_to_string(other_key.with_extension("pub"))?.trim().to_owned();
+    f.git(&["config", "user.signingkey", utf8(&other_key)?])?;
+    fs::write(f.root.join("repo/ROOT.md"), "Commit signed by untrusted key.\n")?;
+    f.git(&["add", "ROOT.md"])?;
+    f.git(&["commit", "-q", "-m", "other signer commit"])?;
+    let other_sha = f.git(&["rev-parse", "HEAD"])?;
+    // Temporarily allow other_key to install starter-alt at other_sha, then restore original signers.
+    let mut tmp_cfg: Value = serde_json::from_slice(&orig_cfg)?;
+    let lid = local_id(&f.root.join("repo"))?;
+    tmp_cfg
+        .pointer_mut("/environments/source_signers")
+        .and_then(Value::as_object_mut)
+        .and_then(|m| m.get_mut(&lid))
+        .and_then(Value::as_array_mut)
+        .context("source_signers array")?
+        .push(json!({"type": "ssh", "key": other_pub}));
+    fs::write(f.config(), serde_json::to_vec(&tmp_cfg)?)?;
+    f.ok(&[
+        "profile",
+        "install",
+        utf8(&f.root.join("repo"))?,
+        "--name",
+        "starter-alt",
+        "--ref",
+        &other_sha,
+        "--replace",
+        "--confirm",
+    ])?;
+    fs::write(f.config(), &orig_cfg)?;
+    let (bad_out, _) = run_counted(&["--dry-run", "up", "--all"])?;
+    assert!(!bad_out.status.success(), "commit from unauthorized signer in same repo must fail closed");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bad_out.stderr)?.pointer("/error/code"),
+        Some(&json!("signer_not_authorized")),
+        "{}",
+        String::from_utf8_lossy(&bad_out.stderr)
+    );
+
+    // Negative 2: reinstall `starter-alt` at the valid signed commit, then add the skill digest
+    // to `audit.revocations` -> must compute skill tree and fail closed with `package_revoked`.
+    f.ok(&[
+        "profile",
+        "install",
+        utf8(&f.root.join("repo"))?,
+        "--name",
+        "starter-alt",
+        "--ref",
+        &signed_sha,
+        "--replace",
+        "--confirm",
+    ])?;
+    let meta_val: Value = serde_json::from_slice(&fs::read(f.state().join("profiles/starter/metadata.json"))?)?;
+    let skill_digest = meta_val
+        .pointer("/stores/skill:helper")
+        .and_then(Value::as_str)
+        .context("skill store digest")?
+        .to_owned();
+    let mut cfg: Value = serde_json::from_slice(&orig_cfg)?;
+    cfg.as_object_mut()
+        .context("config object")?
+        .insert("audit".into(), json!({"revocations": [format!("sha256:{skill_digest}")]}));
+    fs::write(f.config(), serde_json::to_vec(&cfg)?)?;
+    let (rev_out, _) = run_counted(&["--dry-run", "up", "--all"])?;
+    assert!(!rev_out.status.success(), "revoked skill hash must fail closed");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&rev_out.stderr)?.pointer("/error/code"),
+        Some(&json!("package_revoked")),
+        "{}",
+        String::from_utf8_lossy(&rev_out.stderr)
+    );
+    Ok(())
+}

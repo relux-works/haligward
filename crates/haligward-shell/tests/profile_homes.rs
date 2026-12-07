@@ -2469,3 +2469,27 @@ fn isolation_config_reaches_managed_home_provisioning() -> Result {
     assert_eq!(fs::read_to_string(&native)?, "SYNTHETIC-NATIVE");
     Ok(())
 }
+
+// Claim: `validate_installed_policy_cached` reuses verified commit state on identical policy
+// while failing closed when signers, allowlist, or revocations change on the same cache instance.
+#[test]
+fn policy_verify_cache_fails_closed_on_signer_or_revocation_change() -> Result {
+    let f = Fixture::new()?;
+    let manager = f.manager();
+    manager.install_profile(f.request()?)?;
+    let mut cache = haligward_shell::profiles::PolicyVerifyCache::default();
+    let cfg = f.config()?;
+    manager.validate_installed_policy_cached("starter", &cfg, &mut cache)?;
+    manager.validate_installed_policy_cached("starter", &cfg, &mut cache)?;
+    // Replace authorized signer with a different Ed25519 key -> must miss cache and fail closed!
+    let other_key_path = f._temp.path().join("other-signer");
+    assert!(Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "", "-f"]).arg(&other_key_path).status()?.success());
+    let other_pub = fs::read_to_string(other_key_path.with_extension("pub"))?.trim().to_owned();
+    let wrong_signer = edit(&cfg, &[("/environments/source_signers", json!({"example.com/team/profile": [{"type":"ssh","key":other_pub}]}))])?;
+    assert!(outcome(manager.validate_installed_policy_cached("starter", &wrong_signer, &mut cache)).starts_with("signer_not_authorized|"));
+    let disallowed = edit(&cfg, &[("/allowed_sources", json!(["other.invalid"]))])?;
+    assert!(outcome(manager.validate_installed_policy_cached("starter", &disallowed, &mut cache)).starts_with("source_not_allowed|"));
+    let revoked = edit(&cfg, &[("/audit", json!({"revocations": ["source:example.com/team/*"]}))])?;
+    assert!(outcome(manager.validate_installed_policy_cached("starter", &revoked, &mut cache)).starts_with("package_revoked|"));
+    Ok(())
+}

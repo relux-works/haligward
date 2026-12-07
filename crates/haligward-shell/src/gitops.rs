@@ -349,34 +349,29 @@ pub fn local_cache_dir(home: &Path, raw: &str) -> Result<PathBuf, ProfileError> 
             format!("local:{path}").as_bytes(),
         )))
 }
-pub fn verify_cached_origin(
+pub fn verify_cached_origin(repo_dir: &Path, expected_canonical: &SourceId) -> Result<(), ProfileError> {
+    verify_cached_origin_inner(repo_dir, expected_canonical, None)
+}
+fn verify_cached_origin_inner(
     repo_dir: &Path,
     expected_canonical: &SourceId,
+    known_source: Option<&str>,
 ) -> Result<(), ProfileError> {
-    let source = text(git(
-        Some(repo_dir),
-        &["config", "--get", "haligward.sourceId"],
-    )?)?;
+    let source = match known_source {
+        Some(value) => value.to_owned(),
+        None => text(git(Some(repo_dir), &["config", "--get", "haligward.sourceId"])?)?,
+    };
     if SourceId::parse(&source)? != *expected_canonical {
         return Err(ProfileError::Invalid("cached source mismatch"));
     }
-    let origin = text(git(
-        Some(repo_dir),
-        &["config", "--get", "remote.origin.url"],
-    )?)?;
+    let origin = text(git(Some(repo_dir), &["config", "--get", "remote.origin.url"])?)?;
     if is_local_source(&origin) {
         let canonical = std::fs::canonicalize(&origin)?;
-        let local = text(git(
-            Some(repo_dir),
-            &["config", "--get", "haligward.localPath"],
-        )?)?;
+        let local = text(git(Some(repo_dir), &["config", "--get", "haligward.localPath"])?)?;
         if canonical != Path::new(&local) {
             return Err(ProfileError::Invalid("cached local origin mismatch"));
         }
-        let home = repo_dir
-            .parent()
-            .and_then(Path::parent)
-            .ok_or(ProfileError::Invalid("cache parent"))?;
+        let home = repo_dir.parent().and_then(Path::parent).ok_or(ProfileError::Invalid("cache parent"))?;
         if local_cache_dir(home, &local)? != repo_dir {
             return Err(ProfileError::Invalid("local cache namespace mismatch"));
         }
@@ -387,7 +382,7 @@ pub fn verify_cached_origin(
 }
 fn verify_origin(repo: &Path) -> Result<(), ProfileError> {
     let source = text(git(Some(repo), &["config", "--get", "haligward.sourceId"])?)?;
-    verify_cached_origin(repo, &SourceId::parse(&source)?)
+    verify_cached_origin_inner(repo, &SourceId::parse(&source)?, Some(&source))
 }
 /// Network admission and local signer requirements are checked by the caller.
 /// Explicit local paths always use a separate canonical-path cache.

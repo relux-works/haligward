@@ -820,6 +820,21 @@ fn check_revoked(config: &MachineConfig, kind: &str, name: &str, sources: &[&str
     }
     Ok(())
 }
+type CommitKey = (PathBuf, String, Option<String>, u8, bool, bool, Vec<Vec<u8>>);
+type TreeKey = (PathBuf, String, String);
+/// In-memory per-invocation cache for `validate_installed_policy_cached` (never persisted).
+#[derive(Default, Debug)]
+pub struct PolicyVerifyCache {
+    verified_commits: BTreeMap<CommitKey, bool>,
+    skill_tree_hashes: BTreeMap<TreeKey, Option<String>>,
+}
+fn has_non_source_revocations(config: &MachineConfig) -> bool {
+    config.raw().pointer("/audit/revocations").and_then(Value::as_array).into_iter().flatten().any(|entry| match entry {
+        Value::String(s) => !s.trim().is_empty() && !s.trim().starts_with("source:"),
+        Value::Object(f) => ["sha256", "digest", "commit"].into_iter().filter_map(|k| f.get(k).and_then(Value::as_str)).any(|s| !s.trim().is_empty()),
+        _ => false,
+    })
+}
 /// `audit.revocations` over one installed member: its source identities (canonical, the raw clone
 /// URLs in `raws`, and for a path member the local id and state hash), its commit, its stored
 /// content digest (a skill's selected files) and `extra` hashes.
@@ -2015,6 +2030,9 @@ impl ProfileManager {
     /// refuses an unsigned path member; git members re-verify signatures against live signers when
     /// cached and verification is active.
     pub fn validate_installed_policy(&self, profile: &str, config: &MachineConfig) -> Result<(), ProfileError> {
+        self.validate_installed_policy_cached(profile, config, &mut PolicyVerifyCache::default())
+    }
+    pub fn validate_installed_policy_cached(&self, profile: &str, config: &MachineConfig, cache: &mut PolicyVerifyCache) -> Result<(), ProfileError> {
         let config = effective_profile_config(config)?;
         let lock = self.load_lock(profile)?;
         let meta_path = self.home.join("profiles").join(profile).join("metadata.json");
@@ -2029,14 +2047,18 @@ impl ProfileManager {
             let repo = if local { gitops::local_cache_dir(&self.home, raw).ok()? } else { gitops::repo_cache_dir(&self.home, &src) };
             repo.is_dir().then_some((src, repo, local))
         };
+        let need_skill_trees = has_non_source_revocations(&config);
         for member in &lock.members {
             let mut extra = Vec::new();
-            if member.kind == "skill" && !member.commit.is_empty()
+            if need_skill_trees && member.kind == "skill" && !member.commit.is_empty()
                 && let Some((_, repo, _)) = cached_repo(member)
-                && let Ok(tree) = skill_tree(&repo, &member.commit, &member.directory)
             {
-                let bytes: BTreeMap<_, _> = tree.into_iter().map(|(k, v)| (k, v.bytes)).collect();
-                if let Ok(whole) = tree_hash(&bytes, 2) { extra.push(whole); }
+                let key = (fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone()), member.commit.clone(), member.directory.clone());
+                let whole = cache.skill_tree_hashes.entry(key).or_insert_with(|| {
+                    let bytes: BTreeMap<_, _> = skill_tree(&repo, &member.commit, &member.directory).ok()?.into_iter().map(|(k, v)| (k, v.bytes)).collect();
+                    tree_hash(&bytes, 2).ok()
+                });
+                if let Some(whole) = whole { extra.push(whole.clone()); }
             }
             check_member_revoked(&config, member, metadata.as_ref(), &raws, &extra)?;
         }
@@ -2051,16 +2073,17 @@ impl ProfileManager {
                     && let Some((_, repo, local)) = cached_repo(member)
                 {
                     let root_ref = metadata.as_ref().filter(|m| m.source_id == member.source).map(|m| m.ref_spec.as_str());
-                    let refs = [Some(member.commit.as_str()), root_ref];
-                    let ok = refs.into_iter().flatten().any(|r| {
-                        gitops::resolve_commit(&repo, r).is_ok_and(|res| {
-                            res.commit == member.commit
-                                && gitops::verify_git_object_trust(&repo, &res, posture, allowed, required || local, &signers).is_ok()
+                    let mut blobs: Vec<Vec<u8>> = signers.iter().map(|k| k.blob().to_vec()).collect();
+                    blobs.sort();
+                    let key = (fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone()), member.commit.clone(), root_ref.map(str::to_owned), u8::from(matches!(posture, Posture::Hardened)), allowed, required || local, blobs);
+                    let ok = *cache.verified_commits.entry(key).or_insert_with(|| {
+                        [Some(member.commit.as_str()), root_ref].into_iter().flatten().any(|r| {
+                            gitops::resolve_commit(&repo, r).is_ok_and(|res| {
+                                res.commit == member.commit && gitops::verify_git_object_trust(&repo, &res, posture, allowed, required || local, &signers).is_ok()
+                            })
                         })
                     });
-                    if !ok {
-                        return Err(refusal(CoreError::SignerNotAuthorized, detail));
-                    }
+                    if !ok { return Err(refusal(CoreError::SignerNotAuthorized, detail)); }
                 }
                 continue;
             }
