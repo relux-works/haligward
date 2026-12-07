@@ -693,7 +693,7 @@ func ensureSharedRunDir(runDir, groupName string) error {
 			}
 		}
 	}
-	return os.Chmod(runDir, os.ModeSetgid|0o770)
+	return os.Chmod(runDir, os.ModeSticky|os.ModeSetgid|0o770)
 }
 
 func randomHexSecret(numBytes int) (string, error) {

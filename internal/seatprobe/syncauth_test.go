@@ -85,11 +85,11 @@ func TestSyncAuthDryRunApplyIdempotencySafetyAndZeroLeak(t *testing.T) {
 
 	// 2. --apply refuses non-root and refuses non-existent seat user.
 	if _, err := seatprobe.SyncAuth(seatprobe.SyncAuthOptions{
-		User:    "fleettest",
+		User:     "fleettest",
 		SeatHome: seatHome,
-		Apply:   true,
-		Safety:  safety,
-		GetEUID: func() int { return 501 },
+		Apply:    true,
+		Safety:   safety,
+		GetEUID:  func() int { return 501 },
 	}); err == nil || !strings.Contains(err.Error(), "requires root") {
 		t.Fatalf("expected non-root refusal, got %v", err)
 	}

@@ -96,6 +96,9 @@ func TestGitHubPluginZeroSecretPlanProvisionVerifyRevoke(t *testing.T) {
 		Runner:   runner,
 		SudoUser: "realop",
 		GetEUID:  func() int { return 501 },
+		ResolveSandbox: func(seat string, _ uint32, _, _ string) (string, []string, error) {
+			return "/opt/haligward/etc/sandbox/" + seat + ".sb", []string{"HTTPS_PROXY=http://127.0.0.1:41234"}, nil
+		},
 	}
 	gh := seatplugins.NewGitHubPlugin(rt)
 	provRep, err := gh.Provision(context.Background(), cfg, true)
@@ -151,7 +154,13 @@ func TestGitLabPluginZeroSecretAndLegacyRevoke(t *testing.T) {
 			return seatprobe.ExecResult{ExitCode: 0}
 		},
 	}
-	rt := seatplugins.Runtime{Runner: runner, GetEUID: func() int { return 501 }}
+	rt := seatplugins.Runtime{
+		Runner:  runner,
+		GetEUID: func() int { return 501 },
+		ResolveSandbox: func(seat string, _ uint32, _, _ string) (string, []string, error) {
+			return "/opt/haligward/etc/sandbox/" + seat + ".sb", nil, nil
+		},
+	}
 	gl := seatplugins.NewGitLabPlugin(rt)
 
 	provRep, err := gl.Provision(context.Background(), cfg, true)

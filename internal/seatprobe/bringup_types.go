@@ -1,6 +1,7 @@
 package seatprobe
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"time"
@@ -15,13 +16,27 @@ type ProxyCheckResult struct {
 	Detail     string `json:"detail,omitempty"`
 }
 
-// PFCheckResult captures per-seat direct-child macOS PF sub-anchor state.
+// PFCheckResult captures legacy macOS PF sub-anchor cleanup state.
+// Per DIR-101, haligward-seat NEVER loads PF user/group rules on macOS (XNU
+// tcbinfo.ipi_lock AB-BA deadlock); this struct reports purge/absence status.
 type PFCheckResult struct {
 	Anchor    string `json:"anchor"`
-	Status    string `json:"status"` // loaded | empty | planned | flushed | skipped | failed
+	Status    string `json:"status"` // clean | purged | legacy_pf_present | planned | skipped | failed
 	RuleCount int    `json:"rule_count,omitempty"`
 	TokenFile string `json:"token_file,omitempty"`
 	Detail    string `json:"detail,omitempty"`
+}
+
+// SandboxCheckResult captures macOS Seatbelt (SBPL) egress-isolation state.
+type SandboxCheckResult struct {
+	Backend               string   `json:"backend"`
+	ProfilePath           string   `json:"profile_path"`
+	Status                string   `json:"status"` // planned | active | unsandboxed | unverified_non_root | removed | missing | failed
+	ProcessSandboxed      bool     `json:"process_sandboxed"`
+	NetworkRestricted     bool     `json:"network_restricted"`
+	AllowedLoopbackPort   uint16   `json:"allowed_loopback_port,omitempty"`
+	AllowedUnixSocketDirs []string `json:"allowed_unix_socket_dirs,omitempty"`
+	Detail                string   `json:"detail,omitempty"`
 }
 
 // SanctuaryCheckResult captures cross-UID Sanctuary host liveness and metadata.
@@ -41,10 +56,23 @@ type SanctuaryCheckResult struct {
 type VerifyCheckResult struct {
 	Passed             bool   `json:"passed"`
 	HostSockAlive      bool   `json:"host_sock_alive"`
-	PFAnchorLoaded     bool   `json:"pf_anchor_loaded"`
+	SandboxEnforced    bool   `json:"sandbox_enforced"`
+	LegacyPFClean      bool   `json:"legacy_pf_clean"`
 	ZeroSymlinksHome   bool   `json:"zero_symlinks_home"`
 	ZeroSymlinksShared bool   `json:"zero_symlinks_shared"`
 	Detail             string `json:"detail,omitempty"`
+}
+
+// ProcessIdentity holds kernel-authenticated PID ownership, parent lineage,
+// and start time (defeating PID reuse across launch state comparisons).
+type ProcessIdentity struct {
+	PID       int    `json:"pid"`
+	PPID      int    `json:"ppid,omitempty"`
+	UID       uint32 `json:"uid"`
+	RUID      uint32 `json:"ruid"`
+	SVUID     uint32 `json:"svuid"`
+	StartSec  uint64 `json:"start_sec"`
+	StartUsec uint64 `json:"start_usec"`
 }
 
 // SeatUpOptions configures `haligward-seat up [<seat>|--all]`.
@@ -53,6 +81,8 @@ type SeatUpOptions struct {
 	All          bool
 	ConfigPath   string
 	RegistryDir  string
+	SandboxDir   string
+	LockDir      string
 	PFTokenDir   string
 	SharedBinDir string
 	DryRun       bool
@@ -64,6 +94,10 @@ type SeatUpOptions struct {
 	Safety       *SafetyContext
 	GetEUID      func() int
 	LookupGroups func(username string) ([]uint32, error)
+	SandboxCheck func(pid int) (sandboxed bool, netRestricted bool, err error)
+	PeerIdentity func(ctx context.Context, path string, expectedUID uint32) (int, error)
+	ListUIDPIDs  func(uid uint32) ([]int, error)
+	ProcessInfo  func(pid int) (ProcessIdentity, error)
 }
 
 // SeatUpResult reports bring-up outcome for a single OS-isolated seat.
@@ -76,6 +110,7 @@ type SeatUpResult struct {
 	DryRun       bool                 `json:"dry_run"`
 	OK           bool                 `json:"ok"`
 	Proxy        ProxyCheckResult     `json:"proxy"`
+	Sandbox      SandboxCheckResult   `json:"sandbox"`
 	PF           PFCheckResult        `json:"pf"`
 	Sanctuary    SanctuaryCheckResult `json:"sanctuary"`
 	Verify       *VerifyCheckResult   `json:"verify,omitempty"`
@@ -97,6 +132,8 @@ type SeatDownOptions struct {
 	All          bool
 	ConfigPath   string
 	RegistryDir  string
+	SandboxDir   string
+	LockDir      string
 	PFTokenDir   string
 	SharedBinDir string
 	DryRun       bool
@@ -106,6 +143,8 @@ type SeatDownOptions struct {
 	Safety       *SafetyContext
 	GetEUID      func() int
 	LookupGroups func(username string) ([]uint32, error)
+	SandboxCheck func(pid int) (sandboxed bool, netRestricted bool, err error)
+	ListUIDPIDs  func(uid uint32) ([]int, error)
 }
 
 // SeatDownResult reports teardown outcome for a single OS-isolated seat.
@@ -117,6 +156,7 @@ type SeatDownResult struct {
 	ManifestPath string               `json:"manifest_path,omitempty"`
 	DryRun       bool                 `json:"dry_run"`
 	OK           bool                 `json:"ok"`
+	Sandbox      SandboxCheckResult   `json:"sandbox"`
 	PF           PFCheckResult        `json:"pf"`
 	Sanctuary    SanctuaryCheckResult `json:"sanctuary"`
 	Steps        []LifecycleStep      `json:"steps"`
@@ -137,6 +177,8 @@ type SeatStatusOptions struct {
 	All          bool
 	ConfigPath   string
 	RegistryDir  string
+	SandboxDir   string
+	LockDir      string
 	SharedBinDir string
 	Timeout      time.Duration
 	Runner       Runner
@@ -144,21 +186,27 @@ type SeatStatusOptions struct {
 	Safety       *SafetyContext
 	GetEUID      func() int
 	LookupGroups func(username string) ([]uint32, error)
+	SandboxCheck func(pid int) (sandboxed bool, netRestricted bool, err error)
+	PeerIdentity func(ctx context.Context, path string, expectedUID uint32) (int, error)
+	ListUIDPIDs  func(uid uint32) ([]int, error)
+	ProcessInfo  func(pid int) (ProcessIdentity, error)
 }
 
 // SeatStatusResult reports read-only runtime health for one OS-isolated seat.
 type SeatStatusResult struct {
-	Seat                string               `json:"seat"`
-	User                string               `json:"user"`
-	UID                 int                  `json:"uid,omitempty"`
-	Home                string               `json:"home"`
-	ManifestPath        string               `json:"manifest_path,omitempty"`
-	OK                  bool                 `json:"ok"`
-	PFUnverifiedNonRoot bool                 `json:"pf_unverified_non_root,omitempty"`
-	Proxy               ProxyCheckResult     `json:"proxy"`
-	PF                  PFCheckResult        `json:"pf"`
-	Sanctuary           SanctuaryCheckResult `json:"sanctuary"`
-	Error               string               `json:"error,omitempty"`
+	Seat                     string               `json:"seat"`
+	User                     string               `json:"user"`
+	UID                      int                  `json:"uid,omitempty"`
+	Home                     string               `json:"home"`
+	ManifestPath             string               `json:"manifest_path,omitempty"`
+	OK                       bool                 `json:"ok"`
+	SandboxUnverifiedNonRoot bool                 `json:"sandbox_unverified_non_root,omitempty"`
+	PFUnverifiedNonRoot      bool                 `json:"pf_unverified_non_root,omitempty"`
+	Proxy                    ProxyCheckResult     `json:"proxy"`
+	Sandbox                  SandboxCheckResult   `json:"sandbox"`
+	PF                       PFCheckResult        `json:"pf"`
+	Sanctuary                SanctuaryCheckResult `json:"sanctuary"`
+	Error                    string               `json:"error,omitempty"`
 }
 
 // SeatStatusBatchResult aggregates read-only status across one or more seats.

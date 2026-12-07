@@ -1,93 +1,102 @@
-# `haligward-firewall` — Per-UID Seat Egress Lock Design (Dry-Run Architecture)
+# `haligward-firewall` — Per-Seat Egress Isolation Architecture (macOS Seatbelt SBPL)
 
-> **Status:** Design & Dry-Run Compiler/Validator (`internal/seatfirewall`, `cmd/haligward-firewall`).
-> **Live Host Mutation:** **ZERO** live `pfctl` or Network Extension changes in this milestone.
+> **Status:** Authoritative macOS Egress Isolation (`MacOSSeatbeltBackend`, `macos-seatbelt-sbpl`).
+> **CRITICAL XNU KERNEL SAFETY INVARIANT (DIR-101):** `haligward-firewall` and `haligward-seat` **HARD-REFUSE** emitting, loading, or approving any macOS PF rule containing `user` or `group`.
 
-## 1. Threat Model & Two-Layer Defense
+## 1. Why macOS PF `user`/`group` Rules Are Permanently Banned
 
-`haligward-proxy` and `haligward-firewall` form a two-layer defense for OS-isolated Haligward seats (`/opt/haligward/seats/<seat>`, dedicated UID `hw-<seat>`):
+On macOS XNU (confirmed on macOS 26.5.1 / `xnu-12377.121.6~2`), **any** PF rule containing a `user <uid>` or `group <gid>` predicate forces XNU's packet filter hot path to perform a socket-owner lookup while already holding the global PF lock:
+
+```text
+pf_test() [holds pf_lock]
+  -> pf_socket_lookup()
+    -> in_pcblookup_hash()
+      -> IORWLockRead(tcbinfo.ipi_lock)
+```
+
+Meanwhile, concurrent loopback TCP simultaneous-close paths (`tcp_input` / `tcp_drop`) acquire locks in the opposite order (`tcbinfo.ipi_lock` -> `so_lock` -> `pf_lock`), causing an **unrecoverable AB-BA kernel deadlock** that freezes TCP/socket syscalls host-wide (dozens of tasks wedged in unkillable `?E` state, requiring a hard reboot).
+
+Accordingly:
+- `MacOSPFBackend.Plan`, `ValidateRules`, and `ValidateLoadedRules` unconditionally return `ErrPFUserRulesDeadlock`.
+- `haligward-seat up` and `haligward-seat down` **never** call `pfctl -f -`, `pfctl -E`, global `pfctl -F all`, or `pfctl -d`.
+- Both commands automatically purge any leftover pre-DIR-101 `com.apple/works.relux.haligward-seat-<seat>` PF sub-anchor and stale `/var/db/haligward-seat-pf/<seat>.token` files, and `haligward-seat status` / `up --verify` fail closed if any legacy PF rules remain in the seat sub-anchor.
+
+## 2. Threat Model & Two-Layer Defense
+
+`haligward-proxy` and `haligward-firewall` (Seatbelt SBPL) form a two-layer defense for OS-isolated Haligward seats (`/opt/haligward/seats/<seat>`, dedicated UID `hw-<seat>`):
 
 1. **Layer 1 (`haligward-proxy` — Zero-Secret Credential Injection):**
-   - The seat holds **only worthless opaque macros** (`sk-ant-oat01-HWPROXY-...`, dummy far-future JWT, dummy OAuth token).
-   - Real upstream credentials exist strictly in host-side broker RAM and are substituted **only** on explicitly allowlisted provider hosts and path prefixes.
-   - Non-allowlisted hosts receive pure TCP passthrough (or `403 Forbidden` with `--block-unknown`) with **zero** MITM and **zero** secret substitution.
-2. **Layer 2 (`haligward-firewall` — Per-UID Seat Egress Lock):**
-   - Prevents a prompt-injected or compromised seat process from bypassing `haligward-proxy` by dialing the internet directly (e.g., ignoring `HTTPS_PROXY` via raw sockets, custom DNS exfiltration, or direct IP connections).
-   - Enforces that **100% of seat network egress** passes through `haligward-proxy` (either loopback TCP `127.0.0.1:<port>` or a per-seat `AF_UNIX` socket with kernel `LOCAL_PEERCRED` UID verification).
+   - The seat holds only worthless opaque macros; real upstream credentials live strictly in host-side broker RAM and are injected only on explicitly allowlisted provider hosts/prefixes.
+2. **Layer 2 (`MacOSSeatbeltBackend` — In-Kernel XNU MACF Socket Enforcement):**
+   - `haligward-seat up` compiles a minimal, mechanically validated SBPL profile into root-owned `/opt/haligward/etc/sandbox/<seat>.sb` (`0644` in `0755` root-owned directory), validates it with `/usr/bin/sandbox-exec -f <profile> /usr/bin/true` under the dropped seat credential, and launches the seat's Sanctuary root inside `/usr/bin/sandbox-exec -f <profile> /opt/haligward/bin/haligward-sanctuary start --detach ...`.
+   - Every detached child process (`sanctuary` host, runner, coding harnesses, shells, git, node, python) **irreversibly inherits** the XNU MACF Seatbelt label at the `socket_check_connect` / `socket_check_bind` hook — completely outside PF and `tcbinfo.ipi_lock`.
 
-## 2. Cross-Platform `SeatFirewall` Port
+## 3. Non-Negotiable Seatbelt SBPL Safety Invariants
 
-`internal/seatfirewall` exposes a platform-neutral `SeatFirewall` interface:
+Every compiled profile and every on-disk `.sb` file verified by `MacOSSeatbeltBackend.ValidateProfile` enforces these mechanical invariants (parsed via strict S-expression AST; zero regex shortcuts):
 
-- **macOS (`MacOSPFBackend`, implemented first — dry-run compiler/validator):** direct 1-level per-seat PF sub-anchors `com.apple/works.relux.haligward-seat-<seat>`.
-- **Linux (`nftables`, deferred to a subsequent milestone):** plugs into the same `SeatFirewall` interface using `meta skuid <seat-uid>` in an isolated `inet haligward_seat_<seat>` table/chain (skipping implementation for now per phased macOS-first rollout).
-
-## 3. Non-Negotiable macOS PF Safety Invariants
-
-Every compiled plan and every external rule file verified by `MacOSPFBackend` enforces these mechanical safety invariants before any future apply step is permitted:
-
-1. **Isolated Per-Seat Direct Child Sub-Anchor Only:**
-   - Every seat owns exactly one dedicated direct child sub-anchor under `com.apple/*`:
-     `com.apple/works.relux.haligward-seat-<seat>`
-   - Seat names are restricted to `^[a-z][a-z0-9_-]{1,28}$` (no slashes, traversal, or wildcards; child anchor name is at most `56` bytes, safely within macOS `PF_ANCHOR_NAME_SIZE - 1 = 63`).
-   - Apple's default `/etc/pf.conf` evaluates `anchor "com.apple/*"` via `load anchor "com.apple" from "/etc/pf.anchors/com.apple"`, which matches **only direct 1-level child anchors (`com.apple/<name>`)** and silently skips 2-level grandchildren (`com.apple/works.relux.haligward-seat/<seat>`). Using the hyphenated direct child `com.apple/works.relux.haligward-seat-<seat>` ensures PF actively enforces seat rules with **zero edits to `/etc/pf.conf`**.
-2. **Mechanical `user <seat-uid>` Enforcement:**
-   - `ValidateRules(seatUID, rules)` parses every non-comment PF line and **hard-refuses**:
-     - Any rule missing an exact positive `user <seatUID>` clause (rejecting missing clauses, wrong UIDs, prefix traps like `5030` vs `503`, negated `!=`, or ranges).
-     - Any non-`pass`/`block` directive (`set`, `scrub`, `nat`, `rdr`, `anchor`, `table`).
-     - Any policy-routing override (`route-to`, `reply-to`, `dup-to`, `fastroute`, `divert-to`, `divert-reply`).
-3. **Hard Refusal of Host & Operator UIDs:**
-   - `ValidatePolicy` mechanically refuses `root` (`UID 0`), macOS system/daemon UIDs (`UID < 500`), the operator's `UID`, and `SUDO_UID`.
-4. **Scoped Teardown & Reference-Counted PF Activation:**
-   - Deleting or disabling a seat runs **only**:
-     ```sh
-     pfctl -a "com.apple/works.relux.haligward-seat-<seat>" -F all
-     ```
-   - `haligward-firewall` **never** runs `pfctl -F all`, **never** flushes parent anchors, and **never** disables host PF directly.
-   - When live enforcement is enabled in a future milestone, PF activation uses `pfctl -E` / `pfctl -X <token>` reference-counted tokens so enabling/disabling a seat never turns off PF required by other host services.
+1. **Default-Deny Network & System Sockets:**
+   - `(deny network*)` blocks all direct outbound/inbound TCP, UDP, TCP/UDP bind, raw sockets, and `AF_UNIX` (including `/private/var/run/mDNSResponder`, blocking DNS exfiltration).
+   - `(deny system-socket (require-not (socket-domain AF_UNIX)))` blocks raw/ICMP/kernel control sockets (`PF_SYSTEM`, `PF_ROUTE`, `PF_NDRV`).
+2. **Anti-Escape MACF & Default-Deny Mach Lookup:**
+   - `(deny job-creation)` + `(deny mach-register)` + `(deny appleevent-send)` + default-deny `(deny mach-lookup)` block `launchctl bootstrap` / LaunchServices / RunningBoard / AppleEvent sandbox escapes as well as XPC network brokers (`nsurlsessiond`, `networkd`, `cfnetworkagent`, `nehelper`, `mDNSResponder`).
+   - Only 7 minimal read-only system lookup services (`com.apple.system.logger`, `com.apple.system.notification_center`, `com.apple.system.opendirectoryd.libinfo`, `com.apple.system.opendirectoryd.membership`, `com.apple.bsd.dirhelper`, `com.apple.trustd`, `com.apple.trustd.agent`) are allowlisted.
+   - **Honest Threat-Model Note on `trustd` & `opendirectoryd`:** Go's Darwin `crypto/x509` stdlib unconditionally calls `SecTrustEvaluateWithError` (`com.apple.trustd` / `com.apple.trustd.agent`) even with `SSL_CERT_FILE` set, so omitting `trustd` breaks `gh`/`glab`/`go` HTTPS through `haligward-proxy` (`OSStatus -26276`). Any OCSP/AIA traffic from `trustd` or directory-service traffic from `opendirectoryd` runs under the host's `wave-tun` VPN and `mac-firewall` policy rather than bypassing host network controls.
+3. **Exact Single-Port, Single-Family Loopback Proxy Allowlist (or Zero TCP in `--unix-only` Mode):**
+   - Only the exact listener family (`tcp4` for `127.0.0.1:<port>`, OR `tcp6` for `[::1]:<port>`) and exact proxy port is permitted (never emitting extra IPv4 permissions for an IPv6-only proxy).
+   - Wildcards (`*:port`, `localhost:*`), UDP, non-loopback targets, sibling loopback ports, NUL/CR/control bytes, nesting depth > 16, and `(import ...)` smuggling are hard-refused.
+4. **Case-Insensitive Canonical Per-Seat `AF_UNIX` Directory Allowlist:**
+   - Only operator-owned canonical seat-scoped directories (seat `$HOME`, Sanctuary socket dir, proxy run dir, seat Voxloom IPC dir, explicit manifest `unix_socket_dirs`) are allowlisted — seat-writable `launch.json` never widens `unix_socket_dirs`, and cross-seat paths under `/opt/haligward/{seats,run,voxloom}/<other>` are hard-refused.
+   - Broad/system roots and sensitive subtrees (`/`, `/tmp`, `/private/tmp`, `/var/run`, `/private/var/run`, `/var/tmp`, `/private/var/tmp`, `/var/folders`, `/private/var/folders`, `/var/db`, `/private/var/db`, `/System/Volumes/Data`, `/dev`, `/opt/haligward/{run,seats,voxloom}`) are refused **case-insensitively** to defeat macOS APFS case folding.
+   - XNU MACF resolves symlinks before subpath matching, so symlinks inside an allowlisted directory pointing to `/private/var/run/mDNSResponder` are denied with `EPERM`.
+5. **Fail-Closed Kernel Verification, Root-Private Locking & Full-UID Orphan Gate:**
+   - `haligward-seat up` and `down` serialize on a root-private `0700` lock directory (`<sandboxParent>/.sandbox-locks/<seat>.lock`, `0600`) across the entire transition with bounded lock deadlines.
+   - Before purging any legacy PF sub-anchor/token, `up` and `down` enumerate **every live process owned by `seatUID`** (`proc_listpids` + `proc_pidinfo`) and fail closed if ANY unsandboxed process exists under `seatUID`.
+   - `up --verify` and `status` authenticate `host.sock` via kernel `LOCAL_PEERCRED` + `LOCAL_PEERPID` (fail-closed; never falling back to JSON PIDs), bind the launched SBPL SHA-256 digest to `(host_pid, start_sec, start_usec)` in root-private `<seat>.state.json` (defeating PID reuse and profile drift), and call `sandbox_check(pid, "network-outbound", SANDBOX_CHECK_NO_REPORT)` on every live `seatUID` PID.
+   - All other seat workload launch entrypoints (`haligward-seat sanctuary start`, `login`, `probe`) also require a validated `<sandboxDir>/<seat>.sb` profile and wrap execution in `/usr/bin/sandbox-exec`.
 
 ## 4. Host VPN (`wave-tun` / `utun`) & `mac-firewall` Coexistence
 
 ```text
-[Seat hw-<seat> (UID >= 500)]
-    |-- Direct non-lo0 TCP/UDP/ICMP --> BLOCKED by PF sub-anchor (user <seat-uid>)
-    |-- Loopback TCP (lo0 -> 127.0.0.1:<port>) or AF_UNIX (LOCAL_PEERCRED)
+[Seat hw-<seat> (UID >= 500, XNU MACF Seatbelt)]
+    |-- Direct TCP/UDP/ICMP/DNS/XPC --> EPERM in XNU MACF (zero PF involvement)
+    |-- Loopback TCP (127.0.0.1:<proxy-port>) or allowlisted per-seat AF_UNIX
            |
            v
-[Host haligward-proxy (operator/host UID)]
-    |-- Uses standard OS net.Dialer (ZERO IP_BOUND_IF / ZERO route-to bypass)
+[Host haligward-proxy (operator/host UID, unsandboxed)]
+    |-- Standard OS net.Dialer (zero IP_BOUND_IF bypass)
            |
            v
-[Host Routing Table -> wave-tun VPN utun interface]
-           |
-           v
-[Host mac-firewall (NEFilterDataProvider: works.relux.mac-infra.netfilter.extension)]
+[Host Routing Table -> wave-tun / utun VPN]
            |
            v
 [Upstream Provider APIs / Internet]
 ```
 
-### Key Coexistence Properties
+## 5. Generated Per-Seat Seatbelt Profile Example
 
-1. **Host VPN (`wave-tun` / `utun`) Governs 100% of Seat Outbound Traffic:**
-   - `haligward-proxy` uses standard default OS socket dialing (`net.Dialer`) with **zero** `IP_BOUND_IF` interface pinning, so all upstream proxy connections naturally follow the host's active `wave-tun` `utun` routing table.
-   - `MacOSPFBackend.ValidateRules` mechanically forbids `route-to` / `reply-to` / `dup-to`, guaranteeing no seat rule can ever bypass `utun`.
-   - **Zero-Direct-Egress SSH & Git:** By routing seat `git` / `ssh` through `haligward-proxy` via SSH `ProxyCommand` (HTTP `CONNECT` tunnel on `127.0.0.1:<port>`, with zero credential injection on non-allowlisted hosts), per-seat PF can deny **100% of direct non-loopback egress** (or even 100% of all TCP/UDP/ICMP in `--unix-only` mode) while routing **all** seat traffic (LLM APIs, git, package fetches) cleanly through host `wave-tun`!
-2. **Zero Collision with `wave-tun` PF Anchors:**
-   - `wave-tun` owns its own dedicated PF anchor namespace; `haligward-firewall` operates strictly inside `com.apple/works.relux.haligward-seat-<seat>` with `user <seat-uid>` predicates, leaving `wave-tun` and operator flows untouched.
-3. **Layered Coexistence with `mac-firewall` (`NEFilterDataProvider`):**
-   - macOS PF runs in the BSD packet filter path before/independently of Network Extension `NEFilterDataProvider` (`works.relux.mac-infra.netfilter.extension`).
-   - Blocking direct seat egress in PF (`block return out quick ... user <seat-uid>`) fails fast with `ECONNREFUSED`/`EHOSTUNREACH` on the seat side while letting `haligward-proxy`'s upstream connections be inspected and governed normally by `mac-firewall` and `wave-tun`.
-
-## 5. Generated Per-Seat PF Ruleset (Example Dry-Run)
-
-```pf
-# haligward-firewall dry-run PF rules for seat "fleettest" (uid=503)
-# Sub-anchor: com.apple/works.relux.haligward-seat-fleettest
-# INVARIANT: every rule is strictly scoped to 'user 503' with zero route-to overrides.
-pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41234 user 503 keep state
-block return out quick proto { tcp udp } all user 503
-# LIMITATION: PF user matching covers TCP/UDP only; ICMP/ICMPv6 require OS raw-socket privilege controls.
+```scheme
+(version 1)
+;; haligward-firewall macOS Seatbelt egress profile for seat "fleettest" (uid=503)
+;; Enforced at XNU MACF socket_check_connect/bind -- zero PF user/group rules.
+(allow default)
+(deny network*)
+(deny system-socket (require-not (socket-domain AF_UNIX)))
+(deny job-creation)
+(deny mach-register)
+(deny appleevent-send)
+(deny mach-lookup)
+(allow mach-lookup
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+)
+(allow network-outbound (remote tcp4 "localhost:41235"))
+(allow network-bind (local unix-socket (subpath "/opt/haligward/run/fleettest-lead")))
+(allow network-inbound (local unix-socket (subpath "/opt/haligward/run/fleettest-lead")))
+(allow network-outbound (remote unix-socket (subpath "/opt/haligward/run/fleettest-lead")))
 ```
-
-In `--unix-only` mode (when the seat talks to `haligward-proxy` exclusively over an `AF_UNIX` socket verified by kernel `LOCAL_PEERCRED`), even the `lo0` TCP `pass` line is omitted so the seat has **zero** IP socket egress of any kind.

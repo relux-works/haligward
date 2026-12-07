@@ -1,51 +1,34 @@
 package seatfirewall
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestMacOSPFBackendPlanAndScopedTeardown(t *testing.T) {
-	var fw SeatFirewall = NewMacOSPFBackend()
-	plan, err := fw.Plan(Policy{
-		SeatName:    "fleettest",
-		SeatUID:     503,
-		OperatorUID: 501,
-		SudoUID:     501,
-		ProxyPort:   41234,
-	})
-	if err != nil {
-		t.Fatalf("Plan failed: %v", err)
+func TestMacOSPFBackendHardRefusesDeadlockingUserRules(t *testing.T) {
+	pf := NewMacOSPFBackend()
+	if _, err := pf.Plan(Policy{SeatName: "fleettest", SeatUID: 503, OperatorUID: 501, ProxyPort: 41234}); !errors.Is(err, ErrPFUserRulesDeadlock) {
+		t.Fatalf("expected ErrPFUserRulesDeadlock from MacOSPFBackend.Plan, got %v", err)
 	}
-	if !plan.DryRun {
-		t.Fatal("expected DryRun=true")
-	}
-	wantAnchor := "com.apple/works.relux.haligward-seat-fleettest"
-	if plan.Anchor != wantAnchor {
-		t.Fatalf("Anchor = %q, want %q", plan.Anchor, wantAnchor)
-	}
-	if !strings.Contains(plan.Rules, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41234 user 503 keep state") {
-		t.Fatalf("missing loopback proxy allow rule:\n%s", plan.Rules)
-	}
-	if !strings.Contains(plan.Rules, "block return out quick proto { tcp udp } all user 503") {
-		t.Fatalf("missing tcp/udp block rule:\n%s", plan.Rules)
-	}
-	if plan.TeardownCommand != `pfctl -a "com.apple/works.relux.haligward-seat-fleettest" -F all && pfctl -X "${pf_enable_token:?missing PF enable token}"` {
-		t.Fatalf("unexpected teardown command: %q", plan.TeardownCommand)
-	}
-	// Teardown MUST NEVER be global flush.
-	if strings.TrimSpace(plan.TeardownCommand) == "pfctl -F all" {
-		t.Fatal("forbidden global pfctl -F all")
-	}
-	if err := fw.ValidateRules(503, plan.Rules); err != nil {
-		t.Fatalf("ValidateRules rejected generated rules: %v", err)
+	for _, rules := range []string{
+		"block return out quick proto { tcp udp } all user 503\n",
+		"block return out quick proto tcp all user = 503\nblock return out quick proto udp all user = 503\n",
+		"block out quick all group 502\n",
+	} {
+		if err := pf.ValidateRules(503, rules); !errors.Is(err, ErrPFUserRulesDeadlock) {
+			t.Fatalf("expected ErrPFUserRulesDeadlock from MacOSPFBackend.ValidateRules(%q), got %v", rules, err)
+		}
+		if err := pf.ValidateLoadedRules(503, 41234, rules); !errors.Is(err, ErrPFUserRulesDeadlock) {
+			t.Fatalf("expected ErrPFUserRulesDeadlock from MacOSPFBackend.ValidateLoadedRules, got %v", err)
+		}
 	}
 }
 
 func TestMacOSPFSubAnchorIsDirectChildOfComApple(t *testing.T) {
-	fw := NewMacOSPFBackend()
-	maxSeat := "a" + strings.Repeat("b", 28) // 29 chars: maximum allowed by validSeatNameRE
-
+	maxSeat := "a" + strings.Repeat("b", 28)
 	for _, seat := range []string{"fleettest", "hw_seat-01", maxSeat} {
 		t.Run(seat, func(t *testing.T) {
 			anchor, err := SubAnchorForSeat(seat)
@@ -53,51 +36,19 @@ func TestMacOSPFSubAnchorIsDirectChildOfComApple(t *testing.T) {
 				t.Fatalf("SubAnchorForSeat(%q) failed: %v", seat, err)
 			}
 			want := "com.apple/works.relux.haligward-seat-" + seat
-			if anchor != want {
-				t.Fatalf("SubAnchorForSeat(%q) = %q, want %q", seat, anchor, want)
-			}
-			// macOS /etc/pf.conf `anchor "com.apple/*"` evaluates ONLY direct
-			// 1-level children (exactly one '/'), never 2-level grandchildren.
-			if strings.Count(anchor, "/") != 1 {
-				t.Fatalf("anchor %q has %d slashes, want 1 (direct child of com.apple)", anchor, strings.Count(anchor, "/"))
+			if anchor != want || strings.Count(anchor, "/") != 1 {
+				t.Fatalf("anchor=%q want=%q", anchor, want)
 			}
 			child, ok := strings.CutPrefix(anchor, "com.apple/")
-			if !ok || strings.Contains(child, "/") {
-				t.Fatalf("anchor %q is not a direct child of com.apple/", anchor)
+			if !ok || strings.Contains(child, "/") || len(child) > MaxMacOSPFAnchorChildLen {
+				t.Fatalf("invalid child anchor %q", anchor)
 			}
-			if len(child) > MaxMacOSPFAnchorChildLen {
-				t.Fatalf("child anchor %q len=%d exceeds MaxMacOSPFAnchorChildLen=%d", child, len(child), MaxMacOSPFAnchorChildLen)
-			}
-
-			plan, err := fw.Plan(Policy{
-				SeatName:    seat,
-				SeatUID:     503,
-				OperatorUID: 501,
-				ProxyPort:   41234,
-			})
-			if err != nil {
-				t.Fatalf("Plan(%q) failed: %v", seat, err)
-			}
-			if plan.Anchor != want {
-				t.Fatalf("plan.Anchor = %q, want %q", plan.Anchor, want)
-			}
-			if strings.Contains(plan.Rules, "works.relux.haligward-seat/") || !strings.Contains(plan.Rules, want) {
-				t.Fatalf("plan.Rules used wrong anchor format:\n%s", plan.Rules)
-			}
-			if strings.Contains(plan.TeardownCommand, "works.relux.haligward-seat/") || !strings.Contains(plan.TeardownCommand, want) {
-				t.Fatalf("plan.TeardownCommand used wrong anchor format: %q", plan.TeardownCommand)
-			}
-			if strings.Contains(plan.InspectCommand, "works.relux.haligward-seat/") || !strings.Contains(plan.InspectCommand, want) {
-				t.Fatalf("plan.InspectCommand used wrong anchor format: %q", plan.InspectCommand)
-			}
-			joinedApply := strings.Join(plan.ApplyCommands, "\n")
-			if strings.Contains(joinedApply, "works.relux.haligward-seat/") || !strings.Contains(joinedApply, want) {
-				t.Fatalf("plan.ApplyCommands used wrong anchor format:\n%s", joinedApply)
+			cmd, err := LegacyPFTeardownCommand(seat)
+			if err != nil || cmd != `pfctl -a "`+want+`" -F all` {
+				t.Fatalf("LegacyPFTeardownCommand(%q) = %q, %v", seat, cmd, err)
 			}
 		})
 	}
-
-	// Negative checks: embedded slash or over-length seat name must be rejected.
 	for _, badSeat := range []string{"a/b", "a" + strings.Repeat("b", 29), "../escape"} {
 		if got, err := SubAnchorForSeat(badSeat); err == nil {
 			t.Fatalf("SubAnchorForSeat(%q) unexpectedly succeeded with %q", badSeat, got)
@@ -105,8 +56,90 @@ func TestMacOSPFSubAnchorIsDirectChildOfComApple(t *testing.T) {
 	}
 }
 
-func TestMacOSPFBackendUnixSocketOnlyMode(t *testing.T) {
-	fw := NewMacOSPFBackend()
+func TestMacOSSeatbeltBackendPlanAndValidation(t *testing.T) {
+	var fw SeatFirewall = NewMacOSSeatbeltBackend()
+	sockDir := "/opt/haligward/run/fleettest"
+	plan, err := fw.Plan(Policy{
+		SeatName:          "fleettest",
+		SeatUID:           503,
+		OperatorUID:       501,
+		SudoUID:           501,
+		ProxyPort:         41235,
+		AllowLoopbackIPv6: true,
+		UnixSocketDirs:    []string{sockDir, sockDir},
+	})
+	if err != nil {
+		t.Fatalf("Plan failed: %v", err)
+	}
+	if !plan.DryRun || plan.Backend != MacOSSeatbeltBackendName {
+		t.Fatalf("unexpected plan metadata: %+v", plan)
+	}
+	if plan.Anchor != "/opt/haligward/etc/sandbox/fleettest.sb" {
+		t.Fatalf("Anchor=%q", plan.Anchor)
+	}
+	for _, want := range []string{
+		"(version 1)",
+		"(allow default)",
+		"(deny network*)",
+		"(deny system-socket (require-not (socket-domain AF_UNIX)))",
+		"(deny job-creation)",
+		"(deny mach-register)",
+		"(deny appleevent-send)",
+		"(deny mach-lookup)",
+		`(allow network-outbound (remote tcp4 "localhost:41235"))`,
+		`(allow network-outbound (remote tcp6 "localhost:41235"))`,
+		"network-bind (local unix-socket (subpath",
+		"network-inbound (local unix-socket (subpath",
+		"network-outbound (remote unix-socket (subpath",
+	} {
+		if !strings.Contains(plan.Rules, want) {
+			t.Fatalf("missing %q in profile:\n%s", want, plan.Rules)
+		}
+	}
+	if plan.TeardownCommand != "sudo haligward-seat down fleettest" {
+		t.Fatalf("teardown should delegate to guarded haligward-seat down: %q", plan.TeardownCommand)
+	}
+	if strings.Contains(plan.TeardownCommand, "pfctl -F all") || strings.Contains(plan.TeardownCommand, "pfctl -d") {
+		t.Fatalf("forbidden global PF mutation in teardown: %q", plan.TeardownCommand)
+	}
+	if err := fw.ValidateRules(503, plan.Rules); err != nil {
+		t.Fatalf("ValidateRules failed: %v", err)
+	}
+	if err := NewMacOSSeatbeltBackend().ValidateProfile(503, 41235, true, plan.Rules); err != nil {
+		t.Fatalf("ValidateProfile failed: %v", err)
+	}
+	// IPv6-only family MUST emit tcp6 only (and forbid tcp4).
+	v6Plan, err := NewMacOSSeatbeltBackend().Plan(Policy{
+		SeatName:            "fleetv6",
+		SeatUID:             503,
+		OperatorUID:         501,
+		ProxyPort:           41235,
+		ProxyLoopbackFamily: "ipv6",
+	})
+	if err != nil {
+		t.Fatalf("Plan ipv6-only failed: %v", err)
+	}
+	if strings.Contains(v6Plan.Rules, "remote tcp4") || !strings.Contains(v6Plan.Rules, `(allow network-outbound (remote tcp6 "localhost:41235"))`) {
+		t.Fatalf("ipv6-only profile must allow tcp6 only:\n%s", v6Plan.Rules)
+	}
+	if err := NewMacOSSeatbeltBackend().ValidateProfileFamily(503, 41235, "ipv6", v6Plan.Rules); err != nil {
+		t.Fatalf("ValidateProfileFamily(ipv6) failed: %v", err)
+	}
+	if err := NewMacOSSeatbeltBackend().ValidateProfileFamily(503, 41235, "ipv6", plan.Rules); err == nil {
+		t.Fatal("ValidateProfileFamily(ipv6) accepted profile containing tcp4 allow")
+	}
+	// IPv6 disabled must reject profile containing tcp6 allow.
+	if err := NewMacOSSeatbeltBackend().ValidateProfile(503, 41235, false, plan.Rules); err == nil {
+		t.Fatal("ValidateProfile accepted tcp6 rule when allowIPv6=false")
+	}
+	// Wrong proxy port must fail closed.
+	if err := NewMacOSSeatbeltBackend().ValidateProfile(503, 41236, true, plan.Rules); err == nil {
+		t.Fatal("ValidateProfile accepted wrong proxy port")
+	}
+}
+
+func TestMacOSSeatbeltBackendUnixSocketOnlyAndRefusals(t *testing.T) {
+	fw := NewMacOSSeatbeltBackend()
 	plan, err := fw.Plan(Policy{
 		SeatName:       "strictseat",
 		SeatUID:        504,
@@ -116,206 +149,80 @@ func TestMacOSPFBackendUnixSocketOnlyMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Plan unix-only failed: %v", err)
 	}
-	if strings.Contains(plan.Rules, "pass out quick on lo0") {
-		t.Fatalf("unix-only mode should not emit loopback TCP pass rule:\n%s", plan.Rules)
+	if strings.Contains(plan.Rules, "remote tcp") {
+		t.Fatalf("unix-only profile must not allow any TCP:\n%s", plan.Rules)
 	}
-	if err := fw.ValidateRules(504, plan.Rules); err != nil {
-		t.Fatalf("ValidateRules failed: %v", err)
+	if err := fw.ValidateProfile(504, 0, false, plan.Rules); err != nil {
+		t.Fatalf("ValidateProfile unix-only failed: %v", err)
 	}
-}
 
-func TestMacOSPFBackendHardRefusesDangerousUIDsAndNames(t *testing.T) {
-	fw := NewMacOSPFBackend()
-	cases := []struct {
+	// Dangerous policy inputs refused.
+	for _, tc := range []struct {
 		name string
 		pol  Policy
-		want string
 	}{
-		{"root", Policy{SeatName: "s1", SeatUID: 0, ProxyPort: 8080}, "root UID 0"},
-		{"system_uid", Policy{SeatName: "s1", SeatUID: 499, ProxyPort: 8080}, "< 500"},
-		{"operator_uid", Policy{SeatName: "s1", SeatUID: 501, OperatorUID: 501, ProxyPort: 8080}, "operator UID"},
-		{"sudo_uid", Policy{SeatName: "s1", SeatUID: 502, SudoUID: 502, ProxyPort: 8080}, "SUDO_UID"},
-		{"zero_port", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 0}, "proxy_port"},
-		{"path_traversal_name", Policy{SeatName: "../evil", SeatUID: 503, ProxyPort: 8080}, "invalid seat name"},
-		{"slash_name", Policy{SeatName: "a/b", SeatUID: 503, ProxyPort: 8080}, "invalid seat name"},
-		{"empty_name", Policy{SeatName: "", SeatUID: 503, ProxyPort: 8080}, "invalid seat name"},
-	}
-	for _, tc := range cases {
+		{"root", Policy{SeatName: "s1", SeatUID: 0, ProxyPort: 8080}},
+		{"system_uid", Policy{SeatName: "s1", SeatUID: 499, ProxyPort: 8080}},
+		{"operator_uid", Policy{SeatName: "s1", SeatUID: 501, OperatorUID: 501, ProxyPort: 8080}},
+		{"sudo_uid", Policy{SeatName: "s1", SeatUID: 502, SudoUID: 502, ProxyPort: 8080}},
+		{"zero_port", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 0}},
+		{"broad_tmp", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/tmp"}}},
+		{"broad_tmp_case", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/TMP"}}},
+		{"var_run_mdns", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/var/run"}}},
+		{"var_run_apfs_case", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/Private/Var/Run"}}},
+		{"var_run_sub", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/private/var/run/mDNSResponder"}}},
+		{"var_tmp_sub", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/private/var/tmp/sub"}}},
+		{"var_folders_sub", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/private/var/folders/aa/bb/T"}}},
+		{"var_db_sub", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/private/var/db/sub"}}},
+		{"sys_vol_data", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/System/Volumes/Data/private/var/run"}}},
+		{"shared_run_root", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/opt/haligward/run"}}},
+		{"shared_run_case", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/Opt/Haligward/Run"}}},
+		{"cross_seat_run", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/opt/haligward/run/s2"}}},
+		{"cross_seat_prefix_run", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/opt/haligward/run/s1-other"}}},
+		{"cross_seat_home", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/opt/haligward/seats/s2"}}},
+		{"cross_seat_voxloom", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"/opt/haligward/voxloom/s2-lead"}}},
+		{"sbpl_quote_inject", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{`/opt/haligward/run/s1")) (allow network*) (subpath "/x`}}},
+		{"relative_unix_dir", Policy{SeatName: "s1", SeatUID: 503, ProxyPort: 8080, UnixSocketDirs: []string{"relative/path"}}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := fw.Plan(tc.pol)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Plan(%+v) err = %v, want substring %q", tc.pol, err, tc.want)
+			if _, err := fw.Plan(tc.pol); err == nil {
+				t.Fatalf("Plan(%+v) unexpectedly succeeded", tc.pol)
 			}
 		})
 	}
-}
-
-func TestMacOSPFBackendValidateRulesMechanicalRejection(t *testing.T) {
-	fw := NewMacOSPFBackend()
-	badRules := []struct {
-		name  string
-		uid   uint32
-		rules string
-		want  string
-	}{
-		{
-			name:  "missing_user_clause",
-			uid:   503,
-			rules: "block return out quick proto tcp all\n",
-			want:  "missing required exact 'user 503'",
-		},
-		{
-			name:  "wrong_uid",
-			uid:   503,
-			rules: "block return out quick proto tcp all user 501\n",
-			want:  "exact 'user 503'",
-		},
-		{
-			name:  "prefix_uid_trap",
-			uid:   503,
-			rules: "block return out quick proto tcp all user 5030\n",
-			want:  "exact 'user 503'",
-		},
-		{
-			name:  "negated_uid",
-			uid:   503,
-			rules: "block return out quick proto tcp all user != 503\n",
-			want:  "exact 'user 503'",
-		},
-		{
-			name:  "route_to_bypasses_vpn",
-			uid:   503,
-			rules: "pass out quick route-to en0 proto tcp all user 503\n",
-			want:  "forbidden routing override",
-		},
-		{
-			name:  "global_set_directive",
-			uid:   503,
-			rules: "set skip on lo0\nblock out quick all user 503\n",
-			want:  "forbidden directive",
-		},
-		{
-			name:  "nested_anchor_directive",
-			uid:   503,
-			rules: "anchor \"other/*\"\n",
-			want:  "forbidden directive",
-		},
-		{
-			name:  "empty_ruleset",
-			uid:   503,
-			rules: "# only comments\n\n",
-			want:  "zero PF rules",
-		},
-		{
-			name:  "low_uid",
-			uid:   200,
-			rules: "block out quick all user 200\n",
-			want:  "invalid seat UID",
-		},
+	// Relative sandbox dir must be refused.
+	if _, err := SandboxProfilePath("relative/sandbox", "s1"); err == nil {
+		t.Fatal("SandboxProfilePath accepted relative directory")
 	}
-	for _, tc := range badRules {
-		t.Run(tc.name, func(t *testing.T) {
-			err := fw.ValidateRules(tc.uid, tc.rules)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("ValidateRules(%d, %q) = %v, want %q", tc.uid, tc.rules, err, tc.want)
-			}
-		})
-	}
-}
-
-func TestMacOSPFCanonicalizedReadbackValidation(t *testing.T) {
-	fw := NewMacOSPFBackend()
-
-	// Positive cases matching exact macOS BSD `pfctl -a <anchor> -sr` output.
-	good := []struct {
-		name      string
-		uid       uint32
-		proxyPort uint16
-		rules     string
-	}{
-		{
-			name:      "macos_pfctl_sr_uid504_port41236",
-			uid:       504,
-			proxyPort: 41236,
-			rules: strings.Join([]string{
-				"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state",
-				"block return out quick proto tcp all user = 504",
-				"block return out quick proto udp all user = 504",
-			}, "\n") + "\n",
-		},
-		{
-			name:      "macos_pfctl_sr_uid503_port41235_ipv4_ipv6_from_any",
-			uid:       503,
-			proxyPort: 41235,
-			rules: strings.Join([]string{
-				"pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port = 41235 user = 503 flags S/SA keep state",
-				"pass out quick on lo0 inet6 proto tcp from ::1 to ::1 port = 41235 user = 503 flags S/SA keep state",
-				"block return out quick proto tcp all user = 503",
-				"block return out quick proto udp all user = 503",
-			}, "\n") + "\n",
-		},
-		{
-			name:      "macos_pfctl_sr_unix_socket_only_block_drop",
-			uid:       504,
-			proxyPort: 0,
-			rules:     "block drop out quick all user = 504\n",
-		},
-		{
-			name:      "macos_pfctl_sr_from_any_to_any_deny",
-			uid:       503,
-			proxyPort: 41235,
-			rules: strings.Join([]string{
-				"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41235 user = 503 flags S/SA keep state",
-				"block return out quick proto tcp from any to any user = 503",
-				"block return out quick proto udp from any to any user = 503",
-			}, "\n") + "\n",
-		},
-	}
-	for _, tc := range good {
-		t.Run("pos_"+tc.name, func(t *testing.T) {
-			if err := fw.ValidateRules(tc.uid, tc.rules); err != nil {
-				t.Fatalf("ValidateRules(%d) rejected canonical macOS pfctl -sr output: %v", tc.uid, err)
-			}
-			if err := fw.ValidateLoadedRules(tc.uid, tc.proxyPort, tc.rules); err != nil {
-				t.Fatalf("ValidateLoadedRules(%d, %d) rejected canonical macOS pfctl -sr output: %v", tc.uid, tc.proxyPort, err)
-			}
-		})
+	if _, err := SandboxProfilePath("/opt/haligward/../tmp", "s1"); err == nil {
+		t.Fatal("SandboxProfilePath accepted non-clean directory")
 	}
 
-	// Negative cases: every comparison/range/port/target/deny bypass MUST fail closed.
-	deny504 := "block return out quick proto tcp all user = 504\nblock return out quick proto udp all user = 504\n"
-	bad := []struct {
-		name      string
-		uid       uint32
-		proxyPort uint16
-		rules     string
-	}{
-		{"user_not_equal", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user != 504 flags S/SA keep state\n" + deny504},
-		{"user_less_than", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user < 504 flags S/SA keep state\n" + deny504},
-		{"user_greater_than", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user > 504 flags S/SA keep state\n" + deny504},
-		{"user_range_colon", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user 503:504 flags S/SA keep state\n" + deny504},
-		{"user_range_exclusive", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user 504 >< 600 flags S/SA keep state\n" + deny504},
-		{"user_wrong_uid", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 503 flags S/SA keep state\n" + deny504},
-		{"user_dangling_equals", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = flags S/SA keep state\n" + deny504},
-		{"user_dangling_equals_eol", 504, 41236, "block return out quick all user =\n"},
-		{"user_double_equals", 504, 41236, "block return out quick all user = = 504\n"},
-		{"port_not_equal", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port != 41236 user = 504 flags S/SA keep state\n" + deny504},
-		{"port_wrong_number", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41235 user = 504 flags S/SA keep state\n" + deny504},
-		{"port_range", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41236:41240 user = 504 flags S/SA keep state\n" + deny504},
-		{"port_range_op_after", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41236 >< 41240 user = 504 flags S/SA keep state\n" + deny504},
-		{"pass_in_unix_only_mode", 504, 0, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
-		{"non_loopback_target", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 1.1.1.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
-		{"any_target", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to any port = 41236 user = 504 flags S/SA keep state\n" + deny504},
-		{"non_lo0_interface", 504, 41236, "pass out quick on en0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
-		{"unexpected_pass_all", 504, 41236, "pass out quick all user = 504\n" + deny504},
-		{"only_tcp_denied_missing_udp", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\nblock return out quick proto tcp all user = 504\n"},
-		{"only_udp_denied_missing_tcp", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\nblock return out quick proto udp all user = 504\n"},
+	// Dangling symlinks and symlink loops MUST be rejected by ValidateUnixSocketDir.
+	base, err := os.MkdirTemp("/tmp", "hwsb-sym-")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range bad {
-		t.Run("neg_"+tc.name, func(t *testing.T) {
-			if err := fw.ValidateLoadedRules(tc.uid, tc.proxyPort, tc.rules); err == nil {
-				t.Fatalf("ValidateLoadedRules(%d, %d) unexpectedly accepted unsafe rules:\n%s", tc.uid, tc.proxyPort, tc.rules)
-			}
-		})
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	dangling := filepath.Join(base, "dangling")
+	if err := os.Symlink(filepath.Join(base, "nonexistent-target"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateUnixSocketDir(dangling); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("ValidateUnixSocketDir accepted dangling symlink: %v", err)
+	}
+	if _, err := ValidateUnixSocketDir(filepath.Join(dangling, "child")); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("ValidateUnixSocketDir accepted child beneath dangling symlink: %v", err)
+	}
+	loopA := filepath.Join(base, "loopA")
+	loopB := filepath.Join(base, "loopB")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateUnixSocketDir(loopA); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("ValidateUnixSocketDir accepted symlink loop: %v", err)
 	}
 }

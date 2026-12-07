@@ -9,11 +9,14 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/seatfirewall"
 )
 
 // InteractiveExecFunc executes an interactive subprocess with caller-provided
@@ -22,24 +25,28 @@ type InteractiveExecFunc func(ctx context.Context, spec ExecSpec, stdin io.Reade
 
 // LoginOptions configures interactive harness authentication under a seat UID.
 type LoginOptions struct {
-	User             string
-	ConfigPath       string
-	SeatHome         string
-	OperatorHome     string
-	Harness          string
-	ExecMode         string
-	InteractiveSudo  bool
-	DryRun           bool
-	Term             string
-	PrepTimeout      time.Duration
-	Runner           Runner
-	ExecInteractive  InteractiveExecFunc
-	LookupUser       func(string) UserAccount
-	LookupUID        func(string) (string, error)
-	OperatorLookPath func(binary string) string
-	Stdin            io.Reader
-	Stdout           io.Writer
-	Stderr           io.Writer
+	Seat                  string
+	User                  string
+	ConfigPath            string
+	SeatHome              string
+	OperatorHome          string
+	Harness               string
+	ExecMode              string
+	InteractiveSudo       bool
+	DryRun                bool
+	Term                  string
+	PrepTimeout           time.Duration
+	Runner                Runner
+	ExecInteractive       InteractiveExecFunc
+	LookupUser            func(string) UserAccount
+	LookupUID             func(string) (string, error)
+	OperatorLookPath      func(binary string) string
+	Stdin                 io.Reader
+	Stdout                io.Writer
+	Stderr                io.Writer
+	SandboxDir            string
+	RegistryDir           string
+	ResolveSandboxProfile func(seat string, seatUID uint32, sandboxDir string) (string, []string, error)
 }
 
 // LoginPlan describes the exact isolated command prepared by `haligward-seat login`.
@@ -186,6 +193,36 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 	}
 	loginArgs = append(loginArgs, target.LoginArgs...)
 
+	var sandboxProfile string
+	var proxyEnv []string
+	var admission *SeatSandboxAdmission
+	if runtime.GOOS == "darwin" {
+		normSeat, _, _ := NormalizeSeatIdentity(opts.Seat, opts.User, seatHome, "")
+		if opts.DryRun {
+			p, perr := seatfirewall.SandboxProfilePath(fallback(opts.SandboxDir, DefaultSandboxDir), normSeat)
+			if perr != nil {
+				return LoginPlan{}, 2, perr
+			}
+			sandboxProfile = p
+		} else if opts.ResolveSandboxProfile != nil {
+			p, penv, perr := opts.ResolveSandboxProfile(normSeat, uint32(seatAcct.UID), opts.SandboxDir)
+			if perr != nil {
+				return LoginPlan{}, 1, perr
+			}
+			sandboxProfile = p
+			proxyEnv = penv
+		} else {
+			adm, perr := AcquireSeatSandboxLaunch(normSeat, uint32(seatAcct.UID), opts.SandboxDir, opts.RegistryDir)
+			if perr != nil {
+				return LoginPlan{}, 1, perr
+			}
+			admission = adm
+			defer admission.Close()
+			sandboxProfile = adm.ProfilePath
+			proxyEnv = adm.ProxyEnv
+		}
+	}
+
 	binName := target.Binary
 	if !opts.DryRun {
 		runner := opts.Runner
@@ -197,9 +234,23 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 			prepTimeout = 15 * time.Second
 		}
 		runPrep := func(env []string, binary string, args []string) (ExecSpec, ExecResult, error) {
-			spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, env, binary, args, opts.InteractiveSudo)
+			execBin, execArgs := binary, args
+			if sandboxProfile != "" {
+				wrapped := make([]string, 0, len(args)+3)
+				wrapped = append(wrapped, "-f", sandboxProfile, binary)
+				wrapped = append(wrapped, args...)
+				execBin = sandboxExecBinary
+				execArgs = wrapped
+			}
+			mergedEnv := append(append([]string(nil), env...), proxyEnv...)
+			spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, mergedEnv, execBin, execArgs, opts.InteractiveSudo)
 			if serr != nil {
 				return ExecSpec{}, ExecResult{}, serr
+			}
+			if admission != nil {
+				spec.OnStart = func(pid int) (func(), error) {
+					return admission.RegisterPID(ctx, pid)
+				}
 			}
 			pctx, cancel := context.WithTimeout(ctx, prepTimeout)
 			res := runner.Run(pctx, spec)
@@ -230,7 +281,17 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 		}
 	}
 
-	spec, err := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, extraEnv, binName, loginArgs, opts.InteractiveSudo)
+	launchBin, launchArgs := binName, loginArgs
+	if sandboxProfile != "" {
+		wrapped := make([]string, 0, len(launchArgs)+3)
+		wrapped = append(wrapped, "-f", sandboxProfile, launchBin)
+		wrapped = append(wrapped, launchArgs...)
+		launchBin = sandboxExecBinary
+		launchArgs = wrapped
+	}
+
+	mergedEnv := append(append([]string(nil), extraEnv...), proxyEnv...)
+	spec, err := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, mergedEnv, launchBin, launchArgs, opts.InteractiveSudo)
 	if err != nil {
 		return LoginPlan{}, 2, err
 	}
@@ -253,7 +314,9 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 
 	execFn := opts.ExecInteractive
 	if execFn == nil {
-		execFn = defaultInteractiveExec
+		execFn = func(ictx context.Context, ispec ExecSpec, in io.Reader, out, errW io.Writer) (int, error) {
+			return runInteractiveWithAdmission(ictx, ispec, in, out, errW, admission)
+		}
 	}
 	stdin := opts.Stdin
 	if stdin == nil {
@@ -275,6 +338,10 @@ func RunLogin(ctx context.Context, opts LoginOptions) (LoginPlan, int, error) {
 }
 
 func defaultInteractiveExec(ctx context.Context, spec ExecSpec, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	return runInteractiveWithAdmission(ctx, spec, stdin, stdout, stderr, nil)
+}
+
+func runInteractiveWithAdmission(ctx context.Context, spec ExecSpec, stdin io.Reader, stdout, stderr io.Writer, adm *SeatSandboxAdmission) (int, error) {
 	cmd := exec.CommandContext(ctx, spec.Binary, spec.Args...) // #nosec G204 -- explicit validated argv without shell interpolation
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
@@ -284,7 +351,30 @@ func defaultInteractiveExec(ctx context.Context, spec ExecSpec, stdin io.Reader,
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return -1, err
+	}
+	abortInteractive := func(cause error) (int, error) {
+		// Freeze wrapper and terminate all seatUID descendants BEFORE killing
+		// and reaping cmd.Process.Pid (never signal a reaped PID).
+		adm.KillSeatDescendants(cmd.Process.Pid)
+		_ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return -1, cause
+	}
+	unregister, regErr := adm.RegisterPID(ctx, cmd.Process.Pid)
+	if regErr != nil {
+		return abortInteractive(fmt.Errorf("seatprobe: registering admitted login pid=%d: %w", cmd.Process.Pid, regErr))
+	}
+	defer unregister()
+	// Hold the shared admission lock until the child has consumed <seat>.sb
+	// and entered kernel Seatbelt (or exited); refuse to unlock while alive
+	// and unverified so concurrent up/down cannot swap the profile beforehand.
+	if !adm.WaitUntilSandboxed(ctx, cmd.Process.Pid, 2*time.Second) {
+		return abortInteractive(fmt.Errorf("seatprobe: admitted login pid=%d did not enter kernel Seatbelt within admission window", cmd.Process.Pid))
+	}
+	adm.Close()
+	err := cmd.Wait()
 	if err == nil {
 		return 0, nil
 	}

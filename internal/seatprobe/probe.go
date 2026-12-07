@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/seatfirewall"
 )
 
 const (
@@ -24,25 +26,29 @@ const (
 // ProbeOptions configures Step-0 credential & headless execution probes under
 // an unprivileged seat account.
 type ProbeOptions struct {
-	User             string
-	ConfigPath       string
-	SeatHome         string
-	OperatorHome     string
-	Harnesses        []string
-	OutDir           string
-	ExecMode         string
-	InteractiveSudo  bool
-	DryRun           bool
-	SkipCall         bool
-	ForceUnauthProbe bool
-	Timeout          time.Duration
-	CallTimeout      time.Duration
-	Progress         io.Writer
-	PrewarmSudo      func(ctx context.Context) error
-	Runner           Runner
-	LookupUser       func(string) UserAccount
-	LookupUID        func(string) (string, error)
-	OperatorLookPath func(binary string) string
+	Seat                  string
+	User                  string
+	ConfigPath            string
+	SeatHome              string
+	OperatorHome          string
+	Harnesses             []string
+	OutDir                string
+	ExecMode              string
+	InteractiveSudo       bool
+	DryRun                bool
+	SkipCall              bool
+	ForceUnauthProbe      bool
+	Timeout               time.Duration
+	CallTimeout           time.Duration
+	Progress              io.Writer
+	PrewarmSudo           func(ctx context.Context) error
+	Runner                Runner
+	LookupUser            func(string) UserAccount
+	LookupUID             func(string) (string, error)
+	OperatorLookPath      func(binary string) string
+	SandboxDir            string
+	RegistryDir           string
+	ResolveSandboxProfile func(seat string, seatUID uint32, sandboxDir string) (string, []string, error)
 }
 
 // CommandProbe captures one redacted sub-probe execution.
@@ -247,13 +253,57 @@ func RunProbe(ctx context.Context, opts ProbeOptions) (ProbeReport, error) {
 		DevTools:      make([]DevToolProbeReport, 0, 3),
 	}
 
+	var sandboxProfile string
+	var proxyEnv []string
+	var admission *SeatSandboxAdmission
+	if runtime.GOOS == "darwin" {
+		normSeat, _, _ := NormalizeSeatIdentity(opts.Seat, opts.User, seatHome, "")
+		if opts.DryRun {
+			p, perr := seatfirewall.SandboxProfilePath(fallback(opts.SandboxDir, DefaultSandboxDir), normSeat)
+			if perr != nil {
+				return ProbeReport{}, perr
+			}
+			sandboxProfile = p
+		} else if opts.ResolveSandboxProfile != nil {
+			p, penv, perr := opts.ResolveSandboxProfile(normSeat, uint32(seatAcct.UID), opts.SandboxDir)
+			if perr != nil {
+				return ProbeReport{}, perr
+			}
+			sandboxProfile = p
+			proxyEnv = penv
+		} else {
+			adm, perr := AcquireSeatSandboxLaunch(normSeat, uint32(seatAcct.UID), opts.SandboxDir, opts.RegistryDir)
+			if perr != nil {
+				return ProbeReport{}, perr
+			}
+			admission = adm
+			defer admission.Close()
+			sandboxProfile = adm.ProfilePath
+			proxyEnv = adm.ProxyEnv
+		}
+	}
+
 	runAsSeatWithTimeout := func(stepTimeout time.Duration, extraEnv []string, binary string, args []string) (ExecSpec, ExecResult, error) {
-		spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, extraEnv, binary, args, childInteractiveSudo)
+		execBin, execArgs := binary, args
+		if sandboxProfile != "" {
+			wrapped := make([]string, 0, len(args)+3)
+			wrapped = append(wrapped, "-f", sandboxProfile, binary)
+			wrapped = append(wrapped, args...)
+			execBin = sandboxExecBinary
+			execArgs = wrapped
+		}
+		mergedEnv := append(append([]string(nil), extraEnv...), proxyEnv...)
+		spec, serr := BuildUserExecSpec(mode, opts.User, seatUID, seatHome, mergedEnv, execBin, execArgs, childInteractiveSudo)
 		if serr != nil {
 			return ExecSpec{}, ExecResult{}, serr
 		}
 		if opts.DryRun {
 			return spec, ExecResult{}, nil
+		}
+		if admission != nil {
+			spec.OnStart = func(pid int) (func(), error) {
+				return admission.RegisterPID(ctx, pid)
+			}
 		}
 		pctx, cancel := context.WithTimeout(ctx, stepTimeout)
 		res := runner.Run(pctx, spec)

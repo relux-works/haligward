@@ -11,11 +11,25 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
+
+const isolationZeroEgressSBPL = `(version 1)(allow default)(deny network*)(deny system-socket (require-not (socket-domain AF_UNIX)))(deny job-creation)(deny mach-register)(deny appleevent-send)(deny mach-lookup)`
+
+func wrapIsolationShell(shCmd string, args ...string) (string, []string) {
+	shArgs := append([]string{"-c", shCmd, "_"}, args...)
+	if runtime.GOOS == "darwin" {
+		wrapped := make([]string, 0, len(shArgs)+3)
+		wrapped = append(wrapped, "-p", isolationZeroEgressSBPL, "/bin/sh")
+		wrapped = append(wrapped, shArgs...)
+		return sandboxExecBinary, wrapped
+	}
+	return "/bin/sh", shArgs
+}
 
 const (
 	ExecModeSudo   = "sudo"
@@ -46,6 +60,7 @@ type ExecSpec struct {
 	Env        []string
 	Stdin      string
 	Credential *ExecCredential
+	OnStart    func(pid int) (func(), error)
 }
 
 // ExecResult records the bounded output and exit status of one command.
@@ -125,7 +140,27 @@ func (OSRunner) Run(ctx context.Context, spec ExecSpec) ExecResult {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil && spec.OnStart != nil {
+		cleanup, startErr := spec.OnStart(cmd.Process.Pid)
+		if startErr != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return ExecResult{
+				ExitCode:   -1,
+				Stderr:     startErr.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+				Err:        startErr,
+			}
+		}
+		if cleanup != nil {
+			defer cleanup()
+		}
+	}
+	if err == nil {
+		err = cmd.Wait()
+	}
 	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	res := ExecResult{
 		Stdout:     stdout.String(),
@@ -360,7 +395,9 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 	if !childInteractiveSudo {
 		idArgs = append(idArgs, "-n")
 	}
-	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/bin/sh", "-c", `cd /tmp && printf "%s\n%s\n" "$(id -u)" "$HOME"`)
+	idBin, idShArgs := wrapIsolationShell(`cd /tmp && printf "%s\n%s\n" "$(/usr/bin/id -u)" "$HOME"`)
+	idArgs = append(idArgs, "-u", opts.User, "-H", "--", "/usr/bin/env", "PATH=/usr/bin:/bin", idBin)
+	idArgs = append(idArgs, idShArgs...)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	idRes := runner.Run(cctx, ExecSpec{Binary: "sudo", Args: idArgs, Dir: neutralSeatExecDir})
 	cancel()
@@ -470,7 +507,8 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 			add(IsolationCheck{Name: bt.name, Path: targetPath, Status: "skip", Detail: "target path absent on host"})
 			continue
 		}
-		spec, err := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, nil, "/bin/sh", []string{"-c", `ls -A "$1" >/dev/null 2>&1 || test -r "$1"`, "_", targetPath}, childInteractiveSudo)
+		bBin, bArgs := wrapIsolationShell(`/bin/ls -A "$1" >/dev/null 2>&1 || /bin/test -r "$1"`, targetPath)
+		spec, err := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, []string{"PATH=/usr/bin:/bin"}, bBin, bArgs, childInteractiveSudo)
 		if err != nil {
 			add(IsolationCheck{Name: bt.name, Path: targetPath, Status: "fail", Detail: err.Error()})
 			continue
@@ -518,16 +556,16 @@ func CheckIsolation(ctx context.Context, opts CheckIsolationOptions) (IsolationR
 		if serr != nil && errors.Is(serr, os.ErrPermission) && opts.ScanSecrets == nil {
 			// Non-root operator cannot walk 0700 seat home directly: scan inside
 			// seat UID via sudo using bounded grep for private key / real token markers.
-			spec, berr := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, nil, "/bin/sh", []string{
-				"-c",
-				`found=0; for f in $(find "$1" -maxdepth 4 -type f -not -path "*/.git/*" -not -path "*/node_modules/*" 2>/dev/null); do ` +
-					`if grep -Eq -- '-----BEGIN (OPENSSH |RSA |EC |DSA |PGP )?PRIVATE KEY|(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|gloas-|glrt-|sk-ant-api03-|sk-proj-|sk-svcacct-)[A-Za-z0-9_-]{8}' "$f" 2>/dev/null; then ` +
-					`echo "LEAK:$f"; found=1; fi; ` +
-					`if grep -Eo -- '(sk-ant-oat01-|ya29\.)[A-Za-z0-9._-]{8,}' "$f" 2>/dev/null | grep -vq 'HWPROXY'; then ` +
-					`echo "LEAK:$f"; found=1; fi; ` +
+			sBin, sArgs := wrapIsolationShell(
+				`found=0; for f in $(/usr/bin/find "$1" -maxdepth 4 -type f -not -path "*/.git/*" -not -path "*/node_modules/*" 2>/dev/null); do `+
+					`if /usr/bin/grep -Eq -- '-----BEGIN (OPENSSH |RSA |EC |DSA |PGP )?PRIVATE KEY|(ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|gloas-|glrt-|sk-ant-api03-|sk-proj-|sk-svcacct-)[A-Za-z0-9_-]{8}' "$f" 2>/dev/null; then `+
+					`echo "LEAK:$f"; found=1; fi; `+
+					`if /usr/bin/grep -Eo -- '(sk-ant-oat01-|ya29\.)[A-Za-z0-9._-]{8,}' "$f" 2>/dev/null | /usr/bin/grep -vq 'HWPROXY'; then `+
+					`echo "LEAK:$f"; found=1; fi; `+
 					`done; exit $found`,
-				"_", rep.SeatHome,
-			}, childInteractiveSudo)
+				rep.SeatHome,
+			)
+			spec, berr := BuildUserExecSpec(ExecModeSudo, opts.User, "", rep.SeatHome, []string{"PATH=/usr/bin:/bin"}, sBin, sArgs, childInteractiveSudo)
 			if berr == nil {
 				sctx, scancel := context.WithTimeout(ctx, timeout)
 				sres := runner.Run(sctx, spec)

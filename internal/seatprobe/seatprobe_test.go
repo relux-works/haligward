@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,6 +17,10 @@ import (
 
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
+
+func stubSandboxProfile(seat string, _ uint32, _ string) (string, []string, error) {
+	return "/opt/haligward/etc/sandbox/" + seat + ".sb", []string{"HTTPS_PROXY=http://127.0.0.1:41234"}, nil
+}
 
 type fakeRunner struct {
 	calls []seatprobe.ExecSpec
@@ -97,6 +102,17 @@ func TestCheckIsolationPassAndBreachDetection(t *testing.T) {
 	}
 	if !rep.Passed || rep.ErrorCount != 0 {
 		t.Fatalf("expected clean isolation pass, got %+v", rep)
+	}
+	if runtime.GOOS == "darwin" {
+		if len(passRunner.calls) < 2 {
+			t.Fatalf("expected isolation shell probes to run, got %d", len(passRunner.calls))
+		}
+		for _, call := range passRunner.calls {
+			joined := strings.Join(call.Args, " ")
+			if !strings.Contains(joined, "/usr/bin/sandbox-exec -p") || !strings.Contains(joined, "PATH=/usr/bin:/bin") {
+				t.Fatalf("isolation probe ran without zero-egress sandbox-exec or stripped PATH: %v", call.Args)
+			}
+		}
 	}
 
 	// 2. Loud failure when operator $HOME/.ssh is readable AND home mode is 0755.
@@ -254,6 +270,7 @@ func TestRunProbeDryRunAndArtifactsWithRedaction(t *testing.T) {
 		LookupUser: func(name string) seatprobe.UserAccount {
 			return seatprobe.UserAccount{Exists: true, Username: name, UID: 502, HomeDir: "/Users/fleettest"}
 		},
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err != nil {
 		t.Fatalf("RunProbe mock err = %v", err)
@@ -353,6 +370,7 @@ func TestFailClosedMissingUserAndInaccessibleOperatorBin(t *testing.T) {
 			}
 			return ""
 		},
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err != nil {
 		t.Fatalf("RunProbe inaccessible_operator_bin err = %v", err)
@@ -455,6 +473,7 @@ func TestProbePrecreatesHarnessDirsAndGuardsBrowserPopup(t *testing.T) {
 			LookupUser: func(name string) seatprobe.UserAccount {
 				return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
 			},
+			ResolveSandboxProfile: stubSandboxProfile,
 		})
 		if err != nil {
 			t.Fatalf("RunProbe err = %v", err)
@@ -572,6 +591,7 @@ func TestRunLoginHarnessesDryRunLiveAndFailClosed(t *testing.T) {
 			interactiveSpec = spec
 			return 130, nil
 		},
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err != nil || code != 130 {
 		t.Fatalf("expected live login exit=130 err=nil, got code=%d err=%v", code, err)
@@ -579,8 +599,28 @@ func TestRunLoginHarnessesDryRunLiveAndFailClosed(t *testing.T) {
 	if plan.BinaryPath != "/opt/haligward/bin/codex" || len(prepRunner.calls) != 2 {
 		t.Fatalf("expected 2 prep calls (command -v + mkdir 0700), got %d plan=%+v", len(prepRunner.calls), plan)
 	}
-	if interactiveSpec.Binary != "sudo" || !strings.Contains(strings.Join(interactiveSpec.Args, " "), "/opt/haligward/bin/codex login --device-auth") {
+	if interactiveSpec.Binary != "sudo" || !strings.Contains(strings.Join(interactiveSpec.Args, " "), "HTTPS_PROXY=http://127.0.0.1:41234") || !strings.Contains(strings.Join(interactiveSpec.Args, " "), "/usr/bin/sandbox-exec -f /opt/haligward/etc/sandbox/fleettest.sb /opt/haligward/bin/codex login --device-auth") {
 		t.Fatalf("unexpected interactive exec spec: %+v", interactiveSpec)
+	}
+	// Verify even prep calls (command -v / mkdir) ran inside sandbox-exec!
+	for _, pc := range prepRunner.calls {
+		if !strings.Contains(strings.Join(pc.Args, " "), "/usr/bin/sandbox-exec -f /opt/haligward/etc/sandbox/fleettest.sb") {
+			t.Fatalf("prep command ran outside Seatbelt: %+v", pc)
+		}
+	}
+
+	// 2b. Fail-closed when Seatbelt profile is missing on macOS.
+	if _, code, err := seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		User:       "fleettest",
+		SeatHome:   "/Users/fleettest",
+		Harness:    "codex",
+		SandboxDir: t.TempDir(),
+		Runner:     prepRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
+		},
+	}); err == nil || code != 1 || !strings.Contains(err.Error(), "Seatbelt profile") {
+		t.Fatalf("expected missing Seatbelt profile refusal on login, got err=%v code=%d", err, code)
 	}
 
 	// 3. Fail-closed when seat user does not exist.
@@ -607,7 +647,8 @@ func TestRunLoginHarnessesDryRunLiveAndFailClosed(t *testing.T) {
 		LookupUser: func(name string) seatprobe.UserAccount {
 			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
 		},
-		OperatorLookPath: func(bin string) string { return "/Users/operator/.local/bin/" + bin },
+		OperatorLookPath:      func(bin string) string { return "/Users/operator/.local/bin/" + bin },
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err == nil || code != 1 || !strings.Contains(err.Error(), "sync-bins --apply") {
 		t.Fatalf("expected sync-bins hint error, got err=%v code=%d", err, code)
@@ -653,6 +694,7 @@ func TestProbeSyncedAuthClaudeTokenFileAndAgyFileStorage(t *testing.T) {
 		LookupUser: func(name string) seatprobe.UserAccount {
 			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
 		},
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err != nil {
 		t.Fatalf("RunProbe err = %v", err)
@@ -797,6 +839,7 @@ func TestProbeProgressLoggingCallTimeoutRedactionAndSudoPrewarm(t *testing.T) {
 		LookupUser: func(name string) seatprobe.UserAccount {
 			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/Users/fleettest"}
 		},
+		ResolveSandboxProfile: stubSandboxProfile,
 	})
 	if err != nil {
 		t.Fatalf("RunProbe err = %v", err)
@@ -887,13 +930,17 @@ func TestProbeProgressLoggingCallTimeoutRedactionAndSudoPrewarm(t *testing.T) {
 		},
 	}
 	optPass, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
-		User:            "hw-fleettest",
-		SeatHome:        "/opt/haligward/seats/fleettest",
-		OperatorHome:    "/Users/operator",
-		OperatorUID:     501,
-		Runner:          optIsoRunner,
-		LookupUser:      func(name string) seatprobe.UserAccount { return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"} },
-		StatHome:        func(string) seatprobe.HomeMeta { return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505} },
+		User:         "hw-fleettest",
+		SeatHome:     "/opt/haligward/seats/fleettest",
+		OperatorHome: "/Users/operator",
+		OperatorUID:  501,
+		Runner:       optIsoRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"}
+		},
+		StatHome: func(string) seatprobe.HomeMeta {
+			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505}
+		},
 		PathExists:      func(string) bool { return true },
 		LegacyHomeExist: func(string) bool { return false },
 	})
@@ -901,13 +948,17 @@ func TestProbeProgressLoggingCallTimeoutRedactionAndSudoPrewarm(t *testing.T) {
 		t.Fatalf("expected /opt/haligward/seats/fleettest isolation pass, err=%v rep=%+v", err, optPass)
 	}
 	optFail, err := seatprobe.CheckIsolation(context.Background(), seatprobe.CheckIsolationOptions{
-		User:            "hw-fleettest",
-		SeatHome:        "/opt/haligward/seats/fleettest",
-		OperatorHome:    "/Users/operator",
-		OperatorUID:     501,
-		Runner:          optIsoRunner,
-		LookupUser:      func(name string) seatprobe.UserAccount { return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"} },
-		StatHome:        func(string) seatprobe.HomeMeta { return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505} },
+		User:         "hw-fleettest",
+		SeatHome:     "/opt/haligward/seats/fleettest",
+		OperatorHome: "/Users/operator",
+		OperatorUID:  501,
+		Runner:       optIsoRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, HomeDir: "/opt/haligward/seats/fleettest"}
+		},
+		StatHome: func(string) seatprobe.HomeMeta {
+			return seatprobe.HomeMeta{Exists: true, IsDir: true, Mode: os.ModeDir | 0o700, UID: 505}
+		},
 		PathExists:      func(string) bool { return true },
 		LegacyHomeExist: func(string) bool { return true },
 	})

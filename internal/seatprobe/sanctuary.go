@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -15,33 +16,37 @@ import (
 	"github.com/relux-works/haligward/internal/config"
 	"github.com/relux-works/haligward/internal/harnessregistry"
 	"github.com/relux-works/haligward/internal/providers"
+	"github.com/relux-works/haligward/internal/seatfirewall"
 )
 
 // SanctuaryStartOptions configures launching a zero-root per-seat Sanctuary
 // daemon running as the unprivileged seat UID (Gate 2) exposing ONLY its 0660
 // group-scoped host.sock in /opt/haligward/run/<execution>/host.sock (Gate 3).
 type SanctuaryStartOptions struct {
-	User             string
-	Seat             string
-	ConfigPath       string
-	SeatHome         string
-	Execution        string
-	Harness          string
-	Command          string
-	RunDir           string
-	Socket           string
-	SocketGroup      string
-	SocketMode       string
-	Supervisor       string
-	SupervisorSocket string
-	Fresh            bool
-	InteractiveSudo  bool
-	DryRun           bool
-	Timeout          time.Duration
-	Progress         io.Writer
-	PrewarmSudo      func(ctx context.Context) error
-	Runner           Runner
-	LookupUser       func(string) UserAccount
+	User                  string
+	Seat                  string
+	ConfigPath            string
+	SeatHome              string
+	Execution             string
+	Harness               string
+	Command               string
+	RunDir                string
+	Socket                string
+	SocketGroup           string
+	SocketMode            string
+	Supervisor            string
+	SupervisorSocket      string
+	Fresh                 bool
+	InteractiveSudo       bool
+	DryRun                bool
+	Timeout               time.Duration
+	Progress              io.Writer
+	PrewarmSudo           func(ctx context.Context) error
+	Runner                Runner
+	LookupUser            func(string) UserAccount
+	SandboxDir            string
+	RegistryDir           string
+	ResolveSandboxProfile func(seat string, seatUID uint32, sandboxDir string) (string, []string, error)
 }
 
 // SanctuaryStartResult captures the planned or live seat Sanctuary launch.
@@ -106,8 +111,9 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 	if lookupUser == nil {
 		lookupUser = defaultLookupUser
 	}
+	var acct UserAccount
 	if !opts.DryRun {
-		acct := lookupUser(normUser)
+		acct = lookupUser(normUser)
 		if !acct.Exists {
 			return SanctuaryStartResult{}, seatUserNotFoundError(normUser, opts.ConfigPath)
 		}
@@ -116,6 +122,33 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 		}
 		if strings.TrimSpace(opts.SeatHome) == "" && acct.HomeDir != "" {
 			normHome = filepath.Clean(acct.HomeDir)
+		}
+	}
+
+	var sandboxProfile string
+	var proxyEnv []string
+	if runtime.GOOS == "darwin" {
+		if opts.DryRun {
+			p, perr := seatfirewall.SandboxProfilePath(fallback(opts.SandboxDir, DefaultSandboxDir), normSeat)
+			if perr != nil {
+				return SanctuaryStartResult{}, perr
+			}
+			sandboxProfile = p
+		} else if opts.ResolveSandboxProfile != nil {
+			p, penv, perr := opts.ResolveSandboxProfile(normSeat, uint32(acct.UID), opts.SandboxDir)
+			if perr != nil {
+				return SanctuaryStartResult{}, perr
+			}
+			sandboxProfile = p
+			proxyEnv = penv
+		} else {
+			adm, perr := AcquireSeatSandboxLaunch(normSeat, uint32(acct.UID), opts.SandboxDir, opts.RegistryDir)
+			if perr != nil {
+				return SanctuaryStartResult{}, perr
+			}
+			defer adm.Close()
+			sandboxProfile = adm.ProfilePath
+			proxyEnv = adm.ProxyEnv
 		}
 	}
 
@@ -226,7 +259,16 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 	}
 
 	runAsSeat := func(env []string, binary string, args []string) (ExecSpec, ExecResult, error) {
-		spec, serr := BuildUserExecSpec(ExecModeSudo, normUser, "", normHome, env, binary, args, childInteractiveSudo)
+		execBin, execArgs := binary, args
+		if sandboxProfile != "" {
+			wrapped := make([]string, 0, len(args)+3)
+			wrapped = append(wrapped, "-f", sandboxProfile, binary)
+			wrapped = append(wrapped, args...)
+			execBin = sandboxExecBinary
+			execArgs = wrapped
+		}
+		mergedEnv := append(append([]string(nil), env...), proxyEnv...)
+		spec, serr := BuildUserExecSpec(ExecModeSudo, normUser, "", normHome, mergedEnv, execBin, execArgs, childInteractiveSudo)
 		if serr != nil {
 			return ExecSpec{}, ExecResult{}, serr
 		}
@@ -300,7 +342,16 @@ func SanctuaryStart(ctx context.Context, opts SanctuaryStartOptions) (SanctuaryS
 		launchArgs = startArgs
 	}
 
-	spec, err := BuildUserExecSpec(ExecModeSudo, normUser, "", normHome, extraEnv, launchBinary, launchArgs, childInteractiveSudo)
+	if sandboxProfile != "" {
+		wrapped := make([]string, 0, len(launchArgs)+3)
+		wrapped = append(wrapped, "-f", sandboxProfile, launchBinary)
+		wrapped = append(wrapped, launchArgs...)
+		launchBinary = sandboxExecBinary
+		launchArgs = wrapped
+	}
+
+	mergedLaunchEnv := append(append([]string(nil), extraEnv...), proxyEnv...)
+	spec, err := BuildUserExecSpec(ExecModeSudo, normUser, "", normHome, mergedLaunchEnv, launchBinary, launchArgs, childInteractiveSudo)
 	if err != nil {
 		return SanctuaryStartResult{}, err
 	}

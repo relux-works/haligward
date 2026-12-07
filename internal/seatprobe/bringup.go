@@ -2,6 +2,8 @@ package seatprobe
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,14 +25,31 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+var sandboxExecBinary = seatfirewall.SandboxExecBinary
+
 type seatEngine struct {
 	manifestAccess
-	runner  Runner
-	timeout time.Duration
-	groups  func(string) ([]uint32, error)
+	runner            Runner
+	timeout           time.Duration
+	groups            func(string) ([]uint32, error)
+	sandboxCheck      func(int) (bool, bool, error)
+	peerIdentity      func(context.Context, string, uint32) (int, error)
+	listUIDPIDs       func(uint32) ([]int, error)
+	processInfo       func(int) (ProcessIdentity, error)
+	defaultKernelHook bool
 }
 
-func newSeatEngine(safety *SafetyContext, euid int, r Runner, timeout time.Duration, groups func(string) ([]uint32, error)) seatEngine {
+func newSeatEngine(
+	safety *SafetyContext,
+	euid int,
+	r Runner,
+	timeout time.Duration,
+	groups func(string) ([]uint32, error),
+	sandboxCheck func(int) (bool, bool, error),
+	peerIdentity func(context.Context, string, uint32) (int, error),
+	listUIDPIDs func(uint32) ([]int, error),
+	processInfo func(int) (ProcessIdentity, error),
+) seatEngine {
 	if r == nil {
 		r = OSRunner{}
 	}
@@ -38,7 +59,30 @@ func newSeatEngine(safety *SafetyContext, euid int, r Runner, timeout time.Durat
 	if groups == nil {
 		groups = seatGroups
 	}
-	return seatEngine{newManifestAccess(euid, safety), r, timeout, groups}
+	defaultHook := sandboxCheck == nil
+	if sandboxCheck == nil {
+		sandboxCheck = checkProcessSandboxed
+	}
+	if peerIdentity == nil {
+		peerIdentity = socketPeerIdentity
+	}
+	if listUIDPIDs == nil {
+		listUIDPIDs = listProcessesByUID
+	}
+	if processInfo == nil {
+		processInfo = queryProcessIdentity
+	}
+	return seatEngine{
+		manifestAccess:    newManifestAccess(euid, safety),
+		runner:            r,
+		timeout:           timeout,
+		groups:            groups,
+		sandboxCheck:      sandboxCheck,
+		peerIdentity:      peerIdentity,
+		listUIDPIDs:       listUIDPIDs,
+		processInfo:       processInfo,
+		defaultKernelHook: defaultHook,
+	}
 }
 
 func seatGroups(name string) ([]uint32, error) {
@@ -206,6 +250,308 @@ func (e seatEngine) checkBinaries(ctx context.Context, rt SeatRuntimeConfig) err
 	return nil
 }
 
+func checkSandboxBinary() error {
+	return checkNode(sandboxExecBinary, 0, 0, 0022, true)
+}
+
+func isIPv6ListenAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.To4() == nil
+}
+
+func proxyLoopbackFamily(addr string) string {
+	if isIPv6ListenAddr(addr) {
+		return "ipv6"
+	}
+	return "ipv4"
+}
+
+func checkCrossSeatUnixDir(canon string, cfg SeatConfig) error {
+	rt := cfg.Runtime
+	lower := strings.ToLower(canon)
+	allowedSeat := strings.ToLower(cfg.Seat)
+	allowedExec := strings.ToLower(rt.Execution)
+	// Under /opt/haligward/seats/, ONLY the seat's own directory is ever allowed
+	// (never rt.Execution, which could differ from cfg.Seat).
+	seatsLow := strings.ToLower(filepath.Clean(DefaultSeatsRoot))
+	if strings.HasPrefix(lower, seatsLow+"/") {
+		seg := strings.SplitN(strings.TrimPrefix(lower, seatsLow+"/"), "/", 2)[0]
+		if seg != allowedSeat {
+			return fmt.Errorf("seatprobe: unix_socket_dir %q belongs to another seat under %s", canon, DefaultSeatsRoot)
+		}
+		return nil
+	}
+	for _, root := range []string{DefaultRunDir, DefaultVoxloomDir} {
+		rlow := strings.ToLower(filepath.Clean(root))
+		if !strings.HasPrefix(lower, rlow+"/") {
+			continue
+		}
+		seg := strings.SplitN(strings.TrimPrefix(lower, rlow+"/"), "/", 2)[0]
+		execAllowed := allowedExec != "" && (allowedExec == allowedSeat || allowedExec == allowedSeat+"-lead" || strings.HasPrefix(allowedExec, allowedSeat+"-"))
+		if seg != allowedSeat && (!execAllowed || seg != allowedExec) {
+			return fmt.Errorf("seatprobe: unix_socket_dir %q belongs to another seat under %s", canon, root)
+		}
+	}
+	return nil
+}
+
+func seatClaimedExecSegments(cfg SeatConfig, dirs []string) map[string]string {
+	claimed := make(map[string]string)
+	add := func(seg, src string) {
+		seg = strings.ToLower(strings.TrimSpace(seg))
+		if seg == "" {
+			return
+		}
+		if _, exists := claimed[seg]; !exists {
+			claimed[seg] = src
+		}
+	}
+	if cfg.Seat != "" {
+		add(cfg.Seat, cfg.Seat)
+	}
+	if cfg.Runtime != nil && cfg.Runtime.Execution != "" {
+		add(cfg.Runtime.Execution, cfg.Runtime.Execution)
+	}
+	for _, dir := range dirs {
+		lower := strings.ToLower(filepath.Clean(dir))
+		for _, root := range []string{DefaultRunDir, DefaultVoxloomDir} {
+			rlow := strings.ToLower(filepath.Clean(root))
+			if strings.HasPrefix(lower, rlow+"/") {
+				seg := strings.SplitN(strings.TrimPrefix(lower, rlow+"/"), "/", 2)[0]
+				add(seg, dir)
+			}
+		}
+	}
+	return claimed
+}
+
+func pathsOverlapCaseInsensitive(a, b string) bool {
+	al := strings.ToLower(filepath.Clean(a))
+	bl := strings.ToLower(filepath.Clean(b))
+	return al == bl || strings.HasPrefix(al, bl+"/") || strings.HasPrefix(bl, al+"/")
+}
+
+func hardenSharedRunDirSticky(dirPath string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	d, err := openPathDir(dirPath, false, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	info, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || effectiveOwnerUID(dirPath, *st) != 0 {
+		return nil
+	}
+	mode := info.Mode()
+	if mode.Perm()&0o020 != 0 && mode&os.ModeSticky == 0 {
+		return d.Chmod(mode | os.ModeSticky)
+	}
+	return nil
+}
+
+// checkRegisteredSeatDirConflicts enforces unique ownership of execution
+// identities, run/voxloom execution directories, and canonical unix socket
+// directories (including custom paths outside default roots) across all
+// registered seats.
+func checkRegisteredSeatDirConflicts(cfg SeatConfig, dirs []string, registryDir string, a manifestAccess) error {
+	if strings.TrimSpace(registryDir) == "" {
+		return nil
+	}
+	d, _, err := openPrivateDir(registryDir, a)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("seatprobe: inspecting seat registry %s for execution directory conflicts: %w", registryDir, err)
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		return fmt.Errorf("seatprobe: reading seat registry %s: %w", registryDir, err)
+	}
+	allowedSeat := strings.ToLower(cfg.Seat)
+	claimed := seatClaimedExecSegments(cfg, dirs)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		otherSeat := strings.TrimSuffix(entry.Name(), ".json")
+		otherLow := strings.ToLower(otherSeat)
+		if otherLow == allowedSeat {
+			continue
+		}
+		if src, clash := claimed[otherLow]; clash {
+			return fmt.Errorf("seatprobe: execution/unix_socket_dir %q (%s) collides with registered seat %q", src, otherLow, otherSeat)
+		}
+		fullPath := filepath.Join(d.Name(), entry.Name())
+		raw, _, rerr := readMetadata(d, entry.Name(), func(st syscall.Stat_t) error {
+			uid := effectiveOwnerUID(fullPath, st)
+			if st.Mode&0077 != 0 || st.Nlink != 1 || !a.trusts(uid) {
+				return fmt.Errorf("unsafe manifest owner, links, or permissions in %s", fullPath)
+			}
+			return nil
+		})
+		if rerr != nil {
+			return fmt.Errorf("seatprobe: verifying registry sibling %s: %w", fullPath, rerr)
+		}
+		otherCfg, derr := decodeConfig(raw)
+		if derr != nil {
+			return fmt.Errorf("seatprobe: decoding registry sibling %s: %w", fullPath, derr)
+		}
+		otherCfg = otherCfg.WithDefaults()
+		if otherCfg.Seat == "" {
+			otherCfg.Seat = otherSeat
+		}
+		if otherCfg.Runtime == nil || otherCfg.Runtime.Execution == "" {
+			tmpRT := resolveRuntimeDefaults(otherCfg, "")
+			lead := otherCfg.Seat + "-lead"
+			if info, lerr := os.Lstat(filepath.Join(tmpRT.SanctuaryHome, "sessions", lead)); lerr == nil && info.IsDir() {
+				var partial SeatRuntimeConfig
+				if otherCfg.Runtime != nil {
+					partial = *otherCfg.Runtime
+				}
+				partial.Execution = lead
+				otherCfg.Runtime = &partial
+			}
+		}
+		otherRT := resolveRuntimeDefaults(otherCfg, "")
+		otherCfg.Runtime = &otherRT
+		rawOtherDirs := make([]string, 0, len(otherRT.UnixSocketDirs)+5)
+		if otherCfg.Home != "" {
+			rawOtherDirs = append(rawOtherDirs, otherCfg.Home)
+		}
+		rawOtherDirs = append(rawOtherDirs, filepath.Dir(otherRT.Socket), filepath.Dir(otherRT.ProxyReadyFile))
+		if otherRT.Execution != "" {
+			rawOtherDirs = append(rawOtherDirs, filepath.Join(DefaultVoxloomDir, otherRT.Execution))
+		}
+		if otherCfg.ZeroSecret != nil && strings.TrimSpace(otherCfg.ZeroSecret.SignSocket) != "" {
+			rawOtherDirs = append(rawOtherDirs, filepath.Dir(strings.TrimSpace(otherCfg.ZeroSecret.SignSocket)))
+		}
+		rawOtherDirs = append(rawOtherDirs, otherRT.UnixSocketDirs...)
+		otherDirs := make([]string, 0, len(rawOtherDirs))
+		for _, od := range rawOtherDirs {
+			if strings.TrimSpace(od) == "" {
+				continue
+			}
+			if canon, cerr := seatfirewall.ValidateUnixSocketDir(od); cerr == nil {
+				otherDirs = append(otherDirs, canon)
+			} else {
+				otherDirs = append(otherDirs, filepath.Clean(od))
+			}
+		}
+		otherClaimed := seatClaimedExecSegments(otherCfg, otherDirs)
+		for seg, src := range claimed {
+			if _, clash := otherClaimed[seg]; clash {
+				return fmt.Errorf("seatprobe: execution/unix_socket_dir %q (%s) collides with registered seat %q", src, seg, otherSeat)
+			}
+		}
+		for _, myDir := range dirs {
+			for _, otherDir := range otherDirs {
+				if pathsOverlapCaseInsensitive(myDir, otherDir) {
+					return fmt.Errorf("seatprobe: unix_socket_dir %q overlaps registered seat %q directory %q", myDir, otherSeat, otherDir)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func ensureSeatTmpDir(home string, uid, gid uint32) error {
+	homeDir, err := openPathDir(home, false, 0)
+	if err != nil {
+		return err
+	}
+	defer homeDir.Close()
+	fd := int(homeDir.Fd())
+	var st unix.Stat_t
+	err = unix.Fstatat(fd, ".tmp", &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, os.ErrNotExist) {
+		if merr := unix.Mkdirat(fd, ".tmp", 0700); merr != nil && !errors.Is(merr, syscall.EEXIST) {
+			return merr
+		}
+		tmpFd, oerr := unix.Openat(fd, ".tmp", dirFlags, 0)
+		if oerr != nil {
+			return oerr
+		}
+		f := os.NewFile(uintptr(tmpFd), filepath.Join(home, ".tmp"))
+		defer f.Close()
+		if cerr := chownPrivateFile(f, int(uid)); cerr != nil {
+			return cerr
+		}
+		if os.Geteuid() == 0 {
+			if cerr := f.Chown(int(uid), int(gid)); cerr != nil {
+				return cerr
+			}
+		}
+		return f.Chmod(0700)
+	}
+	if err != nil {
+		return err
+	}
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
+		return fmt.Errorf("unsafe seat .tmp entry in %s", home)
+	}
+	return checkNode(filepath.Join(home, ".tmp"), os.ModeDir, uid, 0077, false)
+}
+
+func seatUnixSocketDirs(cfg SeatConfig, registryDir string, a manifestAccess) ([]string, error) {
+	rt := cfg.Runtime
+	candidates := []string{
+		cfg.Home,
+		filepath.Dir(rt.Socket),
+		filepath.Dir(rt.ProxyReadyFile),
+	}
+	if rt.Execution != "" {
+		candidates = append(candidates, filepath.Join(DefaultVoxloomDir, rt.Execution))
+	}
+	if cfg.Seat != "" && cfg.Seat != rt.Execution {
+		seatVox := filepath.Join(DefaultVoxloomDir, cfg.Seat)
+		if info, err := os.Lstat(seatVox); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			candidates = append(candidates, seatVox)
+		}
+	}
+	if cfg.ZeroSecret != nil && strings.TrimSpace(cfg.ZeroSecret.SignSocket) != "" {
+		candidates = append(candidates, filepath.Dir(strings.TrimSpace(cfg.ZeroSecret.SignSocket)))
+	}
+	candidates = append(candidates, rt.UnixSocketDirs...)
+	out := make([]string, 0, len(candidates))
+	seen := make(map[string]bool, len(candidates))
+	for _, raw := range candidates {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		canon, err := seatfirewall.ValidateUnixSocketDir(raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkCrossSeatUnixDir(canon, cfg); err != nil {
+			return nil, err
+		}
+		if !seen[canon] {
+			seen[canon] = true
+			out = append(out, canon)
+		}
+	}
+	if err := checkRegisteredSeatDirConflicts(cfg, out, registryDir, a); err != nil {
+		return nil, err
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func sessionDir(rt SeatRuntimeConfig) string {
 	return filepath.Join(rt.SanctuaryHome, "sessions", rt.Execution)
 }
@@ -326,6 +672,59 @@ func startSpec(cfg SeatConfig, cred *ExecCredential) ExecSpec {
 	return sanctuarySpec(cfg, cred, args...)
 }
 
+func seatProxyEnv(cfg SeatConfig, proxyListenAddr string) []string {
+	var env []string
+	if strings.TrimSpace(proxyListenAddr) != "" {
+		proxyURL := "http://" + strings.TrimSpace(proxyListenAddr)
+		env = append(env,
+			"HTTP_PROXY="+proxyURL,
+			"HTTPS_PROXY="+proxyURL,
+			"ALL_PROXY="+proxyURL,
+			"NO_PROXY=127.0.0.1,localhost,::1",
+		)
+	}
+	if cfg.ZeroSecret != nil && strings.TrimSpace(cfg.ZeroSecret.CABundlePath) != "" {
+		ca := strings.TrimSpace(cfg.ZeroSecret.CABundlePath)
+		env = append(env,
+			"SSL_CERT_FILE="+ca,
+			"CURL_CA_BUNDLE="+ca,
+			"NODE_EXTRA_CA_CERTS="+ca,
+			"GIT_SSL_CAINFO="+ca,
+			"REQUESTS_CA_BUNDLE="+ca,
+		)
+	}
+	return env
+}
+
+func startSpecWithProxy(cfg SeatConfig, cred *ExecCredential, proxyListenAddr string) ExecSpec {
+	spec := startSpec(cfg, cred)
+	if cred == nil {
+		return spec
+	}
+	spec.Env = append(spec.Env, seatProxyEnv(cfg, proxyListenAddr)...)
+	return spec
+}
+
+func sandboxValidateSpec(cred *ExecCredential, profilePath string) ExecSpec {
+	return ExecSpec{
+		Binary:     sandboxExecBinary,
+		Args:       []string{"-f", profilePath, "/usr/bin/true"},
+		Credential: cred,
+		Dir:        neutralSeatExecDir,
+		Env:        []string{"PATH=/usr/bin:/bin"},
+	}
+}
+
+func sandboxStartSpec(cfg SeatConfig, cred *ExecCredential, profilePath, proxyListenAddr string) ExecSpec {
+	inner := startSpecWithProxy(cfg, cred, proxyListenAddr)
+	args := make([]string, 0, len(inner.Args)+3)
+	args = append(args, "-f", profilePath, inner.Binary)
+	args = append(args, inner.Args...)
+	inner.Binary = sandboxExecBinary
+	inner.Args = args
+	return inner
+}
+
 func (e seatEngine) run(ctx context.Context, spec ExecSpec) (ExecResult, error) {
 	c, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
@@ -367,8 +766,6 @@ func (e seatEngine) step(ctx context.Context, steps *[]LifecycleStep, name strin
 
 func pfSpec(args ...string) ExecSpec { return ExecSpec{Binary: "/sbin/pfctl", Args: args} }
 
-var pfEnabledRe = regexp.MustCompile(`(?m)^Status:\s*Enabled\b`)
-
 func pfTokenPresent(output, token string) bool {
 	if token == "" {
 		return false
@@ -390,14 +787,6 @@ func pfTokenPresent(output, token string) bool {
 	return false
 }
 
-func (e seatEngine) pfEnabled(ctx context.Context) (bool, error) {
-	r, err := e.run(ctx, pfSpec("-s", "info"))
-	if err != nil {
-		return false, err
-	}
-	return pfEnabledRe.MatchString(r.Stdout + "\n" + r.Stderr), nil
-}
-
 func (e seatEngine) pfTokenLive(ctx context.Context, token string) (bool, error) {
 	if token == "" {
 		return false, nil
@@ -409,57 +798,1189 @@ func (e seatEngine) pfTokenLive(ctx context.Context, token string) (bool, error)
 	return pfTokenPresent(r.Stdout+"\n"+r.Stderr, token), nil
 }
 
-func (e seatEngine) inspectPF(ctx context.Context, pf *PFCheckResult, uid uint32, expectedPort uint16) error {
-	enabled, err := e.pfEnabled(ctx)
-	if err != nil {
-		pf.Status = "failed"
-		pf.Detail = err.Error()
-		return err
-	}
-	if !enabled {
-		pf.Status = "disabled"
-		pf.Detail = "PF is disabled in kernel (pfctl -s info)"
-		return errors.New(pf.Detail)
-	}
-	mainRules, err := e.run(ctx, pfSpec("-sr"))
-	if err != nil {
-		pf.Status = "failed"
-		pf.Detail = err.Error()
-		return err
-	}
-	if !strings.Contains(mainRules.Stdout, `anchor "com.apple/*"`) {
-		pf.Status = "failed"
-		pf.Detail = `main PF ruleset does not evaluate anchor "com.apple/*"`
-		return errors.New(pf.Detail)
-	}
-	r, err := e.run(ctx, pfSpec("-a", pf.Anchor, "-sr"))
-	if err == nil && strings.TrimSpace(r.Stdout) == "" {
-		pf.Status = "empty"
-		pf.Detail = "no rules loaded"
-		return errors.New(pf.Detail)
-	}
-	if err == nil {
-		fw := seatfirewall.NewMacOSPFBackend()
-		if expectedPort > 0 {
-			err = fw.ValidateLoadedRules(uid, expectedPort, r.Stdout)
-		} else {
-			err = fw.ValidateRules(uid, r.Stdout)
-		}
-	}
-	if err != nil {
-		pf.Status = "failed"
-		pf.Detail = err.Error()
-		return err
-	}
-	pf.Status = "loaded"
-	pf.RuleCount = 0
-	for _, line := range strings.Split(r.Stdout, "\n") {
+func countPFRules(stdout string) int {
+	n := 0
+	for _, line := range strings.Split(stdout, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" && !strings.HasPrefix(line, "#") {
-			pf.RuleCount++
+			n++
 		}
 	}
+	return n
+}
+
+// verifyLegacyPFClean enforces DIR-101: zero PF user/group rules may remain in
+// the seat's legacy PF sub-anchor (XNU tcbinfo.ipi_lock deadlock hazard).
+func (e seatEngine) verifyLegacyPFClean(ctx context.Context, seat string, pf *PFCheckResult) error {
+	r, err := e.run(ctx, pfSpec("-a", pf.Anchor, "-sr"))
+	if err != nil {
+		pf.Status = "failed"
+		pf.Detail = err.Error()
+		return err
+	}
+	if n := countPFRules(r.Stdout); n > 0 {
+		pf.Status = "legacy_pf_present"
+		pf.RuleCount = n
+		pf.Detail = fmt.Sprintf("legacy PF anchor %s still has %d rule(s) (XNU tcbinfo.ipi_lock deadlock hazard); run: sudo haligward-seat down %s", pf.Anchor, n, seat)
+		return errors.New(pf.Detail)
+	}
+	pf.RuleCount = 0
+	if pf.Status != "purged" {
+		pf.Status = "clean"
+	}
+	if pf.Detail == "" {
+		pf.Detail = "no legacy PF user/group rules"
+	}
 	return nil
+}
+
+// openSandboxDir opens (and optionally creates) the root-owned 0755 Seatbelt
+// profile directory. Lifecycle locking uses a separate root-private 0700 dir
+// so unprivileged seat UIDs cannot acquire LOCK_SH to DoS root transitions.
+func openSandboxDir(ctx context.Context, path string, create bool) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d, err := openDirChain(path, create, 0755, func(uid uint32) bool { return uid == 0 })
+	if err != nil {
+		return nil, err
+	}
+	info, err := d.Stat()
+	if err == nil && (effectiveOwnerUID(path, *info.Sys().(*syscall.Stat_t)) != 0 || info.Mode().Perm()&0022 != 0) {
+		err = fmt.Errorf("unsafe sandbox profile directory %s", path)
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// openSeatLockDir opens (and optionally creates) the stable root-private 0700
+// lock and launch-state directory (independent of --sandbox-dir overrides).
+func openSeatLockDir(ctx context.Context, lockDir string, create bool) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	path := fallback(lockDir, DefaultLockDir)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("seat lock directory %q must be a clean absolute path", path)
+	}
+	d, err := openDirChain(path, create, 0700, func(uid uint32) bool { return uid == 0 })
+	if err != nil {
+		return nil, err
+	}
+	info, err := d.Stat()
+	if err == nil && (effectiveOwnerUID(path, *info.Sys().(*syscall.Stat_t)) != 0 || info.Mode().Perm() != 0700) {
+		err = fmt.Errorf("unsafe seat lock directory %s", path)
+	}
+	if err != nil {
+		d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+type seatLifecycleLock struct {
+	dir  *os.File
+	file *os.File
+}
+
+func (l *seatLifecycleLock) Close() {
+	if l == nil {
+		return
+	}
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+	if l.dir != nil {
+		_ = l.dir.Close()
+	}
+}
+
+// lockSeatLifecycle acquires a root-private 0600 per-seat flock inside the
+// stable 0700 lock directory before any probe, stop, start, profile write, or
+// legacy PF purge, with a bounded wait derived from timeout.
+func lockSeatLifecycle(ctx context.Context, lockDir, seat string, timeout time.Duration) (*seatLifecycleLock, error) {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, min(timeout, 15*time.Second))
+	defer cancel()
+	dir, err := openSeatLockDir(lockCtx, lockDir, true)
+	if err != nil {
+		return nil, err
+	}
+	name := seat + ".lock"
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		f.Close()
+		dir.Close()
+		return nil, err
+	}
+	fullPath := filepath.Join(dir.Name(), name)
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || effectiveOwnerUID(fullPath, st) != 0 || st.Nlink != 1 {
+		f.Close()
+		dir.Close()
+		return nil, fmt.Errorf("unsafe seat lock file %s", fullPath)
+	}
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		dir.Close()
+		return nil, err
+	}
+	for {
+		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return &seatLifecycleLock{dir: dir, file: f}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			dir.Close()
+			return nil, err
+		}
+		select {
+		case <-lockCtx.Done():
+			f.Close()
+			dir.Close()
+			return nil, fmt.Errorf("timed out waiting for seat lifecycle lock %s: %w", seat, lockCtx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// lockSeatAdmissionShared acquires a shared flock on the root-private per-seat
+// lifecycle lock when present so root workload launches serialize cleanly with
+// concurrent up/down transitions without blocking sibling launches.
+func lockSeatAdmissionShared(ctx context.Context, lockDir, seat string, timeout time.Duration) (*seatLifecycleLock, error) {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, min(timeout, 15*time.Second))
+	defer cancel()
+	dir, err := openSeatLockDir(lockCtx, lockDir, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	name := seat + ".lock"
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		dir.Close()
+		return nil, nil
+	}
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		f.Close()
+		dir.Close()
+		return nil, err
+	}
+	fullPath := filepath.Join(dir.Name(), name)
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || effectiveOwnerUID(fullPath, st) != 0 || st.Nlink != 1 {
+		f.Close()
+		dir.Close()
+		return nil, fmt.Errorf("unsafe seat lock file %s", fullPath)
+	}
+	for {
+		err = unix.Flock(fd, unix.LOCK_SH|unix.LOCK_NB)
+		if err == nil {
+			return &seatLifecycleLock{dir: dir, file: f}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			dir.Close()
+			return nil, err
+		}
+		select {
+		case <-lockCtx.Done():
+			f.Close()
+			dir.Close()
+			return nil, fmt.Errorf("timed out waiting for seat admission lock %s: %w", seat, lockCtx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+type seatLaunchState struct {
+	Seat            string   `json:"seat"`
+	UID             uint32   `json:"uid"`
+	RegistryDir     string   `json:"registry_dir,omitempty"`
+	ManifestPath    string   `json:"manifest_path,omitempty"`
+	ProfilePath     string   `json:"profile_path,omitempty"`
+	ProfileSHA256   string   `json:"profile_sha256"`
+	HostPID         int      `json:"host_pid"`
+	HostStartSec    uint64   `json:"host_start_sec"`
+	HostStartUsec   uint64   `json:"host_start_usec"`
+	RunnerPID       int      `json:"runner_pid,omitempty"`
+	RunnerStartSec  uint64   `json:"runner_start_sec,omitempty"`
+	RunnerStartUsec uint64   `json:"runner_start_usec,omitempty"`
+	ProxyPort       uint16   `json:"proxy_port"`
+	ProxyFamily     string   `json:"proxy_family"`
+	UnixSocketDirs  []string `json:"unix_socket_dirs,omitempty"`
+}
+
+type admittedSeatProcess struct {
+	PID           int    `json:"pid"`
+	StartSec      uint64 `json:"start_sec"`
+	StartUsec     uint64 `json:"start_usec"`
+	ProfileSHA256 string `json:"profile_sha256"`
+}
+
+func lockSeatAdmittedFile(ctx context.Context, lockDirPath, seat string, create bool) (*seatLifecycleLock, error) {
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	dir, err := openSeatLockDir(lockCtx, lockDirPath, create)
+	if err != nil {
+		return nil, err
+	}
+	name := seat + ".admitted.lock"
+	flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	if create {
+		flags = unix.O_CREAT | unix.O_RDWR | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	}
+	fd, err := unix.Openat(int(dir.Fd()), name, flags, 0600)
+	if err != nil {
+		dir.Close()
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), filepath.Join(dir.Name(), name))
+	var st syscall.Stat_t
+	if err := syscall.Fstat(fd, &st); err != nil {
+		f.Close()
+		dir.Close()
+		return nil, err
+	}
+	fullPath := filepath.Join(dir.Name(), name)
+	if st.Mode&syscall.S_IFMT != syscall.S_IFREG || effectiveOwnerUID(fullPath, st) != 0 || st.Nlink != 1 {
+		f.Close()
+		dir.Close()
+		return nil, fmt.Errorf("unsafe admitted lock file %s", fullPath)
+	}
+	if create {
+		if err := f.Chmod(0600); err != nil {
+			f.Close()
+			dir.Close()
+			return nil, err
+		}
+	}
+	for {
+		err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return &seatLifecycleLock{dir: dir, file: f}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			dir.Close()
+			return nil, err
+		}
+		select {
+		case <-lockCtx.Done():
+			f.Close()
+			dir.Close()
+			return nil, lockCtx.Err()
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+}
+
+func readAdmittedProcesses(lockDir *os.File, seat string) ([]admittedSeatProcess, error) {
+	name := seat + ".admitted.json"
+	fullPath := filepath.Join(lockDir.Name(), name)
+	raw, _, err := readMetadata(lockDir, name, func(st syscall.Stat_t) error {
+		if effectiveOwnerUID(fullPath, st) != 0 || st.Mode&07777 != 0600 || st.Nlink != 1 {
+			return fmt.Errorf("unsafe admitted process state %s", fullPath)
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []admittedSeatProcess
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, fmt.Errorf("invalid admitted process state %s: %w", fullPath, err)
+	}
+	return list, nil
+}
+
+func writeAdmittedProcesses(lockDir *os.File, seat string, list []admittedSeatProcess) error {
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return publishPrivate(lockDir, seat+".admitted.json", append(raw, '\n'), 0, true)
+}
+
+func removeAdmittedProcesses(lockDir *os.File, seat string) error {
+	if lockDir == nil {
+		return nil
+	}
+	name := seat + ".admitted.json"
+	var st unix.Stat_t
+	err := unix.Fstatat(int(lockDir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("unsafe admitted process state %s", filepath.Join(lockDir.Name(), name))
+	}
+	if err := unix.Unlinkat(int(lockDir.Fd()), name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return lockDir.Sync()
+}
+
+func readLiveAdmittedRoots(lockDir *os.File, seat, expectedSHA string, infoFn func(int) (ProcessIdentity, error)) ([]int, error) {
+	if lockDir == nil || expectedSHA == "" {
+		return nil, nil
+	}
+	list, err := readAdmittedProcesses(lockDir, seat)
+	if err != nil {
+		return nil, err
+	}
+	var live []int
+	for _, entry := range list {
+		if entry.PID <= 0 || entry.ProfileSHA256 != expectedSHA {
+			continue
+		}
+		id, ierr := infoFn(entry.PID)
+		if errors.Is(ierr, os.ErrNotExist) {
+			continue
+		}
+		if ierr != nil {
+			return nil, ierr
+		}
+		if id.StartSec == entry.StartSec && id.StartUsec == entry.StartUsec {
+			live = append(live, entry.PID)
+		}
+	}
+	return live, nil
+}
+
+func registerAdmittedProcess(ctx context.Context, lockDirPath, seat string, pid int, profileSHA string, infoFn func(int) (ProcessIdentity, error)) (func(), error) {
+	if pid <= 0 || strings.TrimSpace(lockDirPath) == "" || profileSHA == "" {
+		return func() {}, nil
+	}
+	if infoFn == nil {
+		infoFn = queryProcessIdentity
+	}
+	id, err := infoFn(pid)
+	if errors.Is(err, os.ErrNotExist) {
+		// On macOS XNU, proc_pidinfo(PROC_PIDTBSDINFO) returns ESRCH even for
+		// an unreaped fast-exiting zombie child before cmd.Wait(). Because the
+		// caller has not reaped pid yet (zero PID reuse) and ESRCH confirms
+		// exit, treat this as a benign no-op so short commands preserve exit/stdout.
+		return func() {}, nil
+	}
+	if err != nil {
+		return func() {}, err
+	}
+	lck, err := lockSeatAdmittedFile(ctx, lockDirPath, seat, true)
+	if err != nil {
+		return func() {}, err
+	}
+	existing, rerr := readAdmittedProcesses(lck.dir, seat)
+	if rerr != nil {
+		lck.Close()
+		return func() {}, rerr
+	}
+	kept := make([]admittedSeatProcess, 0, len(existing)+1)
+	for _, e := range existing {
+		if e.PID == pid {
+			continue
+		}
+		if cur, cerr := infoFn(e.PID); cerr == nil && cur.StartSec == e.StartSec && cur.StartUsec == e.StartUsec {
+			kept = append(kept, e)
+		}
+	}
+	rec := admittedSeatProcess{PID: pid, StartSec: id.StartSec, StartUsec: id.StartUsec, ProfileSHA256: profileSHA}
+	kept = append(kept, rec)
+	werr := writeAdmittedProcesses(lck.dir, seat, kept)
+	lck.Close()
+	if werr != nil {
+		return func() {}, werr
+	}
+	unregister := func() {
+		ulck, uerr := lockSeatAdmittedFile(context.Background(), lockDirPath, seat, false)
+		if uerr != nil {
+			return
+		}
+		defer ulck.Close()
+		cur, cerr := readAdmittedProcesses(ulck.dir, seat)
+		if cerr != nil {
+			return
+		}
+		filtered := make([]admittedSeatProcess, 0, len(cur))
+		for _, e := range cur {
+			if e.PID == rec.PID && e.StartSec == rec.StartSec && e.StartUsec == rec.StartUsec {
+				continue
+			}
+			filtered = append(filtered, e)
+		}
+		_ = writeAdmittedProcesses(ulck.dir, seat, filtered)
+	}
+	return unregister, nil
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func writeSeatLaunchState(lockDir *os.File, st seatLaunchState) error {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return publishPrivate(lockDir, st.Seat+".state.json", append(raw, '\n'), 0, true)
+}
+
+func readSeatLaunchState(lockDir *os.File, seat string) (seatLaunchState, error) {
+	name := seat + ".state.json"
+	fullPath := filepath.Join(lockDir.Name(), name)
+	raw, _, err := readMetadata(lockDir, name, func(st syscall.Stat_t) error {
+		if effectiveOwnerUID(fullPath, st) != 0 || st.Mode&07777 != 0600 || st.Nlink != 1 {
+			return fmt.Errorf("unsafe seat launch state %s", fullPath)
+		}
+		return nil
+	})
+	if err != nil {
+		return seatLaunchState{}, err
+	}
+	var st seatLaunchState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return seatLaunchState{}, fmt.Errorf("invalid seat launch state %s: %w", fullPath, err)
+	}
+	return st, nil
+}
+
+func removeSeatLaunchState(lockDir *os.File, seat string) error {
+	if lockDir == nil {
+		return nil
+	}
+	name := seat + ".state.json"
+	var st unix.Stat_t
+	err := unix.Fstatat(int(lockDir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("unsafe seat launch state %s", filepath.Join(lockDir.Name(), name))
+	}
+	if err := unix.Unlinkat(int(lockDir.Fd()), name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return lockDir.Sync()
+}
+
+func readSandboxProfile(dir *os.File, seat string) ([]byte, error) {
+	name := seat + ".sb"
+	fullPath := filepath.Join(dir.Name(), name)
+	raw, _, err := readMetadata(dir, name, func(st syscall.Stat_t) error {
+		if effectiveOwnerUID(fullPath, st) != 0 || st.Mode&0022 != 0 || st.Nlink != 1 {
+			return fmt.Errorf("unsafe sandbox profile %s", fullPath)
+		}
+		return nil
+	})
+	return raw, err
+}
+
+func publishSandboxProfile(dir *os.File, seat, rules string) error {
+	return publishFileMode(dir, seat+".sb", []byte(rules), 0, 0644, true)
+}
+
+func removeSandboxProfile(dir *os.File, seat string) (bool, error) {
+	name := seat + ".sb"
+	var st unix.Stat_t
+	err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+		return false, fmt.Errorf("unsafe sandbox profile %s", filepath.Join(dir.Name(), name))
+	}
+	if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return true, dir.Sync()
+}
+
+// SeatSandboxAdmission holds a validated Seatbelt launch profile, proxy/CA
+// environment, and (when root) the shared per-seat admission lock preventing
+// concurrent up/down teardown or profile replacement until Close() is called.
+type SeatSandboxAdmission struct {
+	ProfilePath   string
+	ProfileSHA256 string
+	ProxyEnv      []string
+	seat          string
+	seatUID       uint32
+	lockDir       string
+	euid          int
+	lock          *seatLifecycleLock
+}
+
+// Close releases any held shared admission lock. Safe to call multiple times or on nil.
+func (a *SeatSandboxAdmission) Close() {
+	if a == nil || a.lock == nil {
+		return
+	}
+	a.lock.Close()
+	a.lock = nil
+}
+
+// RegisterPID records an independently admitted process tree root (e.g. an
+// interactive login/probe/plugin spawned outside Sanctuary) in root-private
+// launch state so status/up full-UID lineage verification recognizes it under
+// the exact validated profile digest. Returns a cleanup func to remove on exit.
+func (a *SeatSandboxAdmission) RegisterPID(ctx context.Context, pid int) (func(), error) {
+	if a == nil || a.euid != 0 || a.lockDir == "" || a.ProfileSHA256 == "" || pid <= 0 {
+		return func() {}, nil
+	}
+	return registerAdmittedProcess(ctx, a.lockDir, a.seat, pid, a.ProfileSHA256, queryProcessIdentity)
+}
+
+// WaitUntilSandboxed waits briefly while the shared admission lock is held for
+// a descendant process running as seatUID under rootPID to enter kernel
+// Seatbelt enforcement (proving /usr/bin/sandbox-exec has already consumed
+// ProfilePath before releasing the shared lock on long-lived interactive runs).
+// Returns true if no root lock is held, rootPID already exited, or kernel
+// Seatbelt enforcement was observed on a seatUID descendant; false on timeout.
+func (a *SeatSandboxAdmission) WaitUntilSandboxed(ctx context.Context, rootPID int, maxWait time.Duration) bool {
+	if a == nil || a.euid != 0 || a.lock == nil || rootPID <= 0 || a.seatUID == 0 {
+		return true
+	}
+	if maxWait <= 0 {
+		maxWait = 2 * time.Second
+	}
+	deadline := time.Now().Add(maxWait)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return false
+		}
+		if _, err := queryProcessIdentity(rootPID); errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		if pids, err := listProcessesByUID(a.seatUID); err == nil {
+			for _, pid := range pids {
+				if _, ok, derr := isDescendantOrSame(pid, rootPID, queryProcessIdentity); derr == nil && ok {
+					if sb, nr, cerr := checkProcessSandboxed(pid); cerr == nil && sb && nr {
+						return true
+					}
+				}
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := queryProcessIdentity(rootPID); errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return false
+}
+
+// KillSeatDescendants freezes and terminates any live seatUID descendant
+// processes under rootPID while rootPID is stopped, closing fork/reparenting
+// races before releasing LOCK_SH on aborted interactive admission.
+func (a *SeatSandboxAdmission) KillSeatDescendants(rootPID int) {
+	if a == nil || a.euid != 0 || rootPID <= 0 || a.seatUID == 0 {
+		return
+	}
+	// Freeze the wrapper first so it cannot spawn or exit/reparent children
+	// while we sweep its descendant tree.
+	_ = syscall.Kill(rootPID, syscall.SIGSTOP)
+	for pass := 0; pass < 3; pass++ {
+		pids, err := listProcessesByUID(a.seatUID)
+		if err != nil || len(pids) == 0 {
+			break
+		}
+		var found []int
+		for _, pid := range pids {
+			if _, ok, derr := isDescendantOrSame(pid, rootPID, queryProcessIdentity); derr == nil && ok {
+				found = append(found, pid)
+			}
+		}
+		if len(found) == 0 {
+			break
+		}
+		for _, pid := range found {
+			_ = syscall.Kill(pid, syscall.SIGSTOP)
+		}
+		for _, pid := range found {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+}
+
+// AcquireSeatSandboxLaunch validates and returns a SeatSandboxAdmission holding
+// the root shared admission lock (LOCK_SH) through profile consumption. Callers
+// MUST defer adm.Close().
+func AcquireSeatSandboxLaunch(seat string, seatUID uint32, sandboxDir, registryDir string) (*SeatSandboxAdmission, error) {
+	return acquireSeatSandboxLaunchWithLock(seat, seatUID, sandboxDir, registryDir, os.Geteuid(), DefaultLockDir, nil)
+}
+
+// ResolveSeatSandboxLaunch validates and returns a seat's compiled Seatbelt
+// profile path plus verified proxy/CA environment variables for callers that
+// only need the validated tuple. Prefer AcquireSeatSandboxLaunch when holding
+// the admission lock across subprocess execution.
+func ResolveSeatSandboxLaunch(seat string, seatUID uint32, sandboxDir, registryDir string) (string, []string, error) {
+	adm, err := acquireSeatSandboxLaunchWithLock(seat, seatUID, sandboxDir, registryDir, os.Geteuid(), DefaultLockDir, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	if adm == nil {
+		return "", nil, nil
+	}
+	defer adm.Close()
+	return adm.ProfilePath, adm.ProxyEnv, nil
+}
+
+func resolveSeatSandboxLaunchWithLock(seat string, seatUID uint32, sandboxDir, registryDir string, euid int, lockDir string, httpClient *http.Client) (string, []string, error) {
+	adm, err := acquireSeatSandboxLaunchWithLock(seat, seatUID, sandboxDir, registryDir, euid, lockDir, httpClient)
+	if err != nil {
+		return "", nil, err
+	}
+	if adm == nil {
+		return "", nil, nil
+	}
+	defer adm.Close()
+	return adm.ProfilePath, adm.ProxyEnv, nil
+}
+
+func acquireSeatSandboxLaunchWithLock(seat string, seatUID uint32, sandboxDir, registryDir string, euid int, lockDir string, httpClient *http.Client) (*SeatSandboxAdmission, error) {
+	if runtime.GOOS != "darwin" {
+		return &SeatSandboxAdmission{}, nil
+	}
+	if err := ValidateSeatName(seat); err != nil {
+		return nil, err
+	}
+	var admitLock *seatLifecycleLock
+	var recordedState seatLaunchState
+	hasRecordedState := false
+	if euid == 0 && strings.TrimSpace(lockDir) != "" {
+		var lerr error
+		admitLock, lerr = lockSeatAdmissionShared(context.Background(), lockDir, seat, 15*time.Second)
+		if lerr != nil {
+			return nil, fmt.Errorf("seatprobe: acquiring admission lock for %q: %w", seat, lerr)
+		}
+		if admitLock != nil {
+			st, stErr := readSeatLaunchState(admitLock.dir, seat)
+			if stErr == nil {
+				recordedState = st
+				hasRecordedState = true
+			} else if !errors.Is(stErr, os.ErrNotExist) {
+				admitLock.Close()
+				return nil, fmt.Errorf("seatprobe: reading launch state for %q: %w", seat, stErr)
+			}
+		}
+	}
+	fail := func(err error) (*SeatSandboxAdmission, error) {
+		if admitLock != nil {
+			admitLock.Close()
+		}
+		return nil, err
+	}
+	// Bind admission to the activated sandbox directory and registry directory
+	// recorded in root-private launch state when present so custom --registry-dir
+	// or --sandbox-dir activations can never fall back to unregistered mode.
+	sbDir := strings.TrimSpace(sandboxDir)
+	regDir := strings.TrimSpace(registryDir)
+	if hasRecordedState {
+		if recordedState.ProfilePath != "" {
+			recSBDir := filepath.Clean(filepath.Dir(recordedState.ProfilePath))
+			if sbDir == "" {
+				sbDir = recSBDir
+			} else if filepath.Clean(sbDir) != recSBDir {
+				return fail(fmt.Errorf("seatprobe: requested sandbox dir %q differs from activated %q for seat %q", sbDir, recSBDir, seat))
+			}
+		}
+		if recordedState.RegistryDir != "" {
+			recRegDir := filepath.Clean(recordedState.RegistryDir)
+			if regDir == "" {
+				regDir = recRegDir
+			} else if filepath.Clean(regDir) != recRegDir {
+				return fail(fmt.Errorf("seatprobe: requested registry dir %q differs from activated %q for seat %q", regDir, recRegDir, seat))
+			}
+		}
+	}
+	sbDir = fallback(sbDir, DefaultSandboxDir)
+	regDir = fallback(regDir, DefaultRegistryDir)
+	profilePath, err := seatfirewall.SandboxProfilePath(sbDir, seat)
+	if err != nil {
+		return fail(err)
+	}
+	if err := checkSandboxBinary(); err != nil {
+		return fail(err)
+	}
+	dir, err := openSandboxDir(context.Background(), sbDir, false)
+	if err != nil {
+		return fail(fmt.Errorf("seatprobe: seat %q requires validated Seatbelt profile %s (run: sudo haligward-seat up %s): %w", seat, profilePath, seat, err))
+	}
+	raw, err := readSandboxProfile(dir, seat)
+	dir.Close()
+	if err != nil {
+		return fail(fmt.Errorf("seatprobe: seat %q requires validated Seatbelt profile %s (run: sudo haligward-seat up %s): %w", seat, profilePath, seat, err))
+	}
+	fw := seatfirewall.NewMacOSSeatbeltBackend()
+	if err := fw.ValidateRules(seatUID, string(raw)); err != nil {
+		return fail(fmt.Errorf("seatprobe: invalid Seatbelt profile %s: %w", profilePath, err))
+	}
+	rawSHA := sha256Hex(string(raw))
+	if hasRecordedState && recordedState.ProfileSHA256 != "" && rawSHA != recordedState.ProfileSHA256 {
+		return fail(fmt.Errorf("seatprobe: on-disk Seatbelt profile %s digest differs from activated launch state for seat %q", profilePath, seat))
+	}
+	// If registered in registryDir (or activated from an explicit standalone
+	// ManifestPath recorded in launch state), require exact authorized policy
+	// parity (port, loopback family, and unix_socket_dirs) and verified proxy
+	// health. Permit the unregistered fallback ONLY on confirmed os.ErrNotExist;
+	// propagate EACCES, symlink, permission, and decode errors fail-closed.
+	e := newSeatEngine(nil, euid, nil, 0, nil, nil, nil, nil, nil)
+	var (
+		manifests []registeredManifest
+		merr      error
+	)
+	if hasRecordedState && recordedState.ManifestPath != "" {
+		if strings.TrimSpace(registryDir) != "" {
+			return fail(fmt.Errorf("seatprobe: seat %q was activated from standalone manifest %s, not registry %q", seat, recordedState.ManifestPath, registryDir))
+		}
+		manifests, merr = resolveTargetManifests("", false, recordedState.ManifestPath, "", "", e.manifestAccess)
+	} else {
+		manifests, merr = resolveTargetManifests(seat, false, "", regDir, "", e.manifestAccess)
+	}
+	if merr != nil {
+		if errors.Is(merr, os.ErrNotExist) {
+			if hasRecordedState && (recordedState.RegistryDir != "" || recordedState.ManifestPath != "") {
+				return fail(fmt.Errorf("seatprobe: activated manifest missing for seat %q: %w", seat, merr))
+			}
+			return &SeatSandboxAdmission{
+				ProfilePath:   profilePath,
+				ProfileSHA256: rawSHA,
+				seat:          seat,
+				seatUID:       seatUID,
+				lockDir:       lockDir,
+				euid:          euid,
+				lock:          admitLock,
+			}, nil
+		}
+		return fail(fmt.Errorf("seatprobe: loading registered manifest for %q: %w", seat, merr))
+	}
+	cfg := manifests[0].cfg
+	rt := *cfg.Runtime
+	proxyRes := e.proxy(context.Background(), cfg.Seat, rt, seatUID, httpClient)
+	if !proxyRes.Healthy {
+		detail := proxyRes.Detail
+		if detail == "" {
+			detail = "proxy /healthz check failed"
+		}
+		return fail(fmt.Errorf("seatprobe: proxy unhealthy for registered seat %q: %s", seat, detail))
+	}
+	expectedPort := proxyRes.Port
+	if expectedPort == 0 {
+		return fail(fmt.Errorf("seatprobe: cannot resolve authorized proxy port for registered seat %q", seat))
+	}
+	listenAddr := proxyRes.ListenAddr
+	if listenAddr == "" {
+		listenAddr = fmt.Sprintf("127.0.0.1:%d", expectedPort)
+	}
+	family := proxyLoopbackFamily(listenAddr)
+	unixDirs, uerr := seatUnixSocketDirs(cfg, regDir, e.manifestAccess)
+	if uerr != nil {
+		return fail(uerr)
+	}
+	plan, perr := fw.Plan(seatfirewall.Policy{
+		SeatName:            cfg.Seat,
+		Execution:           rt.Execution,
+		SeatUID:             seatUID,
+		OperatorUID:         uint32(e.operator),
+		SudoUID:             uint32(max(0, e.sudo)),
+		ProxyPort:           expectedPort,
+		ProxyLoopbackFamily: family,
+		UnixSocketDirs:      unixDirs,
+	})
+	if perr != nil {
+		return fail(perr)
+	}
+	if string(raw) != plan.Rules {
+		return fail(fmt.Errorf("seatprobe: Seatbelt profile %s drifted from authorized policy for seat %q (run: sudo haligward-seat down %s && sudo haligward-seat up %s)", profilePath, seat, seat, seat))
+	}
+	return &SeatSandboxAdmission{
+		ProfilePath:   profilePath,
+		ProfileSHA256: rawSHA,
+		ProxyEnv:      seatProxyEnv(cfg, listenAddr),
+		seat:          seat,
+		seatUID:       seatUID,
+		lockDir:       lockDir,
+		euid:          euid,
+		lock:          admitLock,
+	}, nil
+}
+
+func liveSeatPIDs(hostPID, runnerPID int) []int {
+	var pids []int
+	if hostPID > 0 {
+		pids = append(pids, hostPID)
+	}
+	if runnerPID > 0 && runnerPID != hostPID {
+		pids = append(pids, runnerPID)
+	}
+	return pids
+}
+
+func pidMatchesUID(id ProcessIdentity, seatUID uint32) bool {
+	return id.UID == seatUID || id.RUID == seatUID || id.SVUID == seatUID
+}
+
+var errTargetPIDExited = fmt.Errorf("target process exited: %w", os.ErrNotExist)
+
+// isDescendantOrSame verifies via kernel PPID ancestry (up to 16 hops) that
+// pid is ancestorPID or a live descendant of ancestorPID, returning pid's
+// kernel ProcessIdentity. Target exit returns errTargetPIDExited; an exited
+// intermediate ancestor returns (first, false, nil) so callers never mistake
+// a broken ancestor chain for target exit.
+func isDescendantOrSame(pid, ancestorPID int, infoFn func(int) (ProcessIdentity, error)) (ProcessIdentity, bool, error) {
+	if pid <= 0 || ancestorPID <= 0 {
+		return ProcessIdentity{}, false, fmt.Errorf("invalid pid=%d ancestor=%d", pid, ancestorPID)
+	}
+	first, err := infoFn(pid)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ProcessIdentity{}, false, errTargetPIDExited
+		}
+		return ProcessIdentity{}, false, err
+	}
+	if pid == ancestorPID {
+		return first, true, nil
+	}
+	cur := first
+	for hop := 0; hop < 16; hop++ {
+		if cur.PPID == ancestorPID {
+			return first, true, nil
+		}
+		if cur.PPID <= 1 || cur.PPID == cur.PID {
+			return first, false, nil
+		}
+		next, nerr := infoFn(cur.PPID)
+		if nerr != nil {
+			if errors.Is(nerr, os.ErrNotExist) {
+				// Intermediate ancestor exited while target child was observed
+				// alive: ancestry is unproven (do NOT return os.ErrNotExist).
+				return first, false, nil
+			}
+			return first, false, nerr
+		}
+		cur = next
+	}
+	return first, false, nil
+}
+
+// ensureZeroSeatPIDs enforces that ZERO live processes exist under seatUID
+// before fresh profile activation or legacy PF purge on down (closing both
+// unsandboxed orphans and obsolete-profile survivors).
+func (e seatEngine) ensureZeroSeatPIDs(seat string, seatUID uint32) error {
+	pids, err := e.listUIDPIDs(seatUID)
+	if err != nil {
+		return fmt.Errorf("enumerating processes for seat %s (uid=%d): %w", seat, seatUID, err)
+	}
+	if len(pids) > 0 {
+		return fmt.Errorf("seat %s (uid=%d) still has %d live process(es) %v; refusing legacy PF purge or fresh profile activation until all uid %d processes exit", seat, seatUID, len(pids), pids, seatUID)
+	}
+	return nil
+}
+
+// ensureSeatPIDsBelongToLaunch verifies EVERY live process owned by seatUID is
+// a sandboxed descendant of the authenticated hostPID or a live root-admitted
+// process root matching the exact active Seatbelt profile digest.
+func (e seatEngine) ensureSeatPIDsBelongToLaunch(seat string, seatUID uint32, hostPID int, admittedRoots []int) ([]int, error) {
+	pids, err := e.listUIDPIDs(seatUID)
+	if err != nil {
+		return nil, fmt.Errorf("enumerating processes for seat %s (uid=%d): %w", seat, seatUID, err)
+	}
+	roots := make([]int, 0, 1+len(admittedRoots))
+	if hostPID > 0 {
+		roots = append(roots, hostPID)
+	}
+	for _, ar := range admittedRoots {
+		if ar > 0 && !slices.Contains(roots, ar) {
+			roots = append(roots, ar)
+		}
+	}
+	verified := make([]int, 0, len(pids))
+	var bad []string
+	for _, pid := range pids {
+		var (
+			id      ProcessIdentity
+			matched bool
+			exited  bool
+		)
+		for _, root := range roots {
+			curID, ok, derr := isDescendantOrSame(pid, root, e.processInfo)
+			if errors.Is(derr, errTargetPIDExited) {
+				exited = true
+				break
+			}
+			if derr != nil {
+				return nil, fmt.Errorf("verifying lineage of uid=%d pid=%d: %w", seatUID, pid, derr)
+			}
+			id = curID
+			if ok {
+				matched = true
+				break
+			}
+		}
+		if exited {
+			continue
+		}
+		if !pidMatchesUID(id, seatUID) {
+			continue
+		}
+		if !matched {
+			// Recheck whether the child itself exited; any surviving process
+			// without proven ancestry MUST fail closed.
+			aliveID, aerr := e.processInfo(pid)
+			if errors.Is(aerr, os.ErrNotExist) {
+				continue
+			}
+			if aerr != nil {
+				return nil, fmt.Errorf("rechecking lineage of uid=%d pid=%d: %w", seatUID, pid, aerr)
+			}
+			if !pidMatchesUID(aliveID, seatUID) {
+				continue
+			}
+			bad = append(bad, fmt.Sprintf("pid=%d(not-descendant-of-host-%d)", pid, hostPID))
+			continue
+		}
+		sb, nr, cerr := e.sandboxCheck(pid)
+		if errors.Is(cerr, os.ErrNotExist) {
+			continue
+		}
+		if cerr != nil {
+			return nil, fmt.Errorf("checking Seatbelt on uid=%d pid=%d: %w", seatUID, pid, cerr)
+		}
+		if !sb || !nr {
+			bad = append(bad, fmt.Sprintf("pid=%d(unsandboxed)", pid))
+			continue
+		}
+		verified = append(verified, pid)
+	}
+	if len(bad) > 0 {
+		return nil, fmt.Errorf("seat %s (uid=%d) has unverified/orphan live process(es): %s", seat, seatUID, strings.Join(bad, ", "))
+	}
+	return verified, nil
+}
+
+func (e seatEngine) inspectSandbox(
+	ctx context.Context,
+	sb *SandboxCheckResult,
+	sandboxDir string,
+	lockDirPath string,
+	lockDir *os.File,
+	seat string,
+	seatUID uint32,
+	expectedPort uint16,
+	expectedFamily string,
+	expectedPlan string,
+	expectedUnixDirs []string,
+	hostPID, runnerPID int,
+	requireLivePID, isRoot bool,
+) (unverifiedNonRoot bool, err error) {
+	sb.Backend = seatfirewall.MacOSSeatbeltBackendName
+	sb.AllowedLoopbackPort = expectedPort
+	sb.AllowedUnixSocketDirs = expectedUnixDirs
+	if sb.ProfilePath == "" {
+		if p, perr := seatfirewall.SandboxProfilePath(sandboxDir, seat); perr == nil {
+			sb.ProfilePath = p
+		}
+	}
+	dir, err := openSandboxDir(ctx, sandboxDir, false)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			sb.Status = "missing"
+			sb.Detail = "sandbox profile directory absent"
+			return false, err
+		}
+		sb.Status = "failed"
+		sb.Detail = err.Error()
+		return false, err
+	}
+	defer dir.Close()
+	raw, err := readSandboxProfile(dir, seat)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			sb.Status = "missing"
+			sb.Detail = "sandbox profile missing"
+			return false, err
+		}
+		sb.Status = "failed"
+		sb.Detail = err.Error()
+		return false, err
+	}
+	fw := seatfirewall.NewMacOSSeatbeltBackend()
+	if expectedPort > 0 {
+		err = fw.ValidateProfileFamily(seatUID, expectedPort, expectedFamily, string(raw))
+	} else {
+		err = fw.ValidateRules(seatUID, string(raw))
+	}
+	if err != nil {
+		sb.Status = "failed"
+		sb.Detail = err.Error()
+		return false, err
+	}
+	if expectedPlan != "" && string(raw) != expectedPlan {
+		sb.Status = "failed"
+		sb.Detail = "on-disk Seatbelt profile differs from compiled policy (port/family/unix_socket_dirs drift); restart required"
+		return false, errors.New(sb.Detail)
+	}
+
+	pids := liveSeatPIDs(hostPID, runnerPID)
+	if len(pids) == 0 {
+		if requireLivePID {
+			sb.Status = "failed"
+			sb.Detail = "cannot verify kernel Seatbelt enforcement: no authenticated host_pid or runner_pid"
+			return false, errors.New(sb.Detail)
+		}
+		sb.Status = "planned"
+		sb.Detail = "profile valid on disk; no live process"
+		return false, nil
+	}
+	if isRoot {
+		if hostPID <= 0 {
+			sb.Status = "failed"
+			sb.Detail = "cannot verify kernel Seatbelt enforcement: missing authenticated host_pid"
+			return false, errors.New(sb.Detail)
+		}
+		hostID, idErr := e.processInfo(hostPID)
+		if idErr != nil {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("verifying host_pid=%d kernel identity: %v", hostPID, idErr)
+			return false, errors.New(sb.Detail)
+		}
+		if !pidMatchesUID(hostID, seatUID) {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("host_pid=%d belongs to uid=%d (want seat uid=%d)", hostPID, hostID.UID, seatUID)
+			return false, errors.New(sb.Detail)
+		}
+		if lockDir == nil {
+			ld, lerr := openSeatLockDir(ctx, lockDirPath, false)
+			if lerr != nil {
+				sb.Status = "failed"
+				sb.Detail = fmt.Sprintf("opening root-private launch state: %v", lerr)
+				return false, errors.New(sb.Detail)
+			}
+			defer ld.Close()
+			lockDir = ld
+		}
+		st, stErr := readSeatLaunchState(lockDir, seat)
+		if stErr != nil {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("missing or invalid root-private launch state (%v); run: sudo haligward-seat down %s && sudo haligward-seat up %s", stErr, seat, seat)
+			return false, errors.New(sb.Detail)
+		}
+		if st.Seat != seat || st.UID != seatUID || st.HostPID != hostPID || st.HostStartSec != hostID.StartSec || st.HostStartUsec != hostID.StartUsec {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("live host_pid=%d identity does not match recorded Seatbelt launch state (pid=%d); restart required", hostPID, st.HostPID)
+			return false, errors.New(sb.Detail)
+		}
+		if st.ProfilePath != "" && sb.ProfilePath != "" && filepath.Clean(st.ProfilePath) != filepath.Clean(sb.ProfilePath) {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("recorded Seatbelt profile path %s differs from inspected %s; restart required", st.ProfilePath, sb.ProfilePath)
+			return false, errors.New(sb.Detail)
+		}
+		if expectedPlan != "" && st.ProfileSHA256 != sha256Hex(expectedPlan) {
+			sb.Status = "failed"
+			sb.Detail = "running Sanctuary host was launched under a different Seatbelt profile digest than current policy; restart required"
+			return false, errors.New(sb.Detail)
+		}
+		if runnerPID > 0 && runnerPID != hostPID {
+			runID, isDesc, ridErr := isDescendantOrSame(runnerPID, hostPID, e.processInfo)
+			if ridErr != nil {
+				sb.Status = "failed"
+				sb.Detail = fmt.Sprintf("verifying runner_pid=%d lineage: %v", runnerPID, ridErr)
+				return false, errors.New(sb.Detail)
+			}
+			if !pidMatchesUID(runID, seatUID) || !isDesc {
+				sb.Status = "failed"
+				sb.Detail = fmt.Sprintf("runner_pid=%d (uid=%d ppid=%d) is not a verified seat descendant of host_pid=%d", runnerPID, runID.UID, runID.PPID, hostPID)
+				return false, errors.New(sb.Detail)
+			}
+			if st.RunnerPID > 0 && st.RunnerPID == runnerPID && (st.RunnerStartSec != runID.StartSec || st.RunnerStartUsec != runID.StartUsec) {
+				sb.Status = "failed"
+				sb.Detail = fmt.Sprintf("runner_pid=%d start identity mismatch (possible PID reuse)", runnerPID)
+				return false, errors.New(sb.Detail)
+			}
+		}
+		admittedRoots, aErr := readLiveAdmittedRoots(lockDir, seat, st.ProfileSHA256, e.processInfo)
+		if aErr != nil {
+			sb.Status = "failed"
+			sb.Detail = fmt.Sprintf("verifying admitted seat processes: %v", aErr)
+			return false, errors.New(sb.Detail)
+		}
+		uidPIDs, uErr := e.ensureSeatPIDsBelongToLaunch(seat, seatUID, hostPID, admittedRoots)
+		if uErr != nil {
+			sb.Status = "unsandboxed"
+			sb.Detail = uErr.Error()
+			return false, uErr
+		}
+		for _, upid := range uidPIDs {
+			if !slices.Contains(pids, upid) {
+				pids = append(pids, upid)
+			}
+		}
+	}
+
+	allSandboxed, allRestricted := true, true
+	for _, pid := range pids {
+		sandboxed, netRestricted, cerr := e.sandboxCheck(pid)
+		if cerr != nil {
+			if errors.Is(cerr, os.ErrPermission) && !isRoot {
+				sb.Status = "unverified_non_root"
+				sb.Detail = "profile matches policy on disk; requires root (sudo) for cross-UID kernel sandbox_check(pid)"
+				return true, nil
+			}
+			sb.Status = "failed"
+			sb.Detail = cerr.Error()
+			return false, cerr
+		}
+		if !sandboxed {
+			allSandboxed = false
+		}
+		if !netRestricted {
+			allRestricted = false
+		}
+		if !sandboxed || !netRestricted {
+			sb.ProcessSandboxed = sandboxed
+			sb.NetworkRestricted = netRestricted
+			sb.Status = "unsandboxed"
+			sb.Detail = fmt.Sprintf("seat process pid=%d is NOT network-sandboxed in kernel (sandboxed=%t network_restricted=%t); run: sudo haligward-seat down %s && sudo haligward-seat up %s", pid, sandboxed, netRestricted, seat, seat)
+			return false, errors.New(sb.Detail)
+		}
+	}
+	sb.ProcessSandboxed = allSandboxed
+	sb.NetworkRestricted = allRestricted
+	sb.Status = "active"
+	sb.Detail = fmt.Sprintf("kernel Seatbelt enforced on pid(s) %v", pids)
+	return false, nil
 }
 
 func socketState(rt SeatRuntimeConfig, expectedUID uint32) (SanctuaryCheckResult, error) {
@@ -486,12 +2007,50 @@ func socketState(rt SeatRuntimeConfig, expectedUID uint32) (SanctuaryCheckResult
 
 var errStatusExit = errors.New("Sanctuary status returned a nonzero exit code")
 
+func socketInode(path string) (dev uint64, ino uint64, ok bool, err error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, err
+	}
+	if info.Mode().Type() != os.ModeSocket {
+		return 0, 0, false, fmt.Errorf("expected Unix socket at %s", path)
+	}
+	st, okSys := info.Sys().(*syscall.Stat_t)
+	if !okSys {
+		return 0, 0, false, fmt.Errorf("missing stat_t for socket %s", path)
+	}
+	return uint64(st.Dev), uint64(st.Ino), true, nil
+}
+
 func (e seatEngine) probe(ctx context.Context, cfg SeatConfig, cred *ExecCredential, seatUID uint32) (SanctuaryCheckResult, error) {
 	rt := cfg.Runtime
 	r, err := socketState(*rt, seatUID)
 	if err != nil {
 		r.Detail = err.Error()
 		return r, err
+	}
+	// Bracket the status CLI RPC with socket inode + kernel LOCAL_PEERCRED/
+	// LOCAL_PEERPID + (when root) process start timestamp before and after so
+	// a listener swap across connections can never pair one host's JSON reply
+	// with another host's authenticated PID. Do NOT fail before e.run so stale
+	// dead sockets still surface errStatusExit for cleanup.
+	var (
+		devBefore, inoBefore uint64
+		inoBeforeOK          bool
+		peerBefore           int
+		peerBeforeErr        error
+		idBefore             ProcessIdentity
+		idBeforeErr          error
+	)
+	if r.SocketExists {
+		devBefore, inoBefore, inoBeforeOK, _ = socketInode(rt.Socket)
+		peerBefore, peerBeforeErr = e.peerIdentity(ctx, rt.Socket, seatUID)
+		if peerBeforeErr == nil && peerBefore > 0 && e.euid == 0 {
+			idBefore, idBeforeErr = e.processInfo(peerBefore)
+		}
 	}
 	spec := sanctuarySpec(cfg, cred, "status", "--socket", rt.Socket)
 	raw, err := e.run(ctx, spec)
@@ -501,6 +2060,14 @@ func (e seatEngine) probe(ctx context.Context, cfg SeatConfig, cred *ExecCredent
 		}
 		r.Detail = err.Error()
 		return r, err
+	}
+	// If status exited 0 while host.sock was absent at pre-check, the socket
+	// appeared concurrently mid-probe: fail closed instead of returning
+	// (Alive=false, err=nil).
+	if !r.SocketExists {
+		r.Alive = false
+		r.Detail = fmt.Sprintf("host socket %s was absent before status RPC succeeded; retry", rt.Socket)
+		return r, errors.New(r.Detail)
 	}
 	var data struct {
 		Code          string `json:"code"`
@@ -526,11 +2093,66 @@ func (e seatEngine) probe(ctx context.Context, cfg SeatConfig, cred *ExecCredent
 			return r, err
 		}
 	}
-	r.HostPID, r.RunnerPID, r.InputState, r.StopRequested = data.HostPID, data.RunnerPID, data.InputState, data.StopRequested
-	if data.State != nil {
-		if data.State.HostPID > 0 {
-			r.HostPID = data.State.HostPID
+	// Verify bracketed peer authentication & socket inode invariance across the
+	// status RPC BEFORE consuming any PIDs or flags (even when stop_requested=true).
+	if peerBeforeErr != nil {
+		r.Alive = false
+		r.Detail = peerBeforeErr.Error()
+		return r, peerBeforeErr
+	}
+	if peerBefore <= 0 {
+		r.Alive = false
+		r.Detail = fmt.Sprintf("host socket %s returned invalid kernel LOCAL_PEERPID %d", rt.Socket, peerBefore)
+		return r, errors.New(r.Detail)
+	}
+	devAfter, inoAfter, inoAfterOK, inoAfterErr := socketInode(rt.Socket)
+	if inoAfterErr != nil || !inoBeforeOK || !inoAfterOK || devAfter != devBefore || inoAfter != inoBefore {
+		r.Alive = false
+		r.Detail = fmt.Sprintf("host socket %s inode changed during status RPC (before=%d:%d after=%d:%d)", rt.Socket, devBefore, inoBefore, devAfter, inoAfter)
+		return r, errors.New(r.Detail)
+	}
+	peerAfter, peerAfterErr := e.peerIdentity(ctx, rt.Socket, seatUID)
+	if peerAfterErr != nil {
+		r.Alive = false
+		r.Detail = peerAfterErr.Error()
+		return r, peerAfterErr
+	}
+	if peerAfter != peerBefore {
+		r.Alive = false
+		r.Detail = fmt.Sprintf("host socket %s listener PID changed during status RPC (%d -> %d)", rt.Socket, peerBefore, peerAfter)
+		return r, errors.New(r.Detail)
+	}
+	if e.euid == 0 {
+		if idBeforeErr != nil {
+			r.Alive = false
+			r.Detail = fmt.Sprintf("verifying pre-RPC host_pid=%d identity: %v", peerBefore, idBeforeErr)
+			return r, idBeforeErr
 		}
+		idAfter, idAfterErr := e.processInfo(peerAfter)
+		if idAfterErr != nil {
+			r.Alive = false
+			r.Detail = fmt.Sprintf("verifying post-RPC host_pid=%d identity: %v", peerAfter, idAfterErr)
+			return r, idAfterErr
+		}
+		if idAfter.StartSec != idBefore.StartSec || idAfter.StartUsec != idBefore.StartUsec {
+			r.Alive = false
+			r.Detail = fmt.Sprintf("host_pid=%d start identity changed during status RPC (possible PID reuse)", peerAfter)
+			return r, errors.New(r.Detail)
+		}
+	}
+	jsonHostPID := data.HostPID
+	if data.State != nil && data.State.HostPID > 0 {
+		jsonHostPID = data.State.HostPID
+	}
+	if jsonHostPID > 0 && jsonHostPID != peerBefore {
+		r.Alive = false
+		r.Detail = fmt.Sprintf("status JSON host_pid=%d differs from authenticated kernel LOCAL_PEERPID=%d", jsonHostPID, peerBefore)
+		return r, errors.New(r.Detail)
+	}
+	r.HostPID = peerBefore
+	r.InputState, r.StopRequested = data.InputState, data.StopRequested
+	r.RunnerPID = data.RunnerPID
+	if data.State != nil {
 		if data.State.RunnerPID > 0 {
 			r.RunnerPID = data.State.RunnerPID
 		}
@@ -650,13 +2272,13 @@ func cleanupStale(rt SeatRuntimeConfig, uid uint32) error {
 	return nil
 }
 
-// Hold the root-owned token directory lock across the complete transition so
-// overlapping up/down commands cannot acquire two references or flush a start.
-func lockPF(ctx context.Context, path string) (*os.File, error) {
+// Hold the root-owned legacy token directory lock (without ever creating it)
+// during legacy PF token cleanup.
+func lockLegacyPFDir(ctx context.Context, path string) (*os.File, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	d, err := openDirChain(path, true, 0700, func(uid uint32) bool { return uid == 0 })
+	d, err := openDirChain(path, false, 0, func(uid uint32) bool { return uid == 0 })
 	if err != nil {
 		return nil, err
 	}
@@ -685,7 +2307,6 @@ func lockPF(ctx context.Context, path string) (*os.File, error) {
 }
 
 var tokenDigits = regexp.MustCompile(`^[0-9]+$`)
-var tokenLine = regexp.MustCompile(`(?m)^[ \t]*Token[ \t]*:[ \t]*([0-9]+)[ \t\r]*$`)
 
 func readPFToken(dir *os.File, name string) (string, error) {
 	fullPath := filepath.Join(dir.Name(), name)
@@ -708,66 +2329,88 @@ func readPFToken(dir *os.File, name string) (string, error) {
 	return token, nil
 }
 
-func (e seatEngine) applyPF(ctx context.Context, plan seatfirewall.Plan, d *os.File, r *SeatUpResult) error {
-	name := r.Seat + ".token"
-	var existing string
-	var err error
-	if !r.DryRun {
-		existing, err = readPFToken(d, name)
-		if err != nil {
-			return err
-		}
-		// Verify any persisted token is actually live in the kernel (tokens do
-		// not survive reboot or an external pfctl -d).
-		if existing != "" {
-			enabled, eErr := e.pfEnabled(ctx)
-			live, lErr := e.pfTokenLive(ctx, existing)
-			if eErr != nil {
-				return eErr
-			}
-			if lErr != nil {
-				return lErr
-			}
-			if !enabled || !live {
-				if err := unix.Unlinkat(int(d.Fd()), name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-				_ = d.Sync()
-				existing = ""
-			}
-		}
-	}
-	for _, op := range []struct {
-		name string
-		spec ExecSpec
-	}{
-		{"pf_validate", pfSpec("-n", "-a", plan.Anchor, "-f", "-")}, {"pf_load", pfSpec("-a", plan.Anchor, "-f", "-")},
-	} {
-		op.spec.Stdin = plan.Rules
-		if _, err = e.step(ctx, &r.Steps, op.name, op.spec, r.DryRun); err != nil {
-			return err
-		}
-	}
-	if existing != "" {
-		r.Steps = append(r.Steps, LifecycleStep{Name: "pf_enable", Status: "skipped", Detail: "reference already held"})
+// purgeLegacyPF removes any legacy pre-DIR-101 PF sub-anchor rules and
+// reference-counted PF enable token for this seat. It NEVER loads PF rules,
+// NEVER calls pfctl -E / -d / global -F all, and NEVER creates tokenDir.
+func (e seatEngine) purgeLegacyPF(ctx context.Context, seat, anchor, tokenDir string, steps *[]LifecycleStep, pf *PFCheckResult, dryRun bool) error {
+	if dryRun {
+		*steps = append(*steps, LifecycleStep{
+			Name:    "legacy_pf_purge",
+			Status:  "planned",
+			Command: []string{"/sbin/pfctl", "-a", anchor, "-F", "all"},
+			Detail:  "purge legacy PF sub-anchor and token if present (zero PF user rules loaded)",
+		})
+		pf.Status = "planned"
+		pf.Detail = "legacy PF sub-anchor purged if present; zero PF user rules loaded"
 		return nil
 	}
-	out, err := e.step(ctx, &r.Steps, "pf_enable", pfSpec("-E"), r.DryRun)
-	if err != nil || r.DryRun {
+	purged := false
+	cur, err := e.run(ctx, pfSpec("-a", anchor, "-sr"))
+	if err != nil {
+		pf.Status = "failed"
+		pf.Detail = err.Error()
 		return err
 	}
-	match := tokenLine.FindAllStringSubmatch(out.Stdout+"\n"+out.Stderr, -1)
-	if len(match) != 1 {
-		return errors.New("pfctl -E did not return one numeric enable token")
-	}
-	token := match[0][1]
-	if err = publishPrivate(d, name, []byte(token+"\n"), 0, false); err != nil {
-		// A directory sync error can follow successful publication.
-		if saved, _ := readPFToken(d, name); saved == token {
+	if countPFRules(cur.Stdout) > 0 {
+		if _, err := e.step(ctx, steps, "legacy_pf_flush", pfSpec("-a", anchor, "-F", "all"), false); err != nil {
+			pf.Status = "failed"
+			pf.Detail = err.Error()
 			return err
 		}
-		_, releaseErr := e.run(context.WithoutCancel(ctx), pfSpec("-X", token))
-		return errors.Join(err, releaseErr)
+		purged = true
+	} else {
+		*steps = append(*steps, LifecycleStep{Name: "legacy_pf_flush", Status: "skipped", Detail: "legacy PF anchor already empty"})
+	}
+
+	tokenName := seat + ".token"
+	dir, err := lockLegacyPFDir(ctx, tokenDir)
+	if errors.Is(err, os.ErrNotExist) {
+		// No legacy token directory exists — clean state.
+	} else if err != nil {
+		pf.Status = "failed"
+		pf.Detail = err.Error()
+		return err
+	} else {
+		defer dir.Close()
+		token, terr := readPFToken(dir, tokenName)
+		if terr != nil {
+			pf.Status = "failed"
+			pf.Detail = terr.Error()
+			return terr
+		}
+		if token != "" {
+			if _, rerr := e.step(ctx, steps, "legacy_pf_release", pfSpec("-X", token), false); rerr != nil {
+				// If the token is already absent in pfctl -s References (e.g.
+				// after reboot or external pfctl -d), clean up the stale file.
+				live, lErr := e.pfTokenLive(ctx, token)
+				if lErr != nil || live {
+					pf.Status = "failed"
+					pf.Detail = rerr.Error()
+					return rerr
+				}
+				(*steps)[len(*steps)-1].Status = "skipped"
+				(*steps)[len(*steps)-1].Detail = "stale legacy PF token removed"
+			}
+			if uerr := unix.Unlinkat(int(dir.Fd()), tokenName, 0); uerr != nil && !errors.Is(uerr, os.ErrNotExist) {
+				pf.Status = "failed"
+				pf.Detail = uerr.Error()
+				return uerr
+			}
+			if serr := dir.Sync(); serr != nil {
+				pf.Status = "failed"
+				pf.Detail = serr.Error()
+				return serr
+			}
+			purged = true
+		}
+	}
+
+	if purged {
+		pf.Status = "purged"
+		pf.Detail = "legacy PF sub-anchor/token purged"
+	} else {
+		pf.Status = "clean"
+		pf.Detail = "no legacy PF user/group rules"
 	}
 	return nil
 }
@@ -779,7 +2422,15 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 		return err
 	}
 	r.UID = int(cred.UID)
+	if !o.DryRun && e.defaultKernelHook {
+		if err = sandboxVerifierAvailable(); err != nil {
+			return err
+		}
+	}
 	if err = e.checkBinaries(ctx, rt); err != nil {
+		return err
+	}
+	if err = checkSandboxBinary(); err != nil {
 		return err
 	}
 	if err = checkSeatFiles(ctx, cfg, cred.UID); err != nil {
@@ -792,50 +2443,193 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 	if !r.Proxy.Healthy {
 		return errors.New(r.Proxy.Detail)
 	}
-	fw := seatfirewall.NewMacOSPFBackend()
-	plan, err := fw.Plan(seatfirewall.Policy{SeatName: cfg.Seat, SeatUID: cred.UID, OperatorUID: uint32(e.operator), SudoUID: uint32(max(0, e.sudo)), ProxyPort: r.Proxy.Port})
+	regDir := fallback(o.RegistryDir, DefaultRegistryDir)
+	unixDirs, err := seatUnixSocketDirs(cfg, regDir, e.manifestAccess)
 	if err != nil {
 		return err
 	}
-	if strings.Count(plan.Anchor, "/") != 1 || !strings.HasPrefix(plan.Anchor, seatfirewall.MacOSAnchorPrefix+"-") {
-		return fmt.Errorf("unsafe PF anchor %s", plan.Anchor)
+	family := proxyLoopbackFamily(r.Proxy.ListenAddr)
+	sandboxDir := fallback(o.SandboxDir, DefaultSandboxDir)
+	profilePath, err := seatfirewall.SandboxProfilePath(sandboxDir, cfg.Seat)
+	if err != nil {
+		return err
 	}
-	if err = fw.ValidateLoadedRules(cred.UID, r.Proxy.Port, plan.Rules); err != nil {
+	fw := seatfirewall.NewMacOSSeatbeltBackend()
+	plan, err := fw.Plan(seatfirewall.Policy{
+		SeatName:            cfg.Seat,
+		Execution:           rt.Execution,
+		SeatUID:             cred.UID,
+		OperatorUID:         uint32(e.operator),
+		SudoUID:             uint32(max(0, e.sudo)),
+		ProxyPort:           r.Proxy.Port,
+		ProxyLoopbackFamily: family,
+		UnixSocketDirs:      unixDirs,
+	})
+	if err != nil {
+		return err
+	}
+	if err = fw.ValidateProfileFamily(cred.UID, r.Proxy.Port, family, plan.Rules); err != nil {
+		return err
+	}
+	anchor, err := seatfirewall.SubAnchorForSeat(cfg.Seat)
+	if err != nil {
 		return err
 	}
 	tokenDir := fallback(o.PFTokenDir, DefaultPFTokenDir)
-	r.PF = PFCheckResult{Anchor: plan.Anchor, TokenFile: filepath.Join(tokenDir, cfg.Seat+".token"), Status: "planned"}
-	var d *os.File
-	if !o.DryRun {
-		d, err = lockPF(ctx, tokenDir)
-		if err != nil {
-			return err
-		}
-		defer d.Close()
+	r.Sandbox = SandboxCheckResult{
+		Backend:               fw.Name(),
+		ProfilePath:           profilePath,
+		Status:                "planned",
+		AllowedLoopbackPort:   r.Proxy.Port,
+		AllowedUnixSocketDirs: unixDirs,
 	}
-	if err = e.applyPF(ctx, plan, d, r); err != nil {
-		r.PF.Status = "failed"
-		r.PF.Detail = err.Error()
-		return err
-	}
-	if !o.DryRun {
-		r.PF.Status = "loaded"
+	r.PF = PFCheckResult{
+		Anchor:    anchor,
+		TokenFile: filepath.Join(tokenDir, cfg.Seat+".token"),
+		Status:    "planned",
 	}
 	r.Sanctuary = SanctuaryCheckResult{Socket: rt.Socket, Execution: rt.Execution}
-	start := startSpec(cfg, cred)
+	validateSpec := sandboxValidateSpec(cred, profilePath)
+	start := sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr)
 	if o.DryRun {
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_profile", Status: "planned", Detail: profilePath})
+		if _, err = e.step(ctx, &r.Steps, "sandbox_validate", validateSpec, true); err != nil {
+			return err
+		}
+		if err = e.purgeLegacyPF(ctx, cfg.Seat, anchor, tokenDir, &r.Steps, &r.PF, true); err != nil {
+			return err
+		}
 		_, err = e.step(ctx, &r.Steps, "sanctuary_start", start, true)
 		return err
 	}
+
+	// Acquire stable root-private 0700 per-seat lifecycle lock (independent of
+	// --sandbox-dir overrides) BEFORE probing, publishing, starting, or purging.
+	lockDirPath := fallback(o.LockDir, DefaultLockDir)
+	lifeLock, err := lockSeatLifecycle(ctx, lockDirPath, cfg.Seat, e.timeout)
+	if err != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = err.Error()
+		return err
+	}
+	defer lifeLock.Close()
+
+	sbDir, err := openSandboxDir(ctx, sandboxDir, true)
+	if err != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = err.Error()
+		return err
+	}
+	defer sbDir.Close()
+
+	if err = hardenSharedRunDirSticky(DefaultRunDir); err != nil {
+		return fmt.Errorf("hardening sticky bit on %s: %w", DefaultRunDir, err)
+	}
+	if err = ensureSeatTmpDir(cfg.Home, cred.UID, cred.GID); err != nil {
+		return err
+	}
+	// Refresh start spec now that <seatHome>/.tmp is provisioned so TMPDIR points inside seatHome.
+	start = sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr)
+
+	publishedProfile := false
+	launchedNew := false
+	rollbackNew := func(cause error) error {
+		if !launchedNew {
+			if publishedProfile {
+				if _, rmErr := removeSandboxProfile(sbDir, cfg.Seat); rmErr != nil {
+					return errors.Join(cause, fmt.Errorf("rollback sandbox profile removal failed: %w", rmErr))
+				}
+			}
+			return cause
+		}
+		var dr SeatDownResult
+		stopErr := e.stop(context.WithoutCancel(ctx), cfg, cred, &dr)
+		var rmProfErr error
+		if publishedProfile {
+			_, rmProfErr = removeSandboxProfile(sbDir, cfg.Seat)
+		}
+		// Confirm the recorded host and all seat descendants have exited
+		// BEFORE deleting root-private launch state.
+		zeroErr := e.ensureZeroSeatPIDs(cfg.Seat, cred.UID)
+		var errs []error
+		errs = append(errs, cause)
+		if stopErr != nil {
+			errs = append(errs, fmt.Errorf("rollback stop failed (launch state preserved): %w", stopErr))
+		}
+		if rmProfErr != nil {
+			errs = append(errs, fmt.Errorf("rollback sandbox profile removal failed (launch state preserved): %w", rmProfErr))
+		}
+		if zeroErr != nil {
+			errs = append(errs, fmt.Errorf("rollback surviving seat process(es) (launch state preserved): %w", zeroErr))
+		}
+		if len(errs) > 1 {
+			return errors.Join(errs...)
+		}
+		if remErr := removeSeatLaunchState(lifeLock.dir, cfg.Seat); remErr != nil {
+			return errors.Join(cause, remErr)
+		}
+		return cause
+	}
+
 	r.Sanctuary, err = e.probe(ctx, cfg, cred, cred.UID)
 	if err == nil && r.Sanctuary.Alive {
-		r.Steps = append(r.Steps, LifecycleStep{Name: "sanctuary_start", Status: "skipped", Detail: "already running"})
+		if _, sbErr := e.inspectSandbox(ctx, &r.Sandbox, sandboxDir, lockDirPath, lifeLock.dir, cfg.Seat, cred.UID, r.Proxy.Port, family, plan.Rules, unixDirs, r.Sanctuary.HostPID, r.Sanctuary.RunnerPID, true, true); sbErr != nil {
+			return fmt.Errorf("existing running Sanctuary host failed Seatbelt check (%w); legacy PF left untouched — run: sudo haligward-seat down %s && sudo haligward-seat up %s", sbErr, cfg.Seat, cfg.Seat)
+		}
+		if err = e.purgeLegacyPF(ctx, cfg.Seat, anchor, tokenDir, &r.Steps, &r.PF, false); err != nil {
+			return err
+		}
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sanctuary_start", Status: "skipped", Detail: "already running under Seatbelt"})
 	} else {
 		if err == nil && r.Sanctuary.StopRequested {
 			return errors.New("Sanctuary process is still listening with stop_requested=true; run down before up")
 		}
+		if err == nil {
+			return errors.New("inconsistent Sanctuary probe result (alive=false without error)")
+		}
 		if !errors.Is(err, errStatusExit) {
 			return err
+		}
+		// Require ZERO live processes under seatUID (and any previous recorded UID)
+		// before fresh activation or legacy PF purge, and reconcile any prior
+		// activated profile in a different --sandbox-dir before overwriting state.
+		if uErr := e.ensureZeroSeatPIDs(cfg.Seat, cred.UID); uErr != nil {
+			r.Sandbox.Status = "unsandboxed"
+			r.Sandbox.Detail = uErr.Error()
+			return fmt.Errorf("%w; legacy PF left untouched — run: sudo haligward-seat down %s && sudo haligward-seat up %s", uErr, cfg.Seat, cfg.Seat)
+		}
+		if prevSt, prevErr := readSeatLaunchState(lifeLock.dir, cfg.Seat); prevErr == nil {
+			if prevSt.UID != 0 && prevSt.UID != cred.UID {
+				if uErr := e.ensureZeroSeatPIDs(cfg.Seat, prevSt.UID); uErr != nil {
+					r.Sandbox.Status = "unsandboxed"
+					r.Sandbox.Detail = uErr.Error()
+					return fmt.Errorf("%w; legacy PF left untouched — run: sudo haligward-seat down %s && sudo haligward-seat up %s", uErr, cfg.Seat, cfg.Seat)
+				}
+			}
+			if prevSt.ProfilePath != "" {
+				cleanPrev := filepath.Clean(prevSt.ProfilePath)
+				if !filepath.IsAbs(cleanPrev) || filepath.Base(cleanPrev) != cfg.Seat+".sb" {
+					return fmt.Errorf("invalid prior recorded Seatbelt profile path %q in launch state", prevSt.ProfilePath)
+				}
+				if cleanPrev != filepath.Clean(profilePath) {
+					prevDir, pdErr := openSandboxDir(ctx, filepath.Dir(cleanPrev), false)
+					if pdErr != nil && !errors.Is(pdErr, os.ErrNotExist) {
+						return fmt.Errorf("reconciling prior sandbox dir %s: %w", filepath.Dir(cleanPrev), pdErr)
+					}
+					if prevDir != nil {
+						_, rmErr := removeSandboxProfile(prevDir, cfg.Seat)
+						prevDir.Close()
+						if rmErr != nil {
+							return fmt.Errorf("removing prior sandbox profile %s: %w", cleanPrev, rmErr)
+						}
+					}
+					if _, lerr := os.Lstat(cleanPrev); !errors.Is(lerr, os.ErrNotExist) {
+						return fmt.Errorf("prior sandbox profile %s still exists before reactivation", cleanPrev)
+					}
+				}
+			}
+		} else if !errors.Is(prevErr, os.ErrNotExist) {
+			return prevErr
 		}
 		if err = socketInactive(ctx, rt.Socket); err != nil {
 			return err
@@ -843,24 +2637,50 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 		if err = cleanupStale(rt, cred.UID); err != nil {
 			return err
 		}
+		if err = publishSandboxProfile(sbDir, cfg.Seat, plan.Rules); err != nil {
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = err.Error()
+			// If rename already exposed the replacement profile before dir.Sync()
+			// failed, unlink it fail-closed; if failure happened before rename,
+			// preserve any pre-existing profile untouched.
+			if errors.Is(err, errPostRenameSync) {
+				if _, rmErr := removeSandboxProfile(sbDir, cfg.Seat); rmErr != nil {
+					return errors.Join(err, fmt.Errorf("cleaning up unsynced sandbox profile: %w", rmErr))
+				}
+			}
+			return err
+		}
+		publishedProfile = true
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_profile", Status: "applied", Detail: profilePath})
+		if _, err = e.step(ctx, &r.Steps, "sandbox_validate", validateSpec, false); err != nil {
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = err.Error()
+			return rollbackNew(err)
+		}
+		// Mark launch attempted BEFORE invoking sanctuary_start so a detached
+		// start that times out or errors still runs full stop + zero-PID rollback.
+		launchedNew = true
+		// Launch & verify the Seatbelt-confined Sanctuary host BEFORE purging
+		// any legacy PF anchor so there is zero unprotected window on failure.
 		res, err := e.step(ctx, &r.Steps, "sanctuary_start", start, false)
 		if err != nil {
-			return err
+			return rollbackNew(err)
 		}
 		var launched struct {
 			HostPID int `json:"host_pid"`
 		}
-		_ = json.Unmarshal([]byte(res.Stdout), &launched)
-		// Wait briefly for detached Sanctuary to bind host.sock and answer status.
+		if uerr := json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &launched); uerr != nil {
+			return rollbackNew(fmt.Errorf("decoding Sanctuary launch output: %w", uerr))
+		}
+		if launched.HostPID <= 0 {
+			return rollbackNew(fmt.Errorf("Sanctuary launch output missing positive host_pid (got %d)", launched.HostPID))
+		}
 		waitLimit := min(e.timeout, 3*time.Second)
 		waitCtx, cancel := context.WithTimeout(ctx, waitLimit)
 		defer cancel()
 		for {
 			probed, pErr := e.probe(waitCtx, cfg, cred, cred.UID)
 			if pErr == nil && probed.SocketExists && probed.Alive {
-				if probed.HostPID == 0 && launched.HostPID > 0 {
-					probed.HostPID = launched.HostPID
-				}
 				probed.Detail = "started"
 				r.Sanctuary = probed
 				break
@@ -869,39 +2689,93 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 			case <-waitCtx.Done():
 				r.Sanctuary = probed
 				if pErr != nil {
-					return fmt.Errorf("Sanctuary did not become ready on %s: %w", rt.Socket, pErr)
+					return rollbackNew(fmt.Errorf("Sanctuary did not become ready on %s: %w", rt.Socket, pErr))
 				}
-				return fmt.Errorf("Sanctuary did not become ready on %s", rt.Socket)
+				return rollbackNew(fmt.Errorf("Sanctuary did not become ready on %s", rt.Socket))
 			case <-time.After(50 * time.Millisecond):
 			}
 		}
+		if r.Sanctuary.HostPID != launched.HostPID {
+			return rollbackNew(fmt.Errorf("authenticated host.sock LOCAL_PEERPID=%d differs from launched host_pid=%d", r.Sanctuary.HostPID, launched.HostPID))
+		}
+		hostID, idErr := e.processInfo(r.Sanctuary.HostPID)
+		if idErr != nil {
+			return rollbackNew(fmt.Errorf("recording Seatbelt launch identity for host_pid=%d: %w", r.Sanctuary.HostPID, idErr))
+		}
+		if !pidMatchesUID(hostID, cred.UID) {
+			return rollbackNew(fmt.Errorf("launched host_pid=%d belongs to uid=%d (want %d)", r.Sanctuary.HostPID, hostID.UID, cred.UID))
+		}
+		recordedRegDir, recordedManifestPath := "", ""
+		if o.ConfigPath == "" {
+			recordedRegDir = regDir
+		} else {
+			absManifest, absErr := filepath.Abs(m.path)
+			if absErr != nil {
+				return rollbackNew(fmt.Errorf("resolving absolute manifest path %q: %w", m.path, absErr))
+			}
+			recordedManifestPath = filepath.Clean(absManifest)
+		}
+		st := seatLaunchState{
+			Seat:           cfg.Seat,
+			UID:            cred.UID,
+			RegistryDir:    recordedRegDir,
+			ManifestPath:   recordedManifestPath,
+			ProfilePath:    profilePath,
+			ProfileSHA256:  sha256Hex(plan.Rules),
+			HostPID:        r.Sanctuary.HostPID,
+			HostStartSec:   hostID.StartSec,
+			HostStartUsec:  hostID.StartUsec,
+			ProxyPort:      r.Proxy.Port,
+			ProxyFamily:    family,
+			UnixSocketDirs: unixDirs,
+		}
+		if r.Sanctuary.RunnerPID > 0 && r.Sanctuary.RunnerPID != r.Sanctuary.HostPID {
+			runID, isDesc, ridErr := isDescendantOrSame(r.Sanctuary.RunnerPID, r.Sanctuary.HostPID, e.processInfo)
+			if ridErr != nil || !pidMatchesUID(runID, cred.UID) || !isDesc {
+				return rollbackNew(fmt.Errorf("runner_pid=%d failed lineage verification against host_pid=%d: %v", r.Sanctuary.RunnerPID, r.Sanctuary.HostPID, ridErr))
+			}
+			st.RunnerPID = r.Sanctuary.RunnerPID
+			st.RunnerStartSec = runID.StartSec
+			st.RunnerStartUsec = runID.StartUsec
+		}
+		if err = writeSeatLaunchState(lifeLock.dir, st); err != nil {
+			return rollbackNew(err)
+		}
+		// Verify live Seatbelt enforcement + full-UID lineage BEFORE purging legacy PF!
+		if _, sbErr := e.inspectSandbox(ctx, &r.Sandbox, sandboxDir, lockDirPath, lifeLock.dir, cfg.Seat, cred.UID, r.Proxy.Port, family, plan.Rules, unixDirs, r.Sanctuary.HostPID, r.Sanctuary.RunnerPID, true, true); sbErr != nil {
+			return rollbackNew(sbErr)
+		}
+		if err = e.purgeLegacyPF(ctx, cfg.Seat, anchor, tokenDir, &r.Steps, &r.PF, false); err != nil {
+			return rollbackNew(err)
+		}
 	}
+
 	if o.Verify {
 		v := &VerifyCheckResult{}
 		r.Verify = v
-		prevHostPID := r.Sanctuary.HostPID
 		r.Sanctuary, err = e.probe(ctx, cfg, cred, cred.UID)
-		if r.Sanctuary.HostPID == 0 && prevHostPID > 0 {
-			r.Sanctuary.HostPID = prevHostPID
-		}
 		v.HostSockAlive = err == nil && r.Sanctuary.SocketExists && r.Sanctuary.Alive
 		if err == nil && !v.HostSockAlive {
 			err = errors.New("Sanctuary host socket is missing")
 		}
-		pfErr := e.inspectPF(ctx, &r.PF, cred.UID, r.Proxy.Port)
-		v.PFAnchorLoaded = pfErr == nil
-		homeErr, binErr := checkSeatSymlinks(ctx, cfg), checkZeroSymlinks(ctx, rt.SharedBinDir)
-		v.ZeroSymlinksHome, v.ZeroSymlinksShared = homeErr == nil, binErr == nil
-		if err = errors.Join(err, pfErr, homeErr, binErr); err != nil {
+		_, sbErr := e.inspectSandbox(ctx, &r.Sandbox, sandboxDir, lockDirPath, lifeLock.dir, cfg.Seat, cred.UID, r.Proxy.Port, family, plan.Rules, unixDirs, r.Sanctuary.HostPID, r.Sanctuary.RunnerPID, true, true)
+		v.SandboxEnforced = sbErr == nil
+		pfErr := e.verifyLegacyPFClean(ctx, cfg.Seat, &r.PF)
+		v.LegacyPFClean = pfErr == nil
+		homeErr, binErr, sbLinkErr := checkSeatSymlinks(ctx, cfg), checkZeroSymlinks(ctx, rt.SharedBinDir), checkZeroSymlinks(ctx, sandboxDir)
+		v.ZeroSymlinksHome = homeErr == nil
+		v.ZeroSymlinksShared = binErr == nil && sbLinkErr == nil
+		if err = errors.Join(err, sbErr, pfErr, homeErr, binErr, sbLinkErr); err != nil {
 			v.Detail = err.Error()
-			return err
+			return rollbackNew(err)
 		}
 		v.Passed = true
 	}
 	return nil
 }
 
-// SeatUp brings up the selected seats in registry order and records per-seat failures.
+// SeatUp brings up the selected seats in registry order under macOS Seatbelt
+// egress isolation (zero PF user/group rules) and records per-seat failures.
 func SeatUp(ctx context.Context, opts SeatUpOptions) (SeatUpBatchResult, error) {
 	b := SeatUpBatchResult{DryRun: opts.DryRun}
 	euid := effectiveUID(opts.GetEUID)
@@ -913,7 +2787,7 @@ func SeatUp(ctx context.Context, opts SeatUpOptions) (SeatUpBatchResult, error) 
 		b.Error = err.Error()
 		return b, err
 	}
-	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups)
+	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups, opts.SandboxCheck, opts.PeerIdentity, opts.ListUIDPIDs, opts.ProcessInfo)
 	manifests, err := resolveTargetManifests(opts.Seat, opts.All, opts.ConfigPath, opts.RegistryDir, opts.SharedBinDir, e.manifestAccess)
 	if err != nil {
 		b.Error = err.Error()
@@ -1007,53 +2881,170 @@ func (e seatEngine) down(ctx context.Context, m registeredManifest, o SeatDownOp
 	if err != nil {
 		return err
 	}
-	path, name := fallback(o.PFTokenDir, DefaultPFTokenDir), m.cfg.Seat+".token"
-	r.PF = PFCheckResult{Anchor: anchor, TokenFile: filepath.Join(path, name), Status: "planned"}
-	var dir *os.File
-	var token string
-	if !o.DryRun {
-		dir, err = lockPF(ctx, path)
-		if err != nil {
+	sandboxDir := fallback(o.SandboxDir, DefaultSandboxDir)
+	profilePath, err := seatfirewall.SandboxProfilePath(sandboxDir, m.cfg.Seat)
+	if err != nil {
+		return err
+	}
+	tokenDir := fallback(o.PFTokenDir, DefaultPFTokenDir)
+	r.Sandbox = SandboxCheckResult{
+		Backend:     seatfirewall.MacOSSeatbeltBackendName,
+		ProfilePath: profilePath,
+		Status:      "planned",
+	}
+	r.PF = PFCheckResult{Anchor: anchor, TokenFile: filepath.Join(tokenDir, m.cfg.Seat+".token"), Status: "planned"}
+
+	if o.DryRun {
+		if err = e.stop(ctx, m.cfg, cred, r); err != nil {
 			return err
 		}
-		defer dir.Close()
-		if token, err = readPFToken(dir, name); err != nil {
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_remove", Status: "planned", Detail: profilePath})
+		return e.purgeLegacyPF(ctx, m.cfg.Seat, anchor, tokenDir, &r.Steps, &r.PF, true)
+	}
+
+	if e.defaultKernelHook {
+		if err = sandboxVerifierAvailable(); err != nil {
 			return err
 		}
 	}
+
+	// Acquire stable root-private 0700 per-seat lifecycle lock BEFORE stopping
+	// Sanctuary, removing profile/state, or purging legacy PF.
+	lockDirPath := fallback(o.LockDir, DefaultLockDir)
+	lifeLock, err := lockSeatLifecycle(ctx, lockDirPath, m.cfg.Seat, e.timeout)
+	if err != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = err.Error()
+		return err
+	}
+	defer lifeLock.Close()
+
+	// Validate legacy token file BEFORE stopping Sanctuary so malformed/symlink
+	// token files fail closed before any state mutation.
+	if ldir, lerr := lockLegacyPFDir(ctx, tokenDir); lerr == nil {
+		_, terr := readPFToken(ldir, m.cfg.Seat+".token")
+		ldir.Close()
+		if terr != nil {
+			r.PF.Status = "failed"
+			r.PF.Detail = terr.Error()
+			return terr
+		}
+	} else if !errors.Is(lerr, os.ErrNotExist) {
+		r.PF.Status = "failed"
+		r.PF.Detail = lerr.Error()
+		return lerr
+	}
+
+	// Read any recorded launch state BEFORE mutating profiles so teardown also
+	// closes admission on the exact activated ProfilePath even if --sandbox-dir
+	// differs from the directory used during up.
+	var recordedProfilePath string
+	recordedState, stErr := readSeatLaunchState(lifeLock.dir, m.cfg.Seat)
+	if stErr != nil && !errors.Is(stErr, os.ErrNotExist) {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = stErr.Error()
+		return stErr
+	}
+	if stErr == nil && recordedState.ProfilePath != "" {
+		cleanRecorded := filepath.Clean(recordedState.ProfilePath)
+		if !filepath.IsAbs(cleanRecorded) || filepath.Base(cleanRecorded) != m.cfg.Seat+".sb" {
+			err := fmt.Errorf("invalid recorded Seatbelt profile path %q in launch state", recordedState.ProfilePath)
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = err.Error()
+			return err
+		}
+		recordedProfilePath = cleanRecorded
+	}
+
 	if err = e.stop(ctx, m.cfg, cred, r); err != nil {
 		return err
 	}
-	if _, err = e.step(ctx, &r.Steps, "pf_flush", pfSpec("-a", anchor, "-F", "all"), o.DryRun); err != nil {
-		r.PF.Status = "failed"
-		return err
-	}
-	if o.DryRun {
-		r.Steps = append(r.Steps, LifecycleStep{Name: "pf_release", Status: "planned", Detail: "release saved token if present"})
-		return nil
-	}
-	r.PF.Status = "flushed"
-	if token != "" {
-		if _, err = e.step(ctx, &r.Steps, "pf_release", pfSpec("-X", token), false); err != nil {
-			// If the token is already absent in pfctl -s References (e.g. after
-			// reboot or external pfctl -d), clean up the stale token file so
-			// subsequent up/down transitions self-heal.
-			live, lErr := e.pfTokenLive(ctx, token)
-			if lErr != nil || live {
-				return err
-			}
-			r.Steps[len(r.Steps)-1].Status = "skipped"
-			r.Steps[len(r.Steps)-1].Detail = "stale PF token removed"
+
+	// Close launch admission BEFORE counting seat PIDs: unlinking <seat>.sb
+	// does not weaken already-running kernel Seatbelt contexts, and blocks any
+	// concurrent login/probe/sanctuary/plugin launch from opening <seat>.sb
+	// after ensureZeroSeatPIDs runs.
+	removeDirs := []string{filepath.Clean(sandboxDir)}
+	if recordedProfilePath != "" {
+		recDir := filepath.Clean(filepath.Dir(recordedProfilePath))
+		if !slices.Contains(removeDirs, recDir) {
+			removeDirs = append(removeDirs, recDir)
 		}
-		if err = unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+	}
+	var removedPaths []string
+	for _, dirPath := range removeDirs {
+		sbDir, sbErr := openSandboxDir(ctx, dirPath, false)
+		if errors.Is(sbErr, os.ErrNotExist) {
+			continue
+		}
+		if sbErr != nil {
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = sbErr.Error()
+			return sbErr
+		}
+		removed, rerr := removeSandboxProfile(sbDir, m.cfg.Seat)
+		sbDir.Close()
+		if rerr != nil {
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = rerr.Error()
+			return rerr
+		}
+		if removed {
+			removedPaths = append(removedPaths, filepath.Join(dirPath, m.cfg.Seat+".sb"))
+		}
+	}
+	for _, p := range []string{profilePath, recordedProfilePath} {
+		if p == "" {
+			continue
+		}
+		if _, lerr := os.Lstat(p); !errors.Is(lerr, os.ErrNotExist) {
+			err := fmt.Errorf("Seatbelt profile %s still present after teardown removal", p)
+			r.Sandbox.Status = "failed"
+			r.Sandbox.Detail = err.Error()
 			return err
 		}
-		return dir.Sync()
 	}
-	return nil
+	r.Sandbox.Status = "removed"
+	if len(removedPaths) > 0 {
+		r.Sandbox.Detail = "sandbox profile removed"
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_remove", Status: "applied", Detail: strings.Join(removedPaths, ", ")})
+	} else {
+		r.Sandbox.Detail = "sandbox profile already absent"
+		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_remove", Status: "skipped", Detail: "profile absent"})
+	}
+
+	// Verify ZERO live processes remain under seatUID (and any previously
+	// recorded launch UID if the seat account was recreated) AFTER closing
+	// admission and BEFORE clearing launch state or purging legacy PF!
+	if uErr := e.ensureZeroSeatPIDs(m.cfg.Seat, cred.UID); uErr != nil {
+		r.PF.Status = "failed"
+		r.PF.Detail = uErr.Error()
+		return uErr
+	}
+	if stErr == nil && recordedState.UID != 0 && recordedState.UID != cred.UID {
+		if uErr := e.ensureZeroSeatPIDs(m.cfg.Seat, recordedState.UID); uErr != nil {
+			r.PF.Status = "failed"
+			r.PF.Detail = uErr.Error()
+			return uErr
+		}
+	}
+
+	if err = removeSeatLaunchState(lifeLock.dir, m.cfg.Seat); err != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = err.Error()
+		return err
+	}
+	if err = removeAdmittedProcesses(lifeLock.dir, m.cfg.Seat); err != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = err.Error()
+		return err
+	}
+
+	return e.purgeLegacyPF(ctx, m.cfg.Seat, anchor, tokenDir, &r.Steps, &r.PF, false)
 }
 
-// SeatDown stops each selected Sanctuary before releasing its PF isolation.
+// SeatDown stops each selected Sanctuary before removing its Seatbelt profile
+// and purging any legacy PF anchor/token.
 func SeatDown(ctx context.Context, opts SeatDownOptions) (SeatDownBatchResult, error) {
 	b := SeatDownBatchResult{DryRun: opts.DryRun}
 	euid := effectiveUID(opts.GetEUID)
@@ -1061,7 +3052,7 @@ func SeatDown(ctx context.Context, opts SeatDownOptions) (SeatDownBatchResult, e
 		b.Error = "seatprobe: down requires root (run via sudo haligward-seat down ...)"
 		return b, errors.New(b.Error)
 	}
-	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups)
+	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups, opts.SandboxCheck, nil, opts.ListUIDPIDs, nil)
 	manifests, err := resolveTargetManifests(opts.Seat, opts.All, opts.ConfigPath, opts.RegistryDir, opts.SharedBinDir, e.manifestAccess)
 	if err != nil {
 		b.Error = err.Error()
@@ -1094,18 +3085,23 @@ func (e seatEngine) status(ctx context.Context, m registeredManifest, opts SeatS
 	if err != nil {
 		return err
 	}
+	sandboxDir := fallback(opts.SandboxDir, DefaultSandboxDir)
+	profilePath, err := seatfirewall.SandboxProfilePath(sandboxDir, cfg.Seat)
+	if err != nil {
+		return err
+	}
+	r.Sandbox = SandboxCheckResult{
+		Backend:     seatfirewall.MacOSSeatbeltBackendName,
+		ProfilePath: profilePath,
+	}
 	r.Proxy = e.proxy(ctx, cfg.Seat, rt, cred.UID, opts.HTTPClient)
-	var pfErr error
 	seatUID := cred.UID
+	var pfErr error
 	if e.euid == 0 {
-		expectedPort := r.Proxy.Port
-		if expectedPort == 0 {
-			expectedPort = rt.ProxyPort
-		}
-		pfErr = e.inspectPF(ctx, &r.PF, seatUID, expectedPort)
+		pfErr = e.verifyLegacyPFClean(ctx, cfg.Seat, &r.PF)
 	} else {
 		r.PF.Status = "skipped"
-		r.PF.Detail = "requires root (sudo) to inspect PF anchor"
+		r.PF.Detail = "requires root (sudo) to verify legacy PF anchor absence"
 		r.PFUnverifiedNonRoot = true
 		cred = nil
 	}
@@ -1115,23 +3111,67 @@ func (e seatEngine) status(ctx context.Context, m registeredManifest, opts SeatS
 		if err == nil && !r.Sanctuary.SocketExists {
 			r.Sanctuary.Alive = false
 			err = errors.New("host socket absent")
+		} else if err == nil && r.Sanctuary.StopRequested {
+			err = errors.New("Sanctuary host has stop_requested=true")
 		}
 	}
 	if err != nil {
 		r.Sanctuary.Detail = err.Error()
 	}
+	expectedPort := r.Proxy.Port
+	if expectedPort == 0 {
+		expectedPort = rt.ProxyPort
+	}
+	family := proxyLoopbackFamily(r.Proxy.ListenAddr)
+	regDir := fallback(opts.RegistryDir, DefaultRegistryDir)
+	unixDirs, udirErr := seatUnixSocketDirs(cfg, regDir, e.manifestAccess)
+	var expectedPlan string
+	if udirErr == nil && expectedPort > 0 {
+		p, pErr := seatfirewall.NewMacOSSeatbeltBackend().Plan(seatfirewall.Policy{
+			SeatName:            cfg.Seat,
+			Execution:           rt.Execution,
+			SeatUID:             seatUID,
+			OperatorUID:         uint32(e.operator),
+			SudoUID:             uint32(max(0, e.sudo)),
+			ProxyPort:           expectedPort,
+			ProxyLoopbackFamily: family,
+			UnixSocketDirs:      unixDirs,
+		})
+		if pErr == nil {
+			expectedPlan = p.Rules
+		} else {
+			udirErr = pErr
+		}
+	}
+	var unverifiedSB bool
+	var sbErr error
+	if udirErr != nil {
+		r.Sandbox.Status = "failed"
+		r.Sandbox.Detail = udirErr.Error()
+		sbErr = udirErr
+	} else {
+		lockDirPath := fallback(opts.LockDir, DefaultLockDir)
+		requireLive := r.Sanctuary.Alive || r.Sanctuary.StopRequested
+		unverifiedSB, sbErr = e.inspectSandbox(ctx, &r.Sandbox, sandboxDir, lockDirPath, nil, cfg.Seat, seatUID, expectedPort, family, expectedPlan, unixDirs, r.Sanctuary.HostPID, r.Sanctuary.RunnerPID, requireLive, e.euid == 0)
+		if r.Sanctuary.StopRequested && sbErr == nil && !unverifiedSB {
+			r.Sandbox.Status = "stopping"
+			r.Sandbox.Detail = "Sanctuary host has stop_requested=true; awaiting shutdown"
+		}
+	}
+	r.SandboxUnverifiedNonRoot = unverifiedSB
 	var proxyErr error
 	if !r.Proxy.Healthy {
 		proxyErr = errors.New(r.Proxy.Detail)
 	}
-	return errors.Join(proxyErr, err, pfErr)
+	return errors.Join(proxyErr, err, sbErr, pfErr)
 }
 
-// SeatStatus reports the selected seats’ proxy, Sanctuary and PF health.
+// SeatStatus reports the selected seats’ proxy, Sanctuary, Seatbelt sandbox,
+// and legacy PF absence health.
 func SeatStatus(ctx context.Context, opts SeatStatusOptions) (SeatStatusBatchResult, error) {
 	var b SeatStatusBatchResult
 	euid := effectiveUID(opts.GetEUID)
-	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups)
+	e := newSeatEngine(opts.Safety, euid, opts.Runner, opts.Timeout, opts.LookupGroups, opts.SandboxCheck, opts.PeerIdentity, opts.ListUIDPIDs, opts.ProcessInfo)
 	manifests, err := resolveTargetManifests(opts.Seat, opts.All, opts.ConfigPath, opts.RegistryDir, opts.SharedBinDir, e.manifestAccess)
 	if err != nil {
 		b.Error = err.Error()
@@ -1141,7 +3181,9 @@ func SeatStatus(ctx context.Context, opts SeatStatusOptions) (SeatStatusBatchRes
 	for _, m := range manifests {
 		r := SeatStatusResult{Seat: m.cfg.Seat, User: m.cfg.User, Home: m.cfg.Home, ManifestPath: m.path}
 		err = e.status(ctx, m, opts, &r)
-		r.OK = r.Proxy.Healthy && r.Sanctuary.Alive && (r.PF.Status == "loaded" || r.PFUnverifiedNonRoot)
+		r.OK = err == nil && r.Proxy.Healthy && r.Sanctuary.Alive &&
+			(r.Sandbox.Status == "active" || r.SandboxUnverifiedNonRoot) &&
+			(r.PF.Status == "clean" || r.PF.Status == "purged" || r.PFUnverifiedNonRoot)
 		if err != nil {
 			r.Error = err.Error()
 		}
@@ -1180,8 +3222,11 @@ func RenderSeatUpBatch(r SeatUpBatchResult) string {
 		if s.Proxy.ReadyFile != "" {
 			fmt.Fprintf(&b, "  proxy %s  healthy=%t\n", s.Proxy.ListenAddr, s.Proxy.Healthy)
 		}
+		if s.Sandbox.ProfilePath != "" {
+			fmt.Fprintf(&b, "  sandbox %s  %s  %s\n", s.Sandbox.ProfilePath, s.Sandbox.Status, s.Sandbox.Detail)
+		}
 		if s.Verify != nil {
-			fmt.Fprintf(&b, "  verified=%t\n", s.Verify.Passed)
+			fmt.Fprintf(&b, "  verified=%t (sandbox=%t legacy_pf_clean=%t)\n", s.Verify.Passed, s.Verify.SandboxEnforced, s.Verify.LegacyPFClean)
 		}
 	}
 	if r.Error != "" {
@@ -1211,7 +3256,9 @@ func RenderSeatStatusBatch(r SeatStatusBatchResult) string {
 		host := s.Sanctuary
 		fmt.Fprintf(&b, "  sanctuary %s  alive=%t  host_pid=%d  runner_pid=%d  input_state=%s  stop_requested=%t\n",
 			host.Socket, host.Alive, host.HostPID, host.RunnerPID, host.InputState, host.StopRequested)
-		fmt.Fprintf(&b, "  PF %s  %s  %s\n", s.PF.Anchor, s.PF.Status, s.PF.Detail)
+		fmt.Fprintf(&b, "  sandbox %s  %s  sandboxed=%t  net_restricted=%t  %s\n",
+			s.Sandbox.ProfilePath, s.Sandbox.Status, s.Sandbox.ProcessSandboxed, s.Sandbox.NetworkRestricted, s.Sandbox.Detail)
+		fmt.Fprintf(&b, "  legacy_pf %s  %s  %s\n", s.PF.Anchor, s.PF.Status, s.PF.Detail)
 	}
 	if r.Error != "" {
 		fmt.Fprintln(&b, r.Error)

@@ -13,12 +13,12 @@ import (
 )
 
 func TestPlanAndValidateCLI(t *testing.T) {
-	// Pick a seat UID guaranteed != current process UID and >= 500.
 	seatUID := uint32(599)
 	if uint32(os.Getuid()) == seatUID {
 		seatUID = 600
 	}
 	uidStr := strconv.FormatUint(uint64(seatUID), 10)
+	unixDir := "/opt/haligward/run/testseat"
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{
@@ -26,6 +26,7 @@ func TestPlanAndValidateCLI(t *testing.T) {
 		"--seat", "testseat",
 		"--uid", uidStr,
 		"--proxy-port", "41234",
+		"--unix-dir", unixDir,
 		"--json",
 	}, &stdout, &stderr)
 	if code != 0 {
@@ -35,31 +36,109 @@ func TestPlanAndValidateCLI(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("unmarshal plan: %v", err)
 	}
-	if !plan.DryRun || plan.Anchor != "com.apple/works.relux.haligward-seat-testseat" {
+	if !plan.DryRun || plan.Backend != seatfirewall.MacOSSeatbeltBackendName {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
-	if strings.Count(plan.Anchor, "/") != 1 || strings.Contains(plan.Rules, "works.relux.haligward-seat/") {
-		t.Fatalf("plan must emit a direct 1-level com.apple/* child anchor: %+v", plan)
+	if plan.Anchor != "/opt/haligward/etc/sandbox/testseat.sb" {
+		t.Fatalf("unexpected profile path: %q", plan.Anchor)
+	}
+	if !strings.Contains(plan.Rules, `(allow network-outbound (remote tcp4 "localhost:41234"))`) {
+		t.Fatalf("missing proxy tcp4 rule:\n%s", plan.Rules)
+	}
+	if strings.Contains(plan.Rules, "block return") || strings.Contains(plan.Rules, "user "+uidStr) {
+		t.Fatalf("plan must never emit PF user rules:\n%s", plan.Rules)
 	}
 
-	rulesFile := filepath.Join(t.TempDir(), "seat.pf")
-	if err := os.WriteFile(rulesFile, []byte(plan.Rules), 0o600); err != nil {
+	profileFile := filepath.Join(t.TempDir(), "seat.sb")
+	if err := os.WriteFile(profileFile, []byte(plan.Rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"validate", "--uid", uidStr, "--rules", rulesFile}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"validate", "--uid", uidStr, "--proxy-port", "41234", "--rules", profileFile}, &stdout, &stderr); code != 0 {
 		t.Fatalf("validate exit=%d stderr=%s", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "OK:") {
 		t.Fatalf("unexpected validate output: %s", stdout.String())
 	}
+	// Wrong port must be refused.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"validate", "--uid", uidStr, "--proxy-port", "41235", "--rules", profileFile}, &stdout, &stderr); code == 0 {
+		t.Fatal("validate accepted wrong proxy port")
+	}
+	// Legacy PF user rule file must be refused.
+	pfFile := filepath.Join(t.TempDir(), "legacy.pf")
+	if err := os.WriteFile(pfFile, []byte("block out quick all user 599\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"validate", "--uid", uidStr, "--rules", pfFile}, &stdout, &stderr); code == 0 {
+		t.Fatal("validate accepted legacy PF user rule")
+	}
+	// IPv6-only family plan + validate must succeed and reject ipv4-only validate.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"plan", "--seat", "v6seat", "--uid", uidStr, "--proxy-port", "41235", "--family", "ipv6", "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ipv6 plan exit=%d stderr=%s", code, stderr.String())
+	}
+	var v6Plan seatfirewall.Plan
+	if err := json.Unmarshal(stdout.Bytes(), &v6Plan); err != nil {
+		t.Fatal(err)
+	}
+	v6File := filepath.Join(t.TempDir(), "v6.sb")
+	if err := os.WriteFile(v6File, []byte(v6Plan.Rules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"validate", "--uid", uidStr, "--rules", v6File, "--proxy-port", "41235", "--family", "ipv6"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ipv6 validate failed: exit=%d stderr=%s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"validate", "--uid", uidStr, "--rules", v6File, "--proxy-port", "41235", "--family", "ipv4"}, &stdout, &stderr); code == 0 {
+		t.Fatalf("ipv4 validate unexpectedly accepted ipv6-only profile")
+	}
+	// --family or --ipv6 without --proxy-port (or combined with --unix-only in plan/validate) MUST be rejected.
+	for _, badArgs := range [][]string{
+		{"validate", "--uid", uidStr, "--rules", v6File, "--family", "ipv6"},
+		{"validate", "--uid", uidStr, "--rules", v6File, "--ipv6"},
+		{"plan", "--seat", "smoke", "--uid", uidStr, "--unix-only", "--family", "ipv6"},
+		{"plan", "--seat", "smoke", "--uid", uidStr, "--unix-only", "--ipv6"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(badArgs, &stdout, &stderr); code != 2 {
+			t.Fatalf("expected exit 2 for incompatible flags %v, got code=%d stderr=%s", badArgs, code, stderr.String())
+		}
+	}
+	// Oversized rules file (> 64 KiB) must be rejected with bounded read.
+	bigFile := filepath.Join(t.TempDir(), "big.sb")
+	if err := os.WriteFile(bigFile, bytes.Repeat([]byte("a"), 70000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"validate", "--uid", uidStr, "--rules", bigFile}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "exceeds") {
+		t.Fatalf("expected oversized rules refusal, got code=%d stderr=%s", code, stderr.String())
+	}
 }
 
 func TestUIDBounds(t *testing.T) {
 	t.Setenv("SUDO_UID", "501")
-	rulesFile := filepath.Join(t.TempDir(), "seat.pf")
-	if err := os.WriteFile(rulesFile, []byte("block out quick all user 4294967295\n"), 0600); err != nil {
+	plan, err := seatfirewall.NewMacOSSeatbeltBackend().Plan(seatfirewall.Policy{
+		SeatName:       "boundtest",
+		SeatUID:        4294967295,
+		OperatorUID:    501,
+		UnixSocketOnly: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rulesFile := filepath.Join(t.TempDir(), "seat.sb")
+	if err := os.WriteFile(rulesFile, []byte(plan.Rules), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range []string{"plan", "validate"} {
@@ -69,7 +148,7 @@ func TestUIDBounds(t *testing.T) {
 				if command == "plan" {
 					args = append(args, "--seat", "boundtest", "--unix-only", "--json")
 				} else {
-					args = append(args, "--rules", rulesFile)
+					args = append(args, "--unix-only", "--rules", rulesFile)
 				}
 				var stdout, stderr bytes.Buffer
 				code := run(args, &stdout, &stderr)

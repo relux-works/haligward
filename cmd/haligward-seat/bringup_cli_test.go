@@ -44,7 +44,7 @@ func TestBringupCLIFlags(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	up := seatprobe.SeatUpOptions{
 		Seat: "demo", Verify: true, DryRun: true, Timeout: 30 * time.Second, Progress: &stderr,
-		RegistryDir: seatprobe.DefaultRegistryDir, PFTokenDir: seatprobe.DefaultPFTokenDir, SharedBinDir: "",
+		RegistryDir: seatprobe.DefaultRegistryDir, SandboxDir: seatprobe.DefaultSandboxDir, PFTokenDir: seatprobe.DefaultPFTokenDir, SharedBinDir: "",
 	}
 	upNoVerify := up
 	upNoVerify.Verify = false
@@ -52,15 +52,15 @@ func TestBringupCLIFlags(t *testing.T) {
 	upAll.Seat, upAll.All, upAll.DryRun = "", true, false
 	upExplicit := up
 	upExplicit.Timeout, upExplicit.Progress = 5*time.Second, nil
-	upExplicit.RegistryDir, upExplicit.PFTokenDir, upExplicit.SharedBinDir = "/registry", "/tokens", "/shared-bin"
+	upExplicit.RegistryDir, upExplicit.SandboxDir, upExplicit.PFTokenDir, upExplicit.SharedBinDir = "/registry", "/sandbox", "/tokens", "/shared-bin"
 	down := seatprobe.SeatDownOptions{
 		All: true, DryRun: true, Timeout: 30 * time.Second, Progress: &stderr,
-		RegistryDir: seatprobe.DefaultRegistryDir, PFTokenDir: seatprobe.DefaultPFTokenDir, SharedBinDir: "",
+		RegistryDir: seatprobe.DefaultRegistryDir, SandboxDir: seatprobe.DefaultSandboxDir, PFTokenDir: seatprobe.DefaultPFTokenDir, SharedBinDir: "",
 	}
 	downConfig := down
 	downConfig.All, downConfig.ConfigPath, downConfig.Progress = false, "seat.json", nil
 	status := seatprobe.SeatStatusOptions{
-		Seat: "demo", Timeout: 15 * time.Second, RegistryDir: seatprobe.DefaultRegistryDir, SharedBinDir: "",
+		Seat: "demo", Timeout: 15 * time.Second, RegistryDir: seatprobe.DefaultRegistryDir, SandboxDir: seatprobe.DefaultSandboxDir, SharedBinDir: "",
 	}
 	statusTerminated := status
 	statusTerminated.Seat = "--demo"
@@ -93,7 +93,7 @@ func TestBringupCLIFlags(t *testing.T) {
 		{"up flags before and after seat", []string{"up", "--dry-run", "demo", "--verify=false"}, upNoVerify, false, 0},
 		{"up flags before seat", []string{"up", "--dry-run", "--json", "demo"}, up, true, 0},
 		{"up all", []string{"up", "--all", "--json"}, upAll, true, 0},
-		{"up explicit options", []string{"up", "-seat", "demo", "--registry-dir", "/registry", "--pf-token-dir=/tokens", "--shared-bin-dir", "/shared-bin", "--timeout", "5s", "--dry-run", "--quiet"}, upExplicit, false, 0},
+		{"up explicit options", []string{"up", "-seat", "demo", "--registry-dir", "/registry", "--sandbox-dir", "/sandbox", "--pf-token-dir=/tokens", "--shared-bin-dir", "/shared-bin", "--timeout", "5s", "--dry-run", "--quiet"}, upExplicit, false, 0},
 		{"down all", []string{"down", "--all", "--dry-run"}, down, false, 0},
 		{"down config", []string{"down", "--config", "seat.json", "--dry-run", "--quiet", "--json"}, downConfig, true, 0},
 		{"status positional", []string{"status", "demo", "--json"}, status, true, 0},

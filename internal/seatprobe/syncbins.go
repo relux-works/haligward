@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	SharedBinDir       = "/opt/haligward/bin"
-	zshenvBeginMarker  = "# >>> haligward-seat PATH >>>"
-	zshenvEndMarker    = "# <<< haligward-seat PATH <<<"
-	managedZshenvLine  = `export PATH="/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"`
+	SharedBinDir      = "/opt/haligward/bin"
+	zshenvBeginMarker = "# >>> haligward-seat PATH >>>"
+	zshenvEndMarker   = "# <<< haligward-seat PATH <<<"
+	managedZshenvLine = `export PATH="/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"`
 )
 
 var corePlatformBinaries = []string{"haligward", "haligward-pantheon", "haligward-sanctuary", "git-cow"}

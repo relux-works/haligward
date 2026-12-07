@@ -1,5 +1,6 @@
 // Command haligward-firewall compiles and mechanically validates dry-run
-// per-seat egress firewall plans. It performs ZERO live firewall/PF mutations.
+// per-seat macOS Seatbelt (SBPL) egress-isolation profiles. It performs ZERO
+// live kernel/PF mutations and NEVER emits PF user/group rules.
 package main
 
 import (
@@ -10,9 +11,18 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/relux-works/haligward/internal/seatfirewall"
 )
+
+type stringSliceFlag []string
+
+func (s *stringSliceFlag) String() string { return strings.Join(*s, ",") }
+func (s *stringSliceFlag) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -39,9 +49,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func printUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage (DRY-RUN ONLY — performs ZERO live PF mutations):
-  haligward-firewall plan     --seat <name> --uid <uid> [--proxy-port <port> | --unix-only] [--ipv6] [--json]
-  haligward-firewall validate --uid <uid> --rules <path>
+	fmt.Fprint(w, `Usage (DRY-RUN ONLY — macOS Seatbelt SBPL; ZERO PF user/group rules):
+  haligward-firewall plan     --seat <name> --uid <uid> [--proxy-port <port> | --unix-only] [--family ipv4|ipv6|both | --ipv6] [--unix-dir <path>]... [--json]
+  haligward-firewall validate --uid <uid> --rules <path> [--proxy-port <port> | --unix-only] [--family ipv4|ipv6|both | --ipv6]
 `)
 }
 
@@ -51,8 +61,11 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 	seat := fs.String("seat", "", "seat name")
 	uid := fs.Uint64("uid", 0, "seat OS UID (>= 500, never root or operator)")
 	proxyPort := fs.Uint("proxy-port", 0, "loopback TCP port of haligward-proxy")
-	unixOnly := fs.Bool("unix-only", false, "deny all TCP/UDP including loopback TCP (ICMP requires OS privilege controls)")
-	allowIPv6 := fs.Bool("ipv6", false, "also allow [::1]:proxy-port loopback TCP")
+	unixOnly := fs.Bool("unix-only", false, "deny all TCP/UDP including loopback TCP")
+	allowIPv6 := fs.Bool("ipv6", false, "also allow [::1]:proxy-port loopback TCP (shorthand for --family both)")
+	family := fs.String("family", "", "exact loopback IP family: ipv4, ipv6, or both")
+	var unixDirs stringSliceFlag
+	fs.Var(&unixDirs, "unix-dir", "allowlisted canonical AF_UNIX socket directory (repeatable)")
 	asJSON := fs.Bool("json", false, "output JSON plan")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -65,6 +78,10 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "haligward-firewall: --proxy-port must be <= 65535")
 		return 2
 	}
+	if *unixOnly && (*family != "" || *allowIPv6) {
+		fmt.Fprintln(stderr, "haligward-firewall: --family/--ipv6 cannot be combined with --unix-only")
+		return 2
+	}
 
 	var sudoUID uint32
 	if raw := os.Getenv("SUDO_UID"); raw != "" {
@@ -72,15 +89,17 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 			sudoUID = uint32(parsed)
 		}
 	}
-	fw := seatfirewall.NewMacOSPFBackend()
+	fw := seatfirewall.NewMacOSSeatbeltBackend()
 	plan, err := fw.Plan(seatfirewall.Policy{
-		SeatName:          *seat,
-		SeatUID:           uint32(*uid),
-		OperatorUID:       uint32(os.Getuid()),
-		SudoUID:           sudoUID,
-		ProxyPort:         uint16(*proxyPort),
-		UnixSocketOnly:    *unixOnly,
-		AllowLoopbackIPv6: *allowIPv6,
+		SeatName:            *seat,
+		SeatUID:             uint32(*uid),
+		OperatorUID:         uint32(os.Getuid()),
+		SudoUID:             sudoUID,
+		ProxyPort:           uint16(*proxyPort),
+		UnixSocketOnly:      *unixOnly,
+		AllowLoopbackIPv6:   *allowIPv6,
+		ProxyLoopbackFamily: *family,
+		UnixSocketDirs:      unixDirs,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "haligward-firewall: %v\n", err)
@@ -93,8 +112,8 @@ func cmdPlan(args []string, stdout, stderr io.Writer) int {
 		_ = enc.Encode(plan)
 		return 0
 	}
-	fmt.Fprintf(stdout, "Backend:  %s (DRY-RUN ONLY — ZERO LIVE PF MUTATIONS)\n", plan.Backend)
-	fmt.Fprintf(stdout, "Anchor:   %s\n", plan.Anchor)
+	fmt.Fprintf(stdout, "Backend:  %s (DRY-RUN ONLY — ZERO PF USER/GROUP RULES)\n", plan.Backend)
+	fmt.Fprintf(stdout, "Profile:  %s\n", plan.Anchor)
 	fmt.Fprintf(stdout, "Teardown: %s\n", plan.TeardownCommand)
 	fmt.Fprintf(stdout, "Inspect:  %s\n\n", plan.InspectCommand)
 	fmt.Fprint(stdout, plan.Rules)
@@ -105,7 +124,11 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	uid := fs.Uint64("uid", 0, "expected seat OS UID")
-	rulesPath := fs.String("rules", "", "path to PF rules file to validate")
+	rulesPath := fs.String("rules", "", "path to SBPL profile file to validate")
+	proxyPort := fs.Uint("proxy-port", 0, "optional expected loopback proxy port")
+	unixOnly := fs.Bool("unix-only", false, "forbid all TCP allow rules")
+	allowIPv6 := fs.Bool("ipv6", false, "allow [::1]:proxy-port TCP rule (shorthand for --family both)")
+	family := fs.String("family", "", "exact loopback IP family: ipv4, ipv6, or both")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -113,20 +136,60 @@ func cmdValidate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "haligward-firewall: --uid must be <= 4294967295")
 		return 2
 	}
+	if *proxyPort > 65535 {
+		fmt.Fprintln(stderr, "haligward-firewall: --proxy-port must be <= 65535")
+		return 2
+	}
+	if *unixOnly && (*family != "" || *allowIPv6) {
+		fmt.Fprintln(stderr, "haligward-firewall: --family/--ipv6 cannot be combined with --unix-only")
+		return 2
+	}
+	if *unixOnly && *proxyPort > 0 {
+		fmt.Fprintln(stderr, "haligward-firewall: --unix-only cannot be combined with --proxy-port")
+		return 2
+	}
+	if (*family != "" || *allowIPv6) && *proxyPort == 0 {
+		fmt.Fprintln(stderr, "haligward-firewall: --family/--ipv6 requires --proxy-port")
+		return 2
+	}
 	if *rulesPath == "" {
 		fmt.Fprintln(stderr, "haligward-firewall: --rules is required")
 		return 2
 	}
-	raw, err := os.ReadFile(*rulesPath)
+	const maxRulesBytes = 65536
+	f, err := os.Open(*rulesPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "haligward-firewall: read rules: %v\n", err)
 		return 1
 	}
-	fw := seatfirewall.NewMacOSPFBackend()
-	if err := fw.ValidateRules(uint32(*uid), string(raw)); err != nil {
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxRulesBytes+1))
+	if err != nil {
+		fmt.Fprintf(stderr, "haligward-firewall: read rules: %v\n", err)
+		return 1
+	}
+	if len(raw) > maxRulesBytes {
+		fmt.Fprintf(stderr, "haligward-firewall: INVALID: rules file exceeds %d byte limit\n", maxRulesBytes)
+		return 1
+	}
+	fw := seatfirewall.NewMacOSSeatbeltBackend()
+	if *unixOnly || *proxyPort > 0 {
+		fam, ferr := seatfirewall.ResolveProxyLoopbackFamily(seatfirewall.Policy{
+			AllowLoopbackIPv6:   *allowIPv6,
+			ProxyLoopbackFamily: *family,
+		})
+		if ferr != nil {
+			fmt.Fprintf(stderr, "haligward-firewall: %v\n", ferr)
+			return 2
+		}
+		err = fw.ValidateProfileFamily(uint32(*uid), uint16(*proxyPort), fam, string(raw))
+	} else {
+		err = fw.ValidateRules(uint32(*uid), string(raw))
+	}
+	if err != nil {
 		fmt.Fprintf(stderr, "haligward-firewall: INVALID: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "OK: all PF rules mechanically scoped to user %d\n", *uid)
+	fmt.Fprintf(stdout, "OK: Seatbelt SBPL egress profile mechanically validated for uid %d (zero PF user/group rules)\n", *uid)
 	return 0
 }

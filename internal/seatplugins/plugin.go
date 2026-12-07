@@ -15,10 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/relux-works/haligward/internal/seatfirewall"
 	"github.com/relux-works/haligward/internal/seatprobe"
 )
 
@@ -48,6 +52,9 @@ type Runtime struct {
 	ReadFile        func(string) ([]byte, error)
 	WriteFile       func(path string, data []byte, perm os.FileMode) error
 	TempPubFile     func(pubKey []byte) (path string, cleanup func(), err error)
+	SandboxDir      string
+	RegistryDir     string
+	ResolveSandbox  func(seat string, seatUID uint32, sandboxDir, registryDir string) (string, []string, error)
 }
 
 func (r Runtime) normalized() Runtime {
@@ -120,12 +127,60 @@ func (r Runtime) RunAsOperator(ctx context.Context, binary string, args ...strin
 }
 
 // RunAsSeat executes binary+args strictly under the unprivileged seat user
-// with env -i isolated HOME/PATH.
+// with env -i isolated HOME/PATH and mandatory macOS Seatbelt confinement.
 func (r Runtime) RunAsSeat(ctx context.Context, cfg seatprobe.SeatConfig, extraEnv []string, binary string, args ...string) (seatprobe.ExecSpec, seatprobe.ExecResult, error) {
 	rt := r.normalized()
-	spec, err := seatprobe.BuildUserExecSpec(seatprobe.ExecModeSudo, cfg.User, "", cfg.Home, extraEnv, binary, args, rt.InteractiveSudo)
+	execBin, execArgs := binary, args
+	mergedEnv := append([]string(nil), extraEnv...)
+	var admission *seatprobe.SeatSandboxAdmission
+	if runtime.GOOS == "darwin" {
+		seatName, _, _ := seatprobe.NormalizeSeatIdentity(cfg.Seat, cfg.User, cfg.Home, "")
+		var seatUID uint32
+		if u, uerr := user.Lookup(cfg.User); uerr == nil {
+			if parsed, perr := strconv.ParseUint(u.Uid, 10, 32); perr == nil {
+				seatUID = uint32(parsed)
+			}
+		}
+		var (
+			profilePath string
+			proxyEnv    []string
+			serr        error
+		)
+		if rt.ResolveSandbox != nil {
+			profilePath, proxyEnv, serr = rt.ResolveSandbox(seatName, seatUID, rt.SandboxDir, rt.RegistryDir)
+		} else {
+			if seatUID < seatprobe.MinSeatUID {
+				return seatprobe.ExecSpec{}, seatprobe.ExecResult{}, fmt.Errorf("seatplugins: unable to resolve valid seat UID for %q", cfg.User)
+			}
+			adm, aerr := seatprobe.AcquireSeatSandboxLaunch(seatName, seatUID, rt.SandboxDir, rt.RegistryDir)
+			if aerr != nil {
+				serr = aerr
+			} else if adm != nil {
+				admission = adm
+				defer admission.Close()
+				profilePath, proxyEnv = adm.ProfilePath, adm.ProxyEnv
+			}
+		}
+		if serr != nil {
+			return seatprobe.ExecSpec{}, seatprobe.ExecResult{}, serr
+		}
+		if profilePath != "" {
+			wrapped := make([]string, 0, len(execArgs)+3)
+			wrapped = append(wrapped, "-f", profilePath, execBin)
+			wrapped = append(wrapped, execArgs...)
+			execBin = seatfirewall.SandboxExecBinary
+			execArgs = wrapped
+		}
+		mergedEnv = append(mergedEnv, proxyEnv...)
+	}
+	spec, err := seatprobe.BuildUserExecSpec(seatprobe.ExecModeSudo, cfg.User, "", cfg.Home, mergedEnv, execBin, execArgs, rt.InteractiveSudo)
 	if err != nil {
 		return seatprobe.ExecSpec{}, seatprobe.ExecResult{}, err
+	}
+	if admission != nil {
+		spec.OnStart = func(pid int) (func(), error) {
+			return admission.RegisterPID(ctx, pid)
+		}
 	}
 	cctx, cancel := context.WithTimeout(ctx, rt.Timeout)
 	res := rt.Runner.Run(cctx, spec)

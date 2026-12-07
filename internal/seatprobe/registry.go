@@ -386,22 +386,28 @@ func resolveTargetManifests(seat string, all bool, config, registry, bin string,
 	return out, nil
 }
 
+var errPostRenameSync = errors.New("post-rename directory sync failed")
+
 // Publish fully synced data using a same-directory rename, or link for atomic
 // no-replace semantics. All operations stay bound to the verified directory.
 func publishPrivate(dir *os.File, name string, data []byte, owner int, replace bool) error {
+	return publishFileMode(dir, name, data, owner, 0600, replace)
+}
+
+func publishFileMode(dir *os.File, name string, data []byte, owner int, mode os.FileMode, replace bool) error {
 	fd := int(dir.Fd())
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
 	tmp := ".pending-" + hex.EncodeToString(nonce[:])
-	n, err := unix.Openat(fd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	n, err := unix.Openat(fd, tmp, unix.O_CREAT|unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
 	if err != nil {
 		return err
 	}
 	defer unix.Unlinkat(fd, tmp, 0)
 	f := os.NewFile(uintptr(n), tmp)
-	err = f.Chmod(0600)
+	err = f.Chmod(mode.Perm())
 	if err == nil && owner >= 0 {
 		err = chownPrivateFile(f, owner)
 	}
@@ -433,7 +439,10 @@ func publishPrivate(dir *os.File, name string, data []byte, owner int, replace b
 	if err != nil {
 		return err
 	}
-	return dir.Sync()
+	if err := dir.Sync(); err != nil {
+		return fmt.Errorf("%w: %w", errPostRenameSync, err)
+	}
+	return nil
 }
 
 func saveRegisteredManifest(cfg SeatConfig, registry string, opts RegisterOptions, a manifestAccess) (string, error) {
@@ -651,10 +660,8 @@ func discoverManifest(seat, home string, opts RegisterOptions, a manifestAccess)
 		rt.Execution = seat + "-lead"
 	case slices.Contains(candidates, seat):
 		rt.Execution = seat
-	case len(candidates) == 1:
-		rt.Execution = candidates[0]
 	default:
-		return cfg, fmt.Errorf("expected an identifiable Sanctuary session in %s, found %v", sessions, candidates)
+		return cfg, fmt.Errorf("expected Sanctuary session %q or %q in %s, found %v (pass --execution explicitly for custom names)", seat+"-lead", seat, sessions, candidates)
 	}
 	rt.Socket = filepath.Join(runDir, rt.Execution, "host.sock")
 	session := filepath.Join(sessions, rt.Execution)
@@ -663,7 +670,12 @@ func discoverManifest(seat, home string, opts RegisterOptions, a manifestAccess)
 		return cfg, err
 	}
 	// A launch seat label can differ from its actual execution directory.
-	var launch struct{ Cwd, Mode, Harness, Model, Effort, Supervisor string }
+	// SECURITY: Never promote arbitrary socket_dir paths from seat-writable
+	// launch.json into trusted manifest runtime.unix_socket_dirs; approved
+	// AF_UNIX directories come strictly from operator-owned config.
+	var launch struct {
+		Cwd, Mode, Harness, Model, Effort, Supervisor string
+	}
 	if err = json.Unmarshal(raw, &launch); err != nil {
 		return cfg, err
 	}

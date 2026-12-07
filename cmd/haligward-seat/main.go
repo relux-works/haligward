@@ -23,9 +23,9 @@ const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins,
 Usage:
   haligward-seat init (--seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--shared-bin-dir /opt/haligward/bin] [--out seat.json] [--force]
   haligward-seat register (--discover [--seats-root /opt/haligward/seats] [--run-dir /opt/haligward/run] | --seat <name> [--user <name>] [--home <path>] [--proxy-port <port>] ...) [--registry-dir /opt/haligward/etc/seats] [--force] [--dry-run] [--json]
-  haligward-seat up [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--verify=true] [--dry-run] [--quiet] [--json]
-  haligward-seat down [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--dry-run] [--quiet] [--json]
-  haligward-seat status [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--shared-bin-dir /opt/haligward/bin] [--json]
+  haligward-seat up [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--sandbox-dir /opt/haligward/etc/sandbox] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--verify=true] [--dry-run] [--quiet] [--json]
+  haligward-seat down [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--sandbox-dir /opt/haligward/etc/sandbox] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--dry-run] [--quiet] [--json]
+  haligward-seat status [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--sandbox-dir /opt/haligward/etc/sandbox] [--shared-bin-dir /opt/haligward/bin] [--json]
   haligward-seat create (--config seat.json | --seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
   haligward-seat zero-secret (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--proxy-url <url>] [--ca-bundle <path>] [--sign-sock <path>] [--signing-pub-key <line> | --signing-pub-key-file <path>] [--git-hosts github.com] [--apply] [--json]
   haligward-seat verify (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
@@ -308,7 +308,7 @@ type verifyCLIReport struct {
 func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, seatsRoot, group, fullName, sharedBinDir string
+	var configPath, seat, user, home, seatsRoot, group, fullName, sharedBinDir, sandboxDir, registryDir string
 	var hidden, apply, skipSync, skipPlugins, skipIso, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
@@ -319,6 +319,8 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
 	fs.StringVar(&fullName, "full-name", "", "account display name")
 	fs.StringVar(&sharedBinDir, "shared-bin-dir", seatprobe.SharedBinDir, "shared read-only binary staging directory")
+	fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+	fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 	fs.BoolVar(&hidden, "hidden", true, "hide account from macOS login window")
 	fs.BoolVar(&apply, "apply", false, "apply OS changes (dry-run by default; requires sudo/root)")
 	fs.BoolVar(&skipSync, "skip-sync-bins", false, "skip shared binary staging into /opt/haligward/bin")
@@ -364,7 +366,11 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if !skipPlugins && rep.OK {
-		plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{Timeout: timeout})
+		plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{
+			Timeout:     timeout,
+			SandboxDir:  sandboxDir,
+			RegistryDir: registryDir,
+		})
 		plugReps, perr := seatplugins.ProvisionAll(ctx, cfg, apply, plugins)
 		outRep.Plugins = plugReps
 		if perr != nil {
@@ -391,7 +397,7 @@ func runProvision(args []string, stdout, stderr io.Writer) int {
 func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, operatorHome string
+	var configPath, seat, user, home, operatorHome, sandboxDir, registryDir string
 	var interactiveSudo, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
@@ -399,6 +405,8 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&operatorHome, "operator-home", "", "operator home directory to verify EACCES against")
+	fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+	fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then run checks with sudo -n")
 	fs.BoolVar(&quiet, "quiet", false, "suppress real-time progress logging on stderr")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON report")
@@ -439,6 +447,8 @@ func runVerify(args []string, stdout, stderr io.Writer) int {
 	plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{
 		Timeout:         timeout,
 		InteractiveSudo: interactiveSudo,
+		SandboxDir:      sandboxDir,
+		RegistryDir:     registryDir,
 	})
 	plugReps, plugsOK := seatplugins.VerifyAll(ctx, cfg, plugins)
 	outRep := verifyCLIReport{
@@ -600,7 +610,7 @@ func runSanctuary(args []string, stdout, stderr io.Writer) int {
 	action := args[0]
 	fs := flag.NewFlagSet("sanctuary "+action, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, execution, harness, cmdStr, socket, socketGroup, socketMode, supervisor, supervisorSocket string
+	var configPath, seat, user, home, execution, harness, cmdStr, socket, socketGroup, socketMode, supervisor, supervisorSocket, sandboxDir, registryDir string
 	var fresh, interactiveSudo, dryRun, quiet, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
@@ -617,6 +627,8 @@ func runSanctuary(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&socketMode, "socket-mode", "0660", "Unix socket mode: 0660 (shared IPC group) or 0600")
 		fs.StringVar(&supervisor, "supervisor", "", "optional supervisor execution ID for auto WakeHook")
 		fs.StringVar(&supervisorSocket, "supervisor-socket", "", "optional supervisor host.sock path for cross-UID auto WakeHook")
+		fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+		fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 		fs.BoolVar(&fresh, "fresh", false, "clear stale session state/socket before starting")
 		fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then launch with sudo -n")
 		fs.BoolVar(&dryRun, "dry-run", false, "print planned zero-root per-seat Sanctuary launch without executing")
@@ -664,6 +676,8 @@ func runSanctuary(args []string, stdout, stderr io.Writer) int {
 			Supervisor:       supervisor,
 			SupervisorSocket: supervisorSocket,
 			Fresh:            fresh,
+			SandboxDir:       sandboxDir,
+			RegistryDir:      registryDir,
 			InteractiveSudo:  interactiveSudo,
 			DryRun:           dryRun,
 			Timeout:          timeout,
@@ -712,7 +726,7 @@ func runSanctuary(args []string, stdout, stderr io.Writer) int {
 func runDestroy(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("delete", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, group string
+	var configPath, seat, user, home, group, sandboxDir, registryDir string
 	var apply, removeGroup, skipPlugins, jsonOut bool
 	var timeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
@@ -720,6 +734,8 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&user, "user", "", "unprivileged seat username")
 	fs.StringVar(&home, "home", "", "seat home directory")
 	fs.StringVar(&group, "group", seatprobe.DefaultIPCGroup, "shared IPC group")
+	fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+	fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 	fs.BoolVar(&apply, "apply", false, "apply deletion (dry-run by default; requires sudo/root and valid seat marker)")
 	fs.BoolVar(&removeGroup, "remove-group", false, "also delete the shared IPC group")
 	fs.BoolVar(&skipPlugins, "skip-plugins", false, "skip revoking registered SeatPlugin Deploy Keys before deletion")
@@ -738,7 +754,11 @@ func runDestroy(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	ctx := context.Background()
-	plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{Timeout: timeout})
+	plugins := seatplugins.DefaultRegistry(seatplugins.Runtime{
+		Timeout:     timeout,
+		SandboxDir:  sandboxDir,
+		RegistryDir: registryDir,
+	})
 
 	// Safety ordering: on --apply, verify marker + root BEFORE revoking any
 	// remote plugin keys so refused deletes on non-seat accounts are 100% no-ops.
@@ -915,7 +935,7 @@ func runCheckIsolation(args []string, stdout, stderr io.Writer) int {
 func runLogin(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, harness, execMode string
+	var configPath, seat, user, home, harness, execMode, sandboxDir, registryDir string
 	var interactiveSudo, dryRun, jsonOut bool
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
 	fs.StringVar(&seat, "seat", "", "logical seat name")
@@ -923,6 +943,8 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&home, "home", "", "expected seat home directory")
 	fs.StringVar(&harness, "harness", "", "registered harness name to authenticate (required)")
 	fs.StringVar(&execMode, "exec-mode", seatprobe.ExecModeSudo, "execution wrapper: sudo or asuser")
+	fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+	fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 	fs.BoolVar(&interactiveSudo, "interactive-sudo", true, "allow interactive sudo password prompts (set false for sudo -n)")
 	fs.BoolVar(&dryRun, "dry-run", false, "print planned interactive login command without executing")
 	fs.BoolVar(&jsonOut, "json", false, "emit structured JSON plan (with --dry-run)")
@@ -939,9 +961,12 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	plan, code, err := seatprobe.RunLogin(context.Background(), seatprobe.LoginOptions{
+		Seat:            cfg.Seat,
 		User:            cfg.User,
 		ConfigPath:      configPath,
 		SeatHome:        cfg.Home,
+		SandboxDir:      sandboxDir,
+		RegistryDir:     registryDir,
 		Harness:         harness,
 		ExecMode:        execMode,
 		InteractiveSudo: interactiveSudo,
@@ -972,7 +997,7 @@ func runLogin(args []string, stdout, stderr io.Writer) int {
 func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var configPath, seat, user, home, harnessesCSV, outDir, execMode string
+	var configPath, seat, user, home, harnessesCSV, outDir, execMode, sandboxDir, registryDir string
 	var interactiveSudo, dryRun, skipCall, forceUnauth, quiet, jsonOut bool
 	var timeout, callTimeout time.Duration
 	fs.StringVar(&configPath, "config", "", "path to seat.json config")
@@ -982,6 +1007,8 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&harnessesCSV, "harnesses", "", "comma-separated harness list (defaults to config or registered Step-0 matrix)")
 	fs.StringVar(&outDir, "out", "", "artifact output directory (defaults to /tmp/haligward-seat-probe-<timestamp>)")
 	fs.StringVar(&execMode, "exec-mode", seatprobe.ExecModeSudo, "execution wrapper: sudo or asuser")
+	fs.StringVar(&sandboxDir, "sandbox-dir", "", "Seatbelt profile directory (defaults to /opt/haligward/etc/sandbox)")
+	fs.StringVar(&registryDir, "registry-dir", "", "seat registry directory (defaults to /opt/haligward/etc/seats)")
 	fs.BoolVar(&interactiveSudo, "interactive-sudo", false, "pre-warm sudo -v interactively once, then run sub-probes with sudo -n")
 	fs.BoolVar(&skipCall, "skip-call", false, "skip minimal headless call probe after auth/status probe")
 	fs.BoolVar(&forceUnauth, "force-unauth-probe", false, "run auth/call probes even for browser-popup harnesses without local OAuth files")
@@ -1007,9 +1034,12 @@ func runProbe(args []string, stdout, stderr io.Writer) int {
 		progress = stderr
 	}
 	rep, err := seatprobe.RunProbe(context.Background(), seatprobe.ProbeOptions{
+		Seat:             cfg.Seat,
 		User:             cfg.User,
 		ConfigPath:       configPath,
 		SeatHome:         cfg.Home,
+		SandboxDir:       sandboxDir,
+		RegistryDir:      registryDir,
 		Harnesses:        cfg.Harnesses,
 		OutDir:           outDir,
 		ExecMode:         execMode,

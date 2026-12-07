@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/relux-works/haligward/internal/harnessregistry"
+	"github.com/relux-works/haligward/internal/seatfirewall"
 )
 
 const (
@@ -22,7 +23,10 @@ const (
 	SeatMarkerFilename      = ".haligward-seat.json"
 	DefaultSeatsRoot        = "/opt/haligward/seats"
 	DefaultRunDir           = "/opt/haligward/run"
+	DefaultVoxloomDir       = "/opt/haligward/voxloom"
 	DefaultRegistryDir      = "/opt/haligward/etc/seats"
+	DefaultSandboxDir       = seatfirewall.DefaultSandboxProfileDir
+	DefaultLockDir          = "/opt/haligward/etc/.sandbox-locks"
 	DefaultPFTokenDir       = "/var/db/haligward-seat-pf"
 	DefaultUserPrefix       = "hw-"
 	MinSeatUID              = 500
@@ -128,24 +132,25 @@ type SeatZeroSecretConfig struct {
 // `haligward-seat up`, `down`, and `status`. All fields are strictly
 // non-secret identifiers, endpoints, and absolute paths.
 type SeatRuntimeConfig struct {
-	Execution      string `json:"execution,omitempty"`
-	Workspace      string `json:"workspace,omitempty"`
-	ProxyPort      uint16 `json:"proxy_port,omitempty"`
-	ProxyReadyFile string `json:"proxy_ready_file,omitempty"`
-	Socket         string `json:"socket,omitempty"`
-	SocketGroup    string `json:"socket_group,omitempty"`
-	SocketMode     string `json:"socket_mode,omitempty"`
-	SharedBinDir   string `json:"shared_bin_dir,omitempty"`
-	SanctuaryHome  string `json:"sanctuary_home,omitempty"`
-	PlanFile       string `json:"plan_file,omitempty"`
-	Adapter        string `json:"adapter,omitempty"`
-	Mode           string `json:"mode,omitempty"`
-	Vendor         string `json:"vendor,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Reasoning      string `json:"reasoning,omitempty"`
-	Supervisor     string `json:"supervisor,omitempty"`
-	AxiloomHome    string `json:"axiloom_home,omitempty"`
-	AxiloomHost    string `json:"axiloom_host,omitempty"`
+	Execution      string   `json:"execution,omitempty"`
+	Workspace      string   `json:"workspace,omitempty"`
+	ProxyPort      uint16   `json:"proxy_port,omitempty"`
+	ProxyReadyFile string   `json:"proxy_ready_file,omitempty"`
+	Socket         string   `json:"socket,omitempty"`
+	SocketGroup    string   `json:"socket_group,omitempty"`
+	SocketMode     string   `json:"socket_mode,omitempty"`
+	SharedBinDir   string   `json:"shared_bin_dir,omitempty"`
+	SanctuaryHome  string   `json:"sanctuary_home,omitempty"`
+	PlanFile       string   `json:"plan_file,omitempty"`
+	Adapter        string   `json:"adapter,omitempty"`
+	Mode           string   `json:"mode,omitempty"`
+	Vendor         string   `json:"vendor,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	Reasoning      string   `json:"reasoning,omitempty"`
+	Supervisor     string   `json:"supervisor,omitempty"`
+	AxiloomHome    string   `json:"axiloom_home,omitempty"`
+	AxiloomHost    string   `json:"axiloom_host,omitempty"`
+	UnixSocketDirs []string `json:"unix_socket_dirs,omitempty"`
 }
 
 // SeatConfig is the declarative seat definition stored in seat.json and
@@ -519,6 +524,11 @@ func validateSeatRuntimeConfig(seat, seatHome, seatGroup string, rt SeatRuntimeC
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 				return fmt.Errorf("seatprobe: runtime.%s %q must be inside seat home %q", sub.field, sub.val, cleanHome)
 			}
+		}
+	}
+	for _, dir := range rt.UnixSocketDirs {
+		if _, err := seatfirewall.ValidateUnixSocketDir(dir); err != nil {
+			return fmt.Errorf("seatprobe: runtime.unix_socket_dirs: %w", err)
 		}
 	}
 	_ = seat

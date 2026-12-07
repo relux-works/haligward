@@ -1,0 +1,816 @@
+package seatfirewall
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	// DefaultSandboxProfileDir is the root-owned directory holding compiled
+	// macOS Seatbelt SBPL profiles for OS-isolated seats.
+	DefaultSandboxProfileDir = "/opt/haligward/etc/sandbox"
+
+	// SandboxExecBinary is the SIP-protected macOS Seatbelt launcher.
+	SandboxExecBinary = "/usr/bin/sandbox-exec"
+
+	// MacOSSeatbeltBackendName identifies the XNU MACF Seatbelt backend.
+	MacOSSeatbeltBackendName = "macos-seatbelt-sbpl"
+)
+
+// ErrPFUserRulesDeadlock is returned whenever macOS PF `user`/`group` egress
+// rules are requested or validated for loading. On macOS XNU (including
+// xnu-12377 / macOS 26.5.1), any PF rule containing `user` or `group` forces
+// pf_test() -> pf_socket_lookup() -> in_pcblookup_hash() -> IORWLockRead(tcbinfo.ipi_lock)
+// under pf_lock, triggering a permanent AB-BA kernel deadlock against tcp_input
+// during loopback simultaneous close.
+var ErrPFUserRulesDeadlock = errors.New("seatfirewall: hard refusal: macOS PF user/group rules trigger XNU tcbinfo.ipi_lock AB-BA kernel deadlock; use MacOSSeatbeltBackend (macos-seatbelt-sbpl)")
+
+var forbiddenUnixSocketRoots = map[string]bool{
+	"/":                      true,
+	"/tmp":                   true,
+	"/private":               true,
+	"/private/tmp":           true,
+	"/var":                   true,
+	"/private/var":           true,
+	"/var/run":               true,
+	"/private/var/run":       true,
+	"/var/tmp":               true,
+	"/private/var/tmp":       true,
+	"/var/folders":           true,
+	"/private/var/folders":   true,
+	"/var/db":                true,
+	"/private/var/db":        true,
+	"/etc":                   true,
+	"/private/etc":           true,
+	"/opt":                   true,
+	"/opt/haligward":         true,
+	"/opt/haligward/run":     true,
+	"/opt/haligward/seats":   true,
+	"/opt/haligward/voxloom": true,
+	"/opt/haligward/bin":     true,
+	"/opt/haligward/etc":     true,
+	"/users":                 true,
+	"/users/shared":          true,
+	"/system":                true,
+	"/system/volumes":        true,
+	"/system/volumes/data":   true,
+	"/library":               true,
+	"/applications":          true,
+	"/volumes":               true,
+	"/dev":                   true,
+	"/bin":                   true,
+	"/sbin":                  true,
+	"/usr":                   true,
+}
+
+var forbiddenUnixSocketSubtrees = []string{
+	"/var/run",
+	"/private/var/run",
+	"/var/tmp",
+	"/private/var/tmp",
+	"/var/folders",
+	"/private/var/folders",
+	"/var/db",
+	"/private/var/db",
+	"/system/volumes/data",
+	"/dev",
+}
+
+// allowedMachServices is the closed minimal read-only Mach service allowlist
+// required by macOS libc/dyld/user lookups and Go crypto/x509 SecTrust
+// evaluation under default-deny (deny mach-lookup).
+var allowedMachServices = []string{
+	"com.apple.system.logger",
+	"com.apple.system.notification_center",
+	"com.apple.system.opendirectoryd.libinfo",
+	"com.apple.system.opendirectoryd.membership",
+	"com.apple.bsd.dirhelper",
+	"com.apple.trustd",
+	"com.apple.trustd.agent",
+}
+
+var allowedMachServiceSet = func() map[string]bool {
+	m := make(map[string]bool, len(allowedMachServices))
+	for _, svc := range allowedMachServices {
+		m[svc] = true
+	}
+	return m
+}()
+
+// MacOSSeatbeltBackend compiles and mechanically validates per-seat macOS
+// Seatbelt (SBPL) egress-isolation profiles enforced in-kernel at XNU MACF
+// socket_check_connect/socket_check_bind — with ZERO PF user/group rules.
+type MacOSSeatbeltBackend struct{}
+
+// NewMacOSSeatbeltBackend returns the authoritative macOS Seatbelt backend.
+func NewMacOSSeatbeltBackend() *MacOSSeatbeltBackend { return &MacOSSeatbeltBackend{} }
+
+// Name returns the backend identifier.
+func (*MacOSSeatbeltBackend) Name() string { return MacOSSeatbeltBackendName }
+
+// SandboxProfilePath returns the root-owned SBPL profile path for a seat.
+// dir, if specified, MUST be an absolute clean path so publication, validation,
+// and sandbox-exec launch always reference the identical canonical profile.
+func SandboxProfilePath(dir, seatName string) (string, error) {
+	if !validSeatNameRE.MatchString(seatName) {
+		return "", fmt.Errorf("seatfirewall: invalid seat name %q", seatName)
+	}
+	if dir == "" {
+		dir = DefaultSandboxProfileDir
+	} else {
+		if !filepath.IsAbs(dir) {
+			return "", fmt.Errorf("seatfirewall: sandbox_dir %q must be absolute", dir)
+		}
+		clean := filepath.Clean(dir)
+		if clean != dir {
+			return "", fmt.Errorf("seatfirewall: sandbox_dir %q must be clean canonical path", dir)
+		}
+		for i := 0; i < len(dir); i++ {
+			c := dir[i]
+			if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '(' || c == ')' || c == ';' {
+				return "", fmt.Errorf("seatfirewall: unsafe character in sandbox_dir %q", dir)
+			}
+		}
+		dir = clean
+	}
+	return filepath.Join(dir, seatName+".sb"), nil
+}
+
+// LegacyPFTeardownCommand returns the scoped command to purge any legacy PF
+// sub-anchor left over from pre-DIR-101 runs (never global pfctl -F all or -d).
+func LegacyPFTeardownCommand(seatName string) (string, error) {
+	anchor, err := SubAnchorForSeat(seatName)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("pfctl -a %q -F all", anchor), nil
+}
+
+// resolveExistingAncestors resolves symlinks along the deepest existing prefix
+// of clean, then reattaches any not-yet-created suffix components.
+func resolveExistingAncestors(clean string) string {
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	cur := clean
+	var tail []string
+	for cur != "/" && cur != "." {
+		parent := filepath.Dir(cur)
+		tail = append(tail, filepath.Base(cur))
+		if parent == cur {
+			break
+		}
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, filepath.Clean(resolved))
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
+	return clean
+}
+
+// verifyNoUnixDirSymlinks inspects every path component of clean with Lstat so
+// existing symlinks, dangling symlinks, and symlink loops are hard-refused
+// (allowing only macOS's root-level /tmp, /var, /etc -> /private/... aliases).
+func verifyNoUnixDirSymlinks(clean string) error {
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	cur := "/"
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("seatfirewall: inspecting component %q of unix_socket_dir %q: %w", cur, clean, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			low := strings.ToLower(part)
+			if runtime.GOOS == "darwin" && i == 0 && (low == "tmp" || low == "var" || low == "etc") {
+				continue
+			}
+			return fmt.Errorf("seatfirewall: refusing symlink component %q in unix_socket_dir %q", cur, clean)
+		}
+	}
+	return nil
+}
+
+// ValidateUnixSocketDir validates and canonicalizes a single AF_UNIX directory
+// allowlisted in Seatbelt SBPL. Broad/system roots and dangerous subtrees
+// (/var/run, /var/tmp, /var/folders, /var/db, /System/Volumes/Data, /dev) are
+// hard-refused CASE-INSENSITIVELY to defeat macOS APFS case folding.
+func ValidateUnixSocketDir(dir string) (string, error) {
+	if dir == "" {
+		return "", errors.New("seatfirewall: empty unix_socket_dir")
+	}
+	for i := 0; i < len(dir); i++ {
+		c := dir[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '(' || c == ')' || c == ';' {
+			return "", fmt.Errorf("seatfirewall: unsafe character in unix_socket_dir %q", dir)
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("seatfirewall: unix_socket_dir %q must be absolute", dir)
+	}
+	clean := filepath.Clean(dir)
+	if clean != dir {
+		return "", fmt.Errorf("seatfirewall: unix_socket_dir %q must be clean canonical path", dir)
+	}
+	if err := verifyNoUnixDirSymlinks(clean); err != nil {
+		return "", err
+	}
+	expected := clean
+	if runtime.GOOS == "darwin" {
+		parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+		if len(parts) > 0 {
+			firstLower := strings.ToLower(parts[0])
+			if firstLower == "tmp" || firstLower == "var" || firstLower == "etc" {
+				parts[0] = firstLower
+				expected = "/private/" + strings.Join(parts, "/")
+			} else if firstLower == "private" && parts[0] != "private" {
+				return "", fmt.Errorf("seatfirewall: non-canonical system prefix case in unix_socket_dir %q", clean)
+			}
+		}
+	}
+	resolved := resolveExistingAncestors(clean)
+	// Refuse any symlink redirection outside the standard Darwin /tmp|/var|/etc -> /private/... alias.
+	if resolved != clean && resolved != expected {
+		return "", fmt.Errorf("seatfirewall: refusing symlink redirection in unix_socket_dir %q -> %q", clean, resolved)
+	}
+	clean = expected
+	for i := 0; i < len(clean); i++ {
+		c := clean[i]
+		if c < 0x20 || c >= 0x7f || c == '"' || c == '\\' || c == '(' || c == ')' || c == ';' {
+			return "", fmt.Errorf("seatfirewall: unsafe character in resolved unix_socket_dir %q", clean)
+		}
+	}
+	lower := strings.ToLower(clean)
+	if forbiddenUnixSocketRoots[lower] {
+		return "", fmt.Errorf("seatfirewall: refusing overly broad unix_socket_dir %q", clean)
+	}
+	for _, sub := range forbiddenUnixSocketSubtrees {
+		if lower == sub || strings.HasPrefix(lower, sub+"/") {
+			return "", fmt.Errorf("seatfirewall: refusing forbidden system unix_socket_dir %q", clean)
+		}
+	}
+	return clean, nil
+}
+
+// ResolveProxyLoopbackFamily normalizes Policy.ProxyLoopbackFamily and
+// Policy.AllowLoopbackIPv6 into "ipv4", "ipv6", or "both".
+func ResolveProxyLoopbackFamily(p Policy) (string, error) {
+	fam := strings.ToLower(strings.TrimSpace(p.ProxyLoopbackFamily))
+	switch fam {
+	case "":
+		if p.AllowLoopbackIPv6 {
+			return "both", nil
+		}
+		return "ipv4", nil
+	case "ipv4", "ipv6", "both":
+		return fam, nil
+	default:
+		return "", fmt.Errorf("seatfirewall: invalid proxy loopback family %q (want ipv4, ipv6, or both)", p.ProxyLoopbackFamily)
+	}
+}
+
+// protectedSeatParentDirs are shared parent roots containing per-seat
+// subdirectories. SBPL denies file-write* and file-read-data across these
+// roots and re-enables ONLY the seat's own validated UnixSocketDirs beneath
+// them, closing cross-seat rename/hardlink/read attacks even under group IPC.
+var protectedSeatParentDirs = []string{
+	"/opt/haligward/run",
+	"/opt/haligward/voxloom",
+	"/opt/haligward/seats",
+}
+
+func isUnderProtectedSeatRoot(canon string) bool {
+	lower := strings.ToLower(canon)
+	for _, root := range protectedSeatParentDirs {
+		if strings.HasPrefix(lower, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Plan compiles a dry-run macOS Seatbelt SBPL egress-isolation profile and
+// mechanically validates it before returning. Performs ZERO live mutations
+// and emits ZERO PF user/group rules.
+func (b *MacOSSeatbeltBackend) Plan(p Policy) (Plan, error) {
+	if err := ValidatePolicy(p); err != nil {
+		return Plan{}, err
+	}
+	family, err := ResolveProxyLoopbackFamily(p)
+	if err != nil {
+		return Plan{}, err
+	}
+	profilePath, err := SandboxProfilePath(DefaultSandboxProfileDir, p.SeatName)
+	if err != nil {
+		return Plan{}, err
+	}
+	unixDirs := make([]string, 0, len(p.UnixSocketDirs))
+	seen := make(map[string]bool, len(p.UnixSocketDirs))
+	seatLow := strings.ToLower(p.SeatName)
+	execLow := strings.ToLower(strings.TrimSpace(p.Execution))
+	if execLow != "" && execLow != seatLow && execLow != seatLow+"-lead" && !strings.HasPrefix(execLow, seatLow+"-") {
+		return Plan{}, fmt.Errorf("seatfirewall: execution %q does not belong to seat %q", p.Execution, p.SeatName)
+	}
+	for _, raw := range p.UnixSocketDirs {
+		canon, err := ValidateUnixSocketDir(raw)
+		if err != nil {
+			return Plan{}, err
+		}
+		// Enforce exact seat/execution ownership under protected shared roots
+		// even in standalone haligward-firewall plan invocations (never accept
+		// arbitrary <seat>-* prefixes that could collide with sibling seat names).
+		low := strings.ToLower(canon)
+		if strings.HasPrefix(low, "/opt/haligward/seats/") {
+			seg := strings.SplitN(strings.TrimPrefix(low, "/opt/haligward/seats/"), "/", 2)[0]
+			if seg != seatLow {
+				return Plan{}, fmt.Errorf("seatfirewall: unix_socket_dir %q belongs to another seat under /opt/haligward/seats", canon)
+			}
+		} else {
+			for _, root := range []string{"/opt/haligward/run", "/opt/haligward/voxloom"} {
+				if strings.HasPrefix(low, root+"/") {
+					seg := strings.SplitN(strings.TrimPrefix(low, root+"/"), "/", 2)[0]
+					allowed := seg == seatLow
+					if !allowed {
+						if execLow != "" {
+							allowed = seg == execLow
+						} else {
+							allowed = seg == seatLow+"-lead"
+						}
+					}
+					if !allowed {
+						return Plan{}, fmt.Errorf("seatfirewall: unix_socket_dir %q belongs to another seat under %s", canon, root)
+					}
+				}
+			}
+		}
+		if !seen[canon] {
+			seen[canon] = true
+			unixDirs = append(unixDirs, canon)
+		}
+	}
+	slices.Sort(unixDirs)
+
+	var sb strings.Builder
+	sb.WriteString("(version 1)\n")
+	fmt.Fprintf(&sb, ";; haligward-firewall macOS Seatbelt egress profile for seat %q (uid=%d)\n", p.SeatName, p.SeatUID)
+	sb.WriteString(";; Enforced at XNU MACF socket_check_connect/bind -- zero PF user/group rules.\n")
+	sb.WriteString("(allow default)\n")
+	sb.WriteString("(deny network*)\n")
+	sb.WriteString("(deny system-socket (require-not (socket-domain AF_UNIX)))\n")
+	sb.WriteString("(deny job-creation)\n")
+	sb.WriteString("(deny mach-register)\n")
+	sb.WriteString("(deny appleevent-send)\n")
+	sb.WriteString("(deny mach-lookup)\n")
+	sb.WriteString("(allow mach-lookup\n")
+	for _, svc := range allowedMachServices {
+		fmt.Fprintf(&sb, "  (global-name %q)\n", svc)
+	}
+	sb.WriteString(")\n")
+	for _, root := range protectedSeatParentDirs {
+		fmt.Fprintf(&sb, "(deny file-write* (subpath %q))\n", root)
+		fmt.Fprintf(&sb, "(deny file-read-data (subpath %q))\n", root)
+	}
+	for _, dir := range unixDirs {
+		if isUnderProtectedSeatRoot(dir) {
+			fmt.Fprintf(&sb, "(allow file-write* (subpath %q))\n", dir)
+			fmt.Fprintf(&sb, "(allow file-read-data (subpath %q))\n", dir)
+		}
+	}
+	if !p.UnixSocketOnly {
+		if family == "ipv4" || family == "both" {
+			fmt.Fprintf(&sb, "(allow network-outbound (remote tcp4 \"localhost:%d\"))\n", p.ProxyPort)
+		}
+		if family == "ipv6" || family == "both" {
+			fmt.Fprintf(&sb, "(allow network-outbound (remote tcp6 \"localhost:%d\"))\n", p.ProxyPort)
+		}
+	}
+	for _, dir := range unixDirs {
+		fmt.Fprintf(&sb, "(allow network-bind (local unix-socket (subpath %q)))\n", dir)
+		fmt.Fprintf(&sb, "(allow network-inbound (local unix-socket (subpath %q)))\n", dir)
+		fmt.Fprintf(&sb, "(allow network-outbound (remote unix-socket (subpath %q)))\n", dir)
+	}
+
+	profile := sb.String()
+	expectedPort := p.ProxyPort
+	if p.UnixSocketOnly {
+		expectedPort = 0
+	}
+	if err := b.ValidateProfileFamily(p.SeatUID, expectedPort, family, profile); err != nil {
+		return Plan{}, fmt.Errorf("seatfirewall: internal SBPL validation failed: %w", err)
+	}
+	return Plan{
+		Backend:  b.Name(),
+		DryRun:   true,
+		SeatName: p.SeatName,
+		SeatUID:  p.SeatUID,
+		Anchor:   profilePath,
+		Rules:    profile,
+		ApplyCommands: []string{
+			fmt.Sprintf("sudo haligward-seat up %s", p.SeatName),
+		},
+		TeardownCommand: fmt.Sprintf("sudo haligward-seat down %s", p.SeatName),
+		InspectCommand:  fmt.Sprintf("sudo haligward-seat status %s", p.SeatName),
+	}, nil
+}
+
+// ValidateRules mechanically parses an SBPL profile (SeatFirewall interface)
+// without pinning a specific proxy port. Refuses any PF user/group rules,
+// unknown SBPL directives, wildcard network allows, or inverted rule ordering.
+func (b *MacOSSeatbeltBackend) ValidateRules(seatUID uint32, profile string) error {
+	return b.validateSBPL(seatUID, false, 0, "both", profile)
+}
+
+// ValidateProfile mechanically validates an SBPL profile against an exact
+// seat UID, expected loopback proxy port (0 = unix-socket-only, zero TCP
+// allows), and IPv6 permission ("ipv4" when allowIPv6=false, "both" when true).
+func (b *MacOSSeatbeltBackend) ValidateProfile(seatUID uint32, proxyPort uint16, allowIPv6 bool, profile string) error {
+	family := "ipv4"
+	if allowIPv6 {
+		family = "both"
+	}
+	return b.ValidateProfileFamily(seatUID, proxyPort, family, profile)
+}
+
+// ValidateProfileFamily mechanically validates an SBPL profile against an exact
+// seat UID, proxy port (0 = unix-socket-only), and exact loopback IP family
+// ("ipv4", "ipv6", or "both").
+func (b *MacOSSeatbeltBackend) ValidateProfileFamily(seatUID uint32, proxyPort uint16, family string, profile string) error {
+	switch family {
+	case "ipv4", "ipv6", "both":
+	default:
+		return fmt.Errorf("seatfirewall: invalid loopback family %q", family)
+	}
+	return b.validateSBPL(seatUID, true, proxyPort, family, profile)
+}
+
+type sbTokenKind int
+
+const (
+	sbLParen sbTokenKind = iota
+	sbRParen
+	sbAtom
+	sbString
+)
+
+type sbToken struct {
+	kind sbTokenKind
+	val  string
+}
+
+type sbExpr struct {
+	kind sbTokenKind
+	val  string
+	list []sbExpr
+}
+
+const (
+	maxSBPLBytes = 65536
+	maxSBPLDepth = 16
+)
+
+func tokenizeSBPL(src string) ([]sbToken, error) {
+	if len(src) > maxSBPLBytes {
+		return nil, fmt.Errorf("seatfirewall: SBPL profile exceeds %d byte limit", maxSBPLBytes)
+	}
+	// Reject NUL, CR, non-ASCII, and unsupported control bytes everywhere
+	// (including inside comments) before tokenization.
+	for i := 0; i < len(src); i++ {
+		b := src[i]
+		if b == '\n' || b == '\t' || (b >= 0x20 && b < 0x7f) {
+			continue
+		}
+		return nil, fmt.Errorf("seatfirewall: forbidden byte 0x%02x in SBPL profile", b)
+	}
+	var out []sbToken
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n':
+			i++
+		case c == ';':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+		case c == '(':
+			out = append(out, sbToken{kind: sbLParen})
+			i++
+		case c == ')':
+			out = append(out, sbToken{kind: sbRParen})
+			i++
+		case c == '"':
+			i++
+			start := i
+			for i < len(src) && src[i] != '"' {
+				if src[i] == '\\' {
+					return nil, fmt.Errorf("seatfirewall: unsafe escape in SBPL string")
+				}
+				i++
+			}
+			if i >= len(src) {
+				return nil, errors.New("seatfirewall: unterminated SBPL string literal")
+			}
+			out = append(out, sbToken{kind: sbString, val: src[start:i]})
+			i++
+		default:
+			start := i
+			for i < len(src) {
+				b := src[i]
+				if b == ' ' || b == '\t' || b == '\n' || b == '(' || b == ')' || b == '"' || b == ';' {
+					break
+				}
+				i++
+			}
+			out = append(out, sbToken{kind: sbAtom, val: src[start:i]})
+		}
+	}
+	return out, nil
+}
+
+func parseSBPL(src string) ([]sbExpr, error) {
+	toks, err := tokenizeSBPL(src)
+	if err != nil {
+		return nil, err
+	}
+	var parseList func(pos, depth int) (sbExpr, int, error)
+	parseList = func(pos, depth int) (sbExpr, int, error) {
+		if depth > maxSBPLDepth {
+			return sbExpr{}, pos, fmt.Errorf("seatfirewall: SBPL nesting depth exceeds %d", maxSBPLDepth)
+		}
+		pos++ // consume '('
+		var items []sbExpr
+		for pos < len(toks) {
+			switch toks[pos].kind {
+			case sbRParen:
+				if len(items) == 0 {
+					return sbExpr{}, pos, errors.New("seatfirewall: empty SBPL list ()")
+				}
+				return sbExpr{kind: sbLParen, list: items}, pos + 1, nil
+			case sbLParen:
+				child, next, err := parseList(pos, depth+1)
+				if err != nil {
+					return sbExpr{}, next, err
+				}
+				items = append(items, child)
+				pos = next
+			case sbAtom, sbString:
+				items = append(items, sbExpr{kind: toks[pos].kind, val: toks[pos].val})
+				pos++
+			}
+		}
+		return sbExpr{}, pos, errors.New("seatfirewall: unclosed '(' in SBPL profile")
+	}
+	var forms []sbExpr
+	for pos := 0; pos < len(toks); {
+		if toks[pos].kind != sbLParen {
+			return nil, fmt.Errorf("seatfirewall: unexpected top-level token %q in SBPL profile", toks[pos].val)
+		}
+		expr, next, err := parseList(pos, 1)
+		if err != nil {
+			return nil, err
+		}
+		forms = append(forms, expr)
+		pos = next
+	}
+	return forms, nil
+}
+
+func isAtom(e sbExpr, want string) bool { return e.kind == sbAtom && e.val == want }
+
+func validateLocalhostPort(raw string, checkPort bool, wantPort uint16) error {
+	portStr, ok := strings.CutPrefix(raw, "localhost:")
+	if !ok || portStr == "" || strings.TrimLeft(portStr, "0123456789") != "" {
+		return fmt.Errorf("seatfirewall: remote tcp target %q must be exact \"localhost:<port>\"", raw)
+	}
+	n, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("seatfirewall: invalid TCP port in %q", raw)
+	}
+	if checkPort && uint16(n) != wantPort {
+		return fmt.Errorf("seatfirewall: SBPL remote tcp port %d does not match expected proxy port %d", n, wantPort)
+	}
+	return nil
+}
+
+func (b *MacOSSeatbeltBackend) validateSBPL(seatUID uint32, checkPort bool, proxyPort uint16, family string, profile string) error {
+	if seatUID == 0 || seatUID < MinSeatUID {
+		return fmt.Errorf("seatfirewall: hard refusal: invalid seat UID %d (must be >= %d)", seatUID, MinSeatUID)
+	}
+	forms, err := parseSBPL(profile)
+	if err != nil {
+		return err
+	}
+	if len(forms) == 0 {
+		return errors.New("seatfirewall: empty SBPL profile")
+	}
+	// Form 0 MUST be (version 1).
+	if len(forms[0].list) != 2 || !isAtom(forms[0].list[0], "version") || !isAtom(forms[0].list[1], "1") {
+		return errors.New("seatfirewall: SBPL profile must begin with (version 1)")
+	}
+	var (
+		seenAllowDefault   bool
+		seenDenyNetwork    bool
+		seenDenySysSocket  bool
+		seenDenyJobCreate  bool
+		seenDenyMachReg    bool
+		seenDenyAppleEvent bool
+		seenDenyMachLookup bool
+		seenAnyNetAllow    bool
+		seenAnyMachAllow   bool
+		seenAnyFileAllow   bool
+		seenTCP4           bool
+		seenTCP6           bool
+	)
+	seenDenyFileWrite := make(map[string]bool, len(protectedSeatParentDirs))
+	seenDenyFileRead := make(map[string]bool, len(protectedSeatParentDirs))
+	allowedFileDirs := make(map[string]bool)
+	allowedUnixDirs := make(map[string]bool)
+	for _, form := range forms[1:] {
+		items := form.list
+		switch {
+		case len(items) == 2 && isAtom(items[0], "allow") && isAtom(items[1], "default"):
+			if seenDenyNetwork || seenDenySysSocket || seenDenyJobCreate || seenDenyMachReg || seenDenyAppleEvent || seenDenyMachLookup || len(seenDenyFileWrite) > 0 || len(seenDenyFileRead) > 0 || seenAllowDefault {
+				return errors.New("seatfirewall: (allow default) must appear once before deny rules")
+			}
+			seenAllowDefault = true
+		case len(items) == 2 && isAtom(items[0], "deny") && isAtom(items[1], "network*"):
+			if seenAnyNetAllow {
+				return errors.New("seatfirewall: (deny network*) must appear before network allow rules")
+			}
+			seenDenyNetwork = true
+		case len(items) == 3 && isAtom(items[0], "deny") && isAtom(items[1], "system-socket") &&
+			items[2].kind == sbLParen && len(items[2].list) == 2 &&
+			isAtom(items[2].list[0], "require-not") &&
+			items[2].list[1].kind == sbLParen && len(items[2].list[1].list) == 2 &&
+			isAtom(items[2].list[1].list[0], "socket-domain") && isAtom(items[2].list[1].list[1], "AF_UNIX"):
+			seenDenySysSocket = true
+		case len(items) == 2 && isAtom(items[0], "deny") && isAtom(items[1], "job-creation"):
+			seenDenyJobCreate = true
+		case len(items) == 2 && isAtom(items[0], "deny") && isAtom(items[1], "mach-register"):
+			seenDenyMachReg = true
+		case len(items) == 2 && isAtom(items[0], "deny") && isAtom(items[1], "appleevent-send"):
+			seenDenyAppleEvent = true
+		case len(items) == 2 && isAtom(items[0], "deny") && isAtom(items[1], "mach-lookup"):
+			if seenAnyMachAllow {
+				return errors.New("seatfirewall: (deny mach-lookup) must appear before mach-lookup allow rules")
+			}
+			seenDenyMachLookup = true
+		case len(items) >= 3 && isAtom(items[0], "allow") && isAtom(items[1], "mach-lookup"):
+			if !seenDenyMachLookup {
+				return errors.New("seatfirewall: (allow mach-lookup ...) must appear after (deny mach-lookup)")
+			}
+			for _, child := range items[2:] {
+				if child.kind != sbLParen || len(child.list) != 2 || !isAtom(child.list[0], "global-name") || child.list[1].kind != sbString || !allowedMachServiceSet[child.list[1].val] {
+					return fmt.Errorf("seatfirewall: unapproved (allow mach-lookup ...) entry")
+				}
+			}
+			seenAnyMachAllow = true
+		case len(items) == 3 && isAtom(items[0], "deny") &&
+			(isAtom(items[1], "file-write*") || isAtom(items[1], "file-read-data")) &&
+			items[2].kind == sbLParen && len(items[2].list) == 2 &&
+			isAtom(items[2].list[0], "subpath") && items[2].list[1].kind == sbString:
+			if seenAnyFileAllow {
+				return errors.New("seatfirewall: cross-seat file deny rules must appear before file allow rules")
+			}
+			root := items[2].list[1].val
+			if !slices.Contains(protectedSeatParentDirs, root) {
+				return fmt.Errorf("seatfirewall: unrecognized cross-seat file deny root %q", root)
+			}
+			if isAtom(items[1], "file-write*") {
+				seenDenyFileWrite[root] = true
+			} else {
+				seenDenyFileRead[root] = true
+			}
+		case len(items) == 3 && isAtom(items[0], "allow") &&
+			(isAtom(items[1], "file-write*") || isAtom(items[1], "file-read-data")) &&
+			items[2].kind == sbLParen && len(items[2].list) == 2 &&
+			isAtom(items[2].list[0], "subpath") && items[2].list[1].kind == sbString:
+			if len(seenDenyFileWrite) < len(protectedSeatParentDirs) || len(seenDenyFileRead) < len(protectedSeatParentDirs) {
+				return errors.New("seatfirewall: cross-seat file allow rules must appear after all cross-seat file deny rules")
+			}
+			rawDir := items[2].list[1].val
+			canon, err := ValidateUnixSocketDir(rawDir)
+			if err != nil {
+				return err
+			}
+			if canon != rawDir || !isUnderProtectedSeatRoot(canon) {
+				return fmt.Errorf("seatfirewall: file allow subpath %q must be a canonical subdirectory of a protected seat root", rawDir)
+			}
+			allowedFileDirs[canon] = true
+			seenAnyFileAllow = true
+		case len(items) == 3 && isAtom(items[0], "allow") && isAtom(items[1], "network-outbound") &&
+			items[2].kind == sbLParen && len(items[2].list) == 3 && isAtom(items[2].list[0], "remote") &&
+			(isAtom(items[2].list[1], "tcp4") || isAtom(items[2].list[1], "tcp6")) && items[2].list[2].kind == sbString:
+			if !seenDenyNetwork {
+				return errors.New("seatfirewall: network allow rule must appear after (deny network*)")
+			}
+			if checkPort && proxyPort == 0 {
+				return errors.New("seatfirewall: unix-socket-only profile forbids remote tcp allow rules")
+			}
+			proto := items[2].list[1].val
+			if proto == "tcp4" {
+				if checkPort && family == "ipv6" {
+					return errors.New("seatfirewall: unexpected remote tcp4 allow rule for IPv6-only loopback proxy")
+				}
+				if seenTCP4 {
+					return errors.New("seatfirewall: duplicate remote tcp4 allow rule")
+				}
+				seenTCP4 = true
+			} else {
+				if checkPort && family == "ipv4" {
+					return errors.New("seatfirewall: unexpected remote tcp6 allow rule when IPv6 loopback is disabled")
+				}
+				if seenTCP6 {
+					return errors.New("seatfirewall: duplicate remote tcp6 allow rule")
+				}
+				seenTCP6 = true
+			}
+			if err := validateLocalhostPort(items[2].list[2].val, checkPort, proxyPort); err != nil {
+				return err
+			}
+			seenAnyNetAllow = true
+		case len(items) == 3 && isAtom(items[0], "allow") &&
+			(isAtom(items[1], "network-bind") || isAtom(items[1], "network-inbound") || isAtom(items[1], "network-outbound")) &&
+			items[2].kind == sbLParen && len(items[2].list) == 3 &&
+			isAtom(items[2].list[1], "unix-socket") &&
+			items[2].list[2].kind == sbLParen && len(items[2].list[2].list) == 2 &&
+			isAtom(items[2].list[2].list[0], "subpath") && items[2].list[2].list[1].kind == sbString:
+			if !seenDenyNetwork {
+				return errors.New("seatfirewall: unix-socket allow rule must appear after (deny network*)")
+			}
+			dirOp := items[1].val
+			wantLoc := "local"
+			if dirOp == "network-outbound" {
+				wantLoc = "remote"
+			}
+			if !isAtom(items[2].list[0], wantLoc) {
+				return fmt.Errorf("seatfirewall: %s unix-socket rule must use (%s unix-socket ...)", dirOp, wantLoc)
+			}
+			rawDir := items[2].list[2].list[1].val
+			canon, err := ValidateUnixSocketDir(rawDir)
+			if err != nil {
+				return err
+			}
+			if canon != rawDir {
+				return fmt.Errorf("seatfirewall: unix-socket subpath %q is not canonical (want %q)", rawDir, canon)
+			}
+			allowedUnixDirs[canon] = true
+			seenAnyNetAllow = true
+		default:
+			return fmt.Errorf("seatfirewall: forbidden or unrecognized SBPL form starting with %q", items[0].val)
+		}
+	}
+	if !seenDenyNetwork {
+		return errors.New("seatfirewall: SBPL profile missing required (deny network*)")
+	}
+	if !seenDenySysSocket {
+		return errors.New("seatfirewall: SBPL profile missing required (deny system-socket (require-not (socket-domain AF_UNIX)))")
+	}
+	if !seenDenyJobCreate {
+		return errors.New("seatfirewall: SBPL profile missing required (deny job-creation)")
+	}
+	if !seenDenyMachReg {
+		return errors.New("seatfirewall: SBPL profile missing required (deny mach-register)")
+	}
+	if !seenDenyAppleEvent {
+		return errors.New("seatfirewall: SBPL profile missing required (deny appleevent-send)")
+	}
+	if !seenDenyMachLookup {
+		return errors.New("seatfirewall: SBPL profile missing required (deny mach-lookup)")
+	}
+	for _, root := range protectedSeatParentDirs {
+		if !seenDenyFileWrite[root] || !seenDenyFileRead[root] {
+			return fmt.Errorf("seatfirewall: SBPL profile missing required cross-seat file isolation deny rules for %q", root)
+		}
+	}
+	for dir := range allowedFileDirs {
+		if !allowedUnixDirs[dir] {
+			return fmt.Errorf("seatfirewall: SBPL file allow subpath %q is not backed by an allowlisted unix-socket directory", dir)
+		}
+	}
+	if checkPort && proxyPort > 0 {
+		if (family == "ipv4" || family == "both") && !seenTCP4 {
+			return fmt.Errorf("seatfirewall: SBPL profile missing required loopback tcp4 allow rule for port %d", proxyPort)
+		}
+		if (family == "ipv6" || family == "both") && !seenTCP6 {
+			return fmt.Errorf("seatfirewall: SBPL profile missing required loopback tcp6 allow rule for port %d", proxyPort)
+		}
+	}
+	return nil
+}

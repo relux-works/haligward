@@ -71,7 +71,20 @@ func TestSanctuaryStartDryRunLiveAndFailClosed(t *testing.T) {
 		t.Fatalf("expected ErrSeatUserNotFound, got %v", err)
 	}
 
-	// 4. Live mock run pre-warms sudo once, runs subsequent steps with sudo -n, parses host_pid.
+	// 4. Fail-closed when Seatbelt profile is missing on macOS.
+	if _, err := seatprobe.SanctuaryStart(context.Background(), seatprobe.SanctuaryStartOptions{
+		Seat:       "fleettest",
+		SandboxDir: t.TempDir(),
+		DryRun:     false,
+		Runner:     dryRunner,
+		LookupUser: func(name string) seatprobe.UserAccount {
+			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, GID: 20, HomeDir: "/opt/haligward/seats/fleettest"}
+		},
+	}); err == nil || !strings.Contains(err.Error(), "Seatbelt profile") {
+		t.Fatalf("expected missing Seatbelt profile refusal, got %v", err)
+	}
+
+	// 5. Live mock run pre-warms sudo once, wraps in sandbox-exec, runs subsequent steps with sudo -n, parses host_pid.
 	prewarmed := 0
 	liveRunner := &fakeRunner{
 		fn: func(spec seatprobe.ExecSpec) seatprobe.ExecResult {
@@ -83,6 +96,9 @@ func TestSanctuaryStartDryRunLiveAndFailClosed(t *testing.T) {
 				return seatprobe.ExecResult{ExitCode: 0, Stdout: "/opt/haligward/bin/haligward-sanctuary\n"}
 			}
 			if strings.Contains(j, "haligward-sanctuary start") {
+				if !strings.Contains(j, "/usr/bin/sandbox-exec -f /opt/haligward/etc/sandbox/fleettest.sb") {
+					t.Errorf("expected sandbox-exec wrapper in launch argv, got %q", j)
+				}
 				return seatprobe.ExecResult{ExitCode: 0, Stdout: `{"code":"ok","execution":"fleettest","host_pid":42424,"detached":true}` + "\n"}
 			}
 			return seatprobe.ExecResult{ExitCode: 0}
@@ -100,6 +116,9 @@ func TestSanctuaryStartDryRunLiveAndFailClosed(t *testing.T) {
 		Runner: liveRunner,
 		LookupUser: func(name string) seatprobe.UserAccount {
 			return seatprobe.UserAccount{Exists: true, Username: name, UID: 505, GID: 20, HomeDir: "/opt/haligward/seats/fleettest"}
+		},
+		ResolveSandboxProfile: func(seat string, _ uint32, _ string) (string, []string, error) {
+			return "/opt/haligward/etc/sandbox/" + seat + ".sb", []string{"HTTPS_PROXY=http://127.0.0.1:41234"}, nil
 		},
 	})
 	if err != nil || !liveRes.OK || liveRes.HostPID != 42424 || prewarmed != 1 {
