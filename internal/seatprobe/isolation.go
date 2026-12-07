@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	ExecModeSudo       = "sudo"
-	ExecModeAsUser     = "asuser"
-	safeSeatPATH       = "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	ExecModeSudo   = "sudo"
+	ExecModeAsUser = "asuser"
+	safeSeatPATH   = "/opt/haligward/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 	// neutralSeatExecDir is a world-traversable starting working directory for
 	// seat sudo/launchctl subprocesses so /bin/sh never prints
 	// "shell-init: error retrieving current directory: getcwd: Permission denied"
@@ -30,11 +30,22 @@ const (
 	neutralSeatExecDir = "/tmp"
 )
 
+// ExecCredential specifies an explicit non-root UID/GID privilege drop applied
+// directly in the child process by OSRunner without spawning sudo or a shell.
+type ExecCredential struct {
+	UID    uint32
+	GID    uint32
+	Groups []uint32
+}
+
 // ExecSpec describes one command invocation executed directly by a Runner.
 type ExecSpec struct {
-	Binary string
-	Args   []string
-	Dir    string
+	Binary     string
+	Args       []string
+	Dir        string
+	Env        []string
+	Stdin      string
+	Credential *ExecCredential
 }
 
 // ExecResult records the bounded output and exit status of one command.
@@ -59,19 +70,49 @@ type OSRunner struct{}
 
 func (OSRunner) Run(ctx context.Context, spec ExecSpec) ExecResult {
 	start := time.Now()
+	if spec.Credential != nil {
+		if spec.Credential.UID == 0 || spec.Credential.UID < MinSeatUID {
+			err := fmt.Errorf("seatprobe: refusing unsafe credential drop to uid %d (must be >= %d)", spec.Credential.UID, MinSeatUID)
+			return ExecResult{ExitCode: -1, Stderr: err.Error(), Err: err}
+		}
+		if spec.Credential.GID == 0 || spec.Credential.GID == 80 {
+			err := fmt.Errorf("seatprobe: refusing unsafe credential drop to privileged gid %d", spec.Credential.GID)
+			return ExecResult{ExitCode: -1, Stderr: err.Error(), Err: err}
+		}
+		for _, g := range spec.Credential.Groups {
+			if g == 0 || g == 80 {
+				err := fmt.Errorf("seatprobe: refusing unsafe supplementary privileged gid %d", g)
+				return ExecResult{ExitCode: -1, Stderr: err.Error(), Err: err}
+			}
+		}
+	}
 	cmd := exec.CommandContext(ctx, spec.Binary, spec.Args...) // #nosec G204 -- explicit validated argv without shell interpolation
 	if spec.Dir != "" {
 		cmd.Dir = spec.Dir
 	} else if spec.Binary == "sudo" || spec.Binary == "launchctl" {
 		cmd.Dir = neutralSeatExecDir
 	}
-	// Explicitly bind stdin to /dev/null so automated probes never hang waiting
-	// for interactive terminal input (e.g. hidden auth prompts or stdin reads).
-	if devNull, err := os.Open(os.DevNull); err == nil {
+	if spec.Env != nil {
+		cmd.Env = append([]string(nil), spec.Env...)
+	}
+	if spec.Stdin != "" {
+		cmd.Stdin = strings.NewReader(spec.Stdin)
+	} else if devNull, err := os.Open(os.DevNull); err == nil {
+		// Explicitly bind stdin to /dev/null so automated probes never hang waiting
+		// for interactive terminal input (e.g. hidden auth prompts or stdin reads).
 		cmd.Stdin = devNull
 		defer devNull.Close()
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	attr := &syscall.SysProcAttr{Setpgid: true}
+	if spec.Credential != nil {
+		groups := append([]uint32(nil), spec.Credential.Groups...)
+		attr.Credential = &syscall.Credential{
+			Uid:    spec.Credential.UID,
+			Gid:    spec.Credential.GID,
+			Groups: groups,
+		}
+	}
+	cmd.SysProcAttr = attr
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

@@ -22,6 +22,8 @@ const (
 	SeatMarkerFilename      = ".haligward-seat.json"
 	DefaultSeatsRoot        = "/opt/haligward/seats"
 	DefaultRunDir           = "/opt/haligward/run"
+	DefaultRegistryDir      = "/opt/haligward/etc/seats"
+	DefaultPFTokenDir       = "/var/db/haligward-seat-pf"
 	DefaultUserPrefix       = "hw-"
 	MinSeatUID              = 500
 )
@@ -40,19 +42,23 @@ func seatUserNotFoundError(seatUser, configHint string) error {
 var (
 	// Strict unprivileged seat username: 2-32 lowercase chars starting with [a-z].
 	validSeatUserRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,31}$`)
+	// Strict logical seat name matching seatfirewall's PF direct-child bound (2-29 chars).
+	validSeatNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,28}$`)
+	// Strict identifier for execution, supervisor, vendor, model, reasoning, axiloom host.
+	validRuntimeTokenRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
 
 	reservedSeatUsers = map[string]bool{
-		"root":    true,
-		"daemon":  true,
-		"nobody":  true,
-		"wheel":   true,
-		"admin":   true,
-		"staff":   true,
-		"www":     true,
-		"guest":   true,
-		"shared":  true,
-		"sys":     true,
-		"bin":     true,
+		"root":     true,
+		"daemon":   true,
+		"nobody":   true,
+		"wheel":    true,
+		"admin":    true,
+		"staff":    true,
+		"www":      true,
+		"guest":    true,
+		"shared":   true,
+		"sys":      true,
+		"bin":      true,
 		"operator": true,
 	}
 
@@ -118,7 +124,32 @@ type SeatZeroSecretConfig struct {
 	GitUserEmail  string `json:"git_user_email,omitempty"`
 }
 
-// SeatConfig is the declarative seat definition stored in seat.json.
+// SeatRuntimeConfig declares optional non-secret host bring-up parameters for
+// `haligward-seat up`, `down`, and `status`. All fields are strictly
+// non-secret identifiers, endpoints, and absolute paths.
+type SeatRuntimeConfig struct {
+	Execution      string `json:"execution,omitempty"`
+	Workspace      string `json:"workspace,omitempty"`
+	ProxyPort      uint16 `json:"proxy_port,omitempty"`
+	ProxyReadyFile string `json:"proxy_ready_file,omitempty"`
+	Socket         string `json:"socket,omitempty"`
+	SocketGroup    string `json:"socket_group,omitempty"`
+	SocketMode     string `json:"socket_mode,omitempty"`
+	SharedBinDir   string `json:"shared_bin_dir,omitempty"`
+	SanctuaryHome  string `json:"sanctuary_home,omitempty"`
+	PlanFile       string `json:"plan_file,omitempty"`
+	Adapter        string `json:"adapter,omitempty"`
+	Mode           string `json:"mode,omitempty"`
+	Vendor         string `json:"vendor,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Reasoning      string `json:"reasoning,omitempty"`
+	Supervisor     string `json:"supervisor,omitempty"`
+	AxiloomHome    string `json:"axiloom_home,omitempty"`
+	AxiloomHost    string `json:"axiloom_host,omitempty"`
+}
+
+// SeatConfig is the declarative seat definition stored in seat.json and
+// registered manifests under /opt/haligward/etc/seats/<seat>.json.
 type SeatConfig struct {
 	Version    string                `json:"version"`
 	Seat       string                `json:"seat,omitempty"`
@@ -130,6 +161,7 @@ type SeatConfig struct {
 	Harnesses  []string              `json:"harnesses,omitempty"`
 	Plugins    *SeatPluginsConfig    `json:"plugins,omitempty"`
 	ZeroSecret *SeatZeroSecretConfig `json:"zero_secret,omitempty"`
+	Runtime    *SeatRuntimeConfig    `json:"runtime,omitempty"`
 }
 
 // SeatMarker is written into <home>/.haligward-seat.json by provision --apply
@@ -404,6 +436,93 @@ func (c SeatConfig) Validate(sctx SafetyContext) error {
 			}
 		}
 	}
+	if c.Runtime != nil {
+		if err := ValidateSeatName(c.Seat); err != nil {
+			return err
+		}
+		if err := validateSeatRuntimeConfig(c.Seat, c.Home, c.Group, *c.Runtime); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateSeatName enforces strict logical seat naming compatible with
+// macOS PF direct-child sub-anchor naming (com.apple/works.relux.haligward-seat-<seat>).
+func ValidateSeatName(seat string) error {
+	trimmed := strings.TrimSpace(seat)
+	if trimmed != seat || !validSeatNameRe.MatchString(trimmed) {
+		return fmt.Errorf("seatprobe: invalid seat name %q (must match %s)", seat, validSeatNameRe.String())
+	}
+	return nil
+}
+
+func validateSafeAbsPath(field, p string) error {
+	if p == "" {
+		return nil
+	}
+	if p != strings.TrimSpace(p) || !filepath.IsAbs(p) || strings.ContainsAny(p, "\x00\r\n") || filepath.Clean(p) != p {
+		return fmt.Errorf("seatprobe: invalid runtime.%s path %q", field, p)
+	}
+	return nil
+}
+
+func validateSeatRuntimeConfig(seat, seatHome, seatGroup string, rt SeatRuntimeConfig) error {
+	for _, kv := range []struct{ field, val string }{
+		{"execution", rt.Execution},
+		{"vendor", rt.Vendor},
+		{"model", rt.Model},
+		{"reasoning", rt.Reasoning},
+		{"supervisor", rt.Supervisor},
+		{"axiloom_host", rt.AxiloomHost},
+	} {
+		if kv.val != "" && (!validRuntimeTokenRe.MatchString(kv.val) || strings.Contains(kv.val, "..")) {
+			return fmt.Errorf("seatprobe: invalid runtime.%s %q", kv.field, kv.val)
+		}
+	}
+	for _, pv := range []struct{ field, val string }{
+		{"workspace", rt.Workspace},
+		{"proxy_ready_file", rt.ProxyReadyFile},
+		{"socket", rt.Socket},
+		{"shared_bin_dir", rt.SharedBinDir},
+		{"sanctuary_home", rt.SanctuaryHome},
+		{"plan_file", rt.PlanFile},
+		{"axiloom_home", rt.AxiloomHome},
+	} {
+		if err := validateSafeAbsPath(pv.field, pv.val); err != nil {
+			return err
+		}
+	}
+	if rt.SocketGroup != "" {
+		if err := ValidateGroupName(rt.SocketGroup); err != nil {
+			return fmt.Errorf("seatprobe: invalid runtime.socket_group: %w", err)
+		}
+	}
+	if rt.SocketMode != "" && rt.SocketMode != "0660" && rt.SocketMode != "0600" {
+		return fmt.Errorf("seatprobe: invalid runtime.socket_mode %q (want 0660 or 0600)", rt.SocketMode)
+	}
+	if rt.Adapter != "" && rt.Adapter != "json-fixture" {
+		return fmt.Errorf("seatprobe: unsupported runtime.adapter %q", rt.Adapter)
+	}
+	if rt.Mode != "" && rt.Mode != "headless" && rt.Mode != "interactive" {
+		return fmt.Errorf("seatprobe: invalid runtime.mode %q (want headless or interactive)", rt.Mode)
+	}
+	cleanHome := filepath.Clean(seatHome)
+	for _, sub := range []struct{ field, val string }{
+		{"workspace", rt.Workspace},
+		{"sanctuary_home", rt.SanctuaryHome},
+		{"plan_file", rt.PlanFile},
+		{"axiloom_home", rt.AxiloomHome},
+	} {
+		if sub.val != "" {
+			rel, err := filepath.Rel(cleanHome, sub.val)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+				return fmt.Errorf("seatprobe: runtime.%s %q must be inside seat home %q", sub.field, sub.val, cleanHome)
+			}
+		}
+	}
+	_ = seat
+	_ = seatGroup
 	return nil
 }
 

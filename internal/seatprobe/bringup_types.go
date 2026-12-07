@@ -1,0 +1,210 @@
+package seatprobe
+
+import (
+	"io"
+	"net/http"
+	"time"
+)
+
+// ProxyCheckResult captures non-secret host proxy readiness metadata and health.
+type ProxyCheckResult struct {
+	ReadyFile  string `json:"ready_file"`
+	ListenAddr string `json:"listen_addr,omitempty"`
+	Port       uint16 `json:"port,omitempty"`
+	Healthy    bool   `json:"healthy"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+// PFCheckResult captures per-seat direct-child macOS PF sub-anchor state.
+type PFCheckResult struct {
+	Anchor    string `json:"anchor"`
+	Status    string `json:"status"` // loaded | empty | planned | flushed | skipped | failed
+	RuleCount int    `json:"rule_count,omitempty"`
+	TokenFile string `json:"token_file,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+// SanctuaryCheckResult captures cross-UID Sanctuary host liveness and metadata.
+type SanctuaryCheckResult struct {
+	Socket        string `json:"socket"`
+	Execution     string `json:"execution"`
+	SocketExists  bool   `json:"socket_exists"`
+	Alive         bool   `json:"alive"`
+	HostPID       int    `json:"host_pid,omitempty"`
+	RunnerPID     int    `json:"runner_pid,omitempty"`
+	InputState    string `json:"input_state,omitempty"`
+	StopRequested bool   `json:"stop_requested,omitempty"`
+	Detail        string `json:"detail,omitempty"`
+}
+
+// VerifyCheckResult captures non-destructive post-up verification checks.
+type VerifyCheckResult struct {
+	Passed             bool   `json:"passed"`
+	HostSockAlive      bool   `json:"host_sock_alive"`
+	PFAnchorLoaded     bool   `json:"pf_anchor_loaded"`
+	ZeroSymlinksHome   bool   `json:"zero_symlinks_home"`
+	ZeroSymlinksShared bool   `json:"zero_symlinks_shared"`
+	Detail             string `json:"detail,omitempty"`
+}
+
+// SeatUpOptions configures `haligward-seat up [<seat>|--all]`.
+type SeatUpOptions struct {
+	Seat         string
+	All          bool
+	ConfigPath   string
+	RegistryDir  string
+	PFTokenDir   string
+	SharedBinDir string
+	DryRun       bool
+	Verify       bool
+	Timeout      time.Duration
+	Progress     io.Writer
+	Runner       Runner
+	HTTPClient   *http.Client
+	Safety       *SafetyContext
+	GetEUID      func() int
+	LookupGroups func(username string) ([]uint32, error)
+}
+
+// SeatUpResult reports bring-up outcome for a single OS-isolated seat.
+type SeatUpResult struct {
+	Seat         string               `json:"seat"`
+	User         string               `json:"user"`
+	UID          int                  `json:"uid,omitempty"`
+	Home         string               `json:"home"`
+	ManifestPath string               `json:"manifest_path,omitempty"`
+	DryRun       bool                 `json:"dry_run"`
+	OK           bool                 `json:"ok"`
+	Proxy        ProxyCheckResult     `json:"proxy"`
+	PF           PFCheckResult        `json:"pf"`
+	Sanctuary    SanctuaryCheckResult `json:"sanctuary"`
+	Verify       *VerifyCheckResult   `json:"verify,omitempty"`
+	Steps        []LifecycleStep      `json:"steps"`
+	Error        string               `json:"error,omitempty"`
+}
+
+// SeatUpBatchResult aggregates bring-up outcomes across one or more seats.
+type SeatUpBatchResult struct {
+	DryRun bool           `json:"dry_run"`
+	OK     bool           `json:"ok"`
+	Seats  []SeatUpResult `json:"seats"`
+	Error  string         `json:"error,omitempty"`
+}
+
+// SeatDownOptions configures `haligward-seat down [<seat>|--all]`.
+type SeatDownOptions struct {
+	Seat         string
+	All          bool
+	ConfigPath   string
+	RegistryDir  string
+	PFTokenDir   string
+	SharedBinDir string
+	DryRun       bool
+	Timeout      time.Duration
+	Progress     io.Writer
+	Runner       Runner
+	Safety       *SafetyContext
+	GetEUID      func() int
+	LookupGroups func(username string) ([]uint32, error)
+}
+
+// SeatDownResult reports teardown outcome for a single OS-isolated seat.
+type SeatDownResult struct {
+	Seat         string               `json:"seat"`
+	User         string               `json:"user"`
+	UID          int                  `json:"uid,omitempty"`
+	Home         string               `json:"home"`
+	ManifestPath string               `json:"manifest_path,omitempty"`
+	DryRun       bool                 `json:"dry_run"`
+	OK           bool                 `json:"ok"`
+	PF           PFCheckResult        `json:"pf"`
+	Sanctuary    SanctuaryCheckResult `json:"sanctuary"`
+	Steps        []LifecycleStep      `json:"steps"`
+	Error        string               `json:"error,omitempty"`
+}
+
+// SeatDownBatchResult aggregates teardown outcomes across one or more seats.
+type SeatDownBatchResult struct {
+	DryRun bool             `json:"dry_run"`
+	OK     bool             `json:"ok"`
+	Seats  []SeatDownResult `json:"seats"`
+	Error  string           `json:"error,omitempty"`
+}
+
+// SeatStatusOptions configures read-only `haligward-seat status [<seat>|--all]`.
+type SeatStatusOptions struct {
+	Seat         string
+	All          bool
+	ConfigPath   string
+	RegistryDir  string
+	SharedBinDir string
+	Timeout      time.Duration
+	Runner       Runner
+	HTTPClient   *http.Client
+	Safety       *SafetyContext
+	GetEUID      func() int
+	LookupGroups func(username string) ([]uint32, error)
+}
+
+// SeatStatusResult reports read-only runtime health for one OS-isolated seat.
+type SeatStatusResult struct {
+	Seat                string               `json:"seat"`
+	User                string               `json:"user"`
+	UID                 int                  `json:"uid,omitempty"`
+	Home                string               `json:"home"`
+	ManifestPath        string               `json:"manifest_path,omitempty"`
+	OK                  bool                 `json:"ok"`
+	PFUnverifiedNonRoot bool                 `json:"pf_unverified_non_root,omitempty"`
+	Proxy               ProxyCheckResult     `json:"proxy"`
+	PF                  PFCheckResult        `json:"pf"`
+	Sanctuary           SanctuaryCheckResult `json:"sanctuary"`
+	Error               string               `json:"error,omitempty"`
+}
+
+// SeatStatusBatchResult aggregates read-only status across one or more seats.
+type SeatStatusBatchResult struct {
+	OK    bool               `json:"ok"`
+	Seats []SeatStatusResult `json:"seats"`
+	Error string             `json:"error,omitempty"`
+}
+
+// RegisterOptions configures `haligward-seat register` (explicit or --discover).
+type RegisterOptions struct {
+	Discover     bool
+	SeatsRoot    string
+	RunDir       string
+	RegistryDir  string
+	SharedBinDir string
+	ConfigPath   string
+	Seat         string
+	User         string
+	Home         string
+	Group        string
+	Runtime      SeatRuntimeConfig
+	RootOnly     bool
+	Force        bool
+	DryRun       bool
+	Safety       *SafetyContext
+	GetEUID      func() int
+}
+
+// RegisterResult reports one registered or discovered seat manifest.
+type RegisterResult struct {
+	Seat         string     `json:"seat"`
+	User         string     `json:"user"`
+	Home         string     `json:"home"`
+	ManifestPath string     `json:"manifest_path"`
+	Status       string     `json:"status"` // planned | registered | updated | skipped | failed
+	Config       SeatConfig `json:"config"`
+	Detail       string     `json:"detail,omitempty"`
+	Error        string     `json:"error,omitempty"`
+}
+
+// RegisterBatchResult aggregates one or more seat registrations.
+type RegisterBatchResult struct {
+	DryRun      bool             `json:"dry_run"`
+	OK          bool             `json:"ok"`
+	RegistryDir string           `json:"registry_dir"`
+	Seats       []RegisterResult `json:"seats"`
+	Error       string           `json:"error,omitempty"`
+}

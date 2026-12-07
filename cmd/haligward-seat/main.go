@@ -22,6 +22,10 @@ const usageText = `haligward-seat: Step-0 OS-isolation, seat lifecycle, plugins,
 
 Usage:
   haligward-seat init (--seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group haligward-ipc] [--full-name <name>] [--hidden=true] [--harnesses <csv>] [--shared-bin-dir /opt/haligward/bin] [--out seat.json] [--force]
+  haligward-seat register (--discover [--seats-root /opt/haligward/seats] [--run-dir /opt/haligward/run] | --seat <name> [--user <name>] [--home <path>] [--proxy-port <port>] ...) [--registry-dir /opt/haligward/etc/seats] [--force] [--dry-run] [--json]
+  haligward-seat up [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--verify=true] [--dry-run] [--quiet] [--json]
+  haligward-seat down [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--pf-token-dir /var/db/haligward-seat-pf] [--shared-bin-dir /opt/haligward/bin] [--dry-run] [--quiet] [--json]
+  haligward-seat status [<seat> | --all | --config <path>] [--registry-dir /opt/haligward/etc/seats] [--shared-bin-dir /opt/haligward/bin] [--json]
   haligward-seat create (--config seat.json | --seat <name> | --user <name>) [--seats-root /opt/haligward/seats] [--home <path>] [--group <name>] [--apply] [--skip-sync-bins] [--skip-plugins] [--skip-isolation-check] [--json]   (alias: provision)
   haligward-seat zero-secret (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--proxy-url <url>] [--ca-bundle <path>] [--sign-sock <path>] [--signing-pub-key <line> | --signing-pub-key-file <path>] [--git-hosts github.com] [--apply] [--json]
   haligward-seat verify (--config seat.json | --seat <name> | --user <name>) [--home <path>] [--operator-home <path>] [--interactive-sudo] [--quiet] [--json]
@@ -50,6 +54,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "init":
 		return runInit(args[1:], stdout, stderr)
+	case "register":
+		return runRegister(args[1:], stdout, stderr)
+	case "up":
+		return runUp(args[1:], stdout, stderr)
+	case "down":
+		return runDown(args[1:], stdout, stderr)
+	case "status":
+		return runStatus(args[1:], stdout, stderr)
 	case "create", "provision":
 		return runProvision(args[1:], stdout, stderr)
 	case "zero-secret":
