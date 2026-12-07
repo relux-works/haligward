@@ -409,7 +409,7 @@ func (e seatEngine) pfTokenLive(ctx context.Context, token string) (bool, error)
 	return pfTokenPresent(r.Stdout+"\n"+r.Stderr, token), nil
 }
 
-func (e seatEngine) inspectPF(ctx context.Context, pf *PFCheckResult, uid uint32) error {
+func (e seatEngine) inspectPF(ctx context.Context, pf *PFCheckResult, uid uint32, expectedPort uint16) error {
 	enabled, err := e.pfEnabled(ctx)
 	if err != nil {
 		pf.Status = "failed"
@@ -439,7 +439,12 @@ func (e seatEngine) inspectPF(ctx context.Context, pf *PFCheckResult, uid uint32
 		return errors.New(pf.Detail)
 	}
 	if err == nil {
-		err = seatfirewall.NewMacOSPFBackend().ValidateRules(uid, r.Stdout)
+		fw := seatfirewall.NewMacOSPFBackend()
+		if expectedPort > 0 {
+			err = fw.ValidateLoadedRules(uid, expectedPort, r.Stdout)
+		} else {
+			err = fw.ValidateRules(uid, r.Stdout)
+		}
 	}
 	if err != nil {
 		pf.Status = "failed"
@@ -795,7 +800,7 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 	if strings.Count(plan.Anchor, "/") != 1 || !strings.HasPrefix(plan.Anchor, seatfirewall.MacOSAnchorPrefix+"-") {
 		return fmt.Errorf("unsafe PF anchor %s", plan.Anchor)
 	}
-	if err = fw.ValidateRules(cred.UID, plan.Rules); err != nil {
+	if err = fw.ValidateLoadedRules(cred.UID, r.Proxy.Port, plan.Rules); err != nil {
 		return err
 	}
 	tokenDir := fallback(o.PFTokenDir, DefaultPFTokenDir)
@@ -883,7 +888,7 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 		if err == nil && !v.HostSockAlive {
 			err = errors.New("Sanctuary host socket is missing")
 		}
-		pfErr := e.inspectPF(ctx, &r.PF, cred.UID)
+		pfErr := e.inspectPF(ctx, &r.PF, cred.UID, r.Proxy.Port)
 		v.PFAnchorLoaded = pfErr == nil
 		homeErr, binErr := checkSeatSymlinks(ctx, cfg), checkZeroSymlinks(ctx, rt.SharedBinDir)
 		v.ZeroSymlinksHome, v.ZeroSymlinksShared = homeErr == nil, binErr == nil
@@ -1093,7 +1098,11 @@ func (e seatEngine) status(ctx context.Context, m registeredManifest, opts SeatS
 	var pfErr error
 	seatUID := cred.UID
 	if e.euid == 0 {
-		pfErr = e.inspectPF(ctx, &r.PF, seatUID)
+		expectedPort := r.Proxy.Port
+		if expectedPort == 0 {
+			expectedPort = rt.ProxyPort
+		}
+		pfErr = e.inspectPF(ctx, &r.PF, seatUID, expectedPort)
 	} else {
 		r.PF.Status = "skipped"
 		r.PF.Detail = "requires root (sudo) to inspect PF anchor"

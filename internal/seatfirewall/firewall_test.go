@@ -222,3 +222,100 @@ func TestMacOSPFBackendValidateRulesMechanicalRejection(t *testing.T) {
 		})
 	}
 }
+
+func TestMacOSPFCanonicalizedReadbackValidation(t *testing.T) {
+	fw := NewMacOSPFBackend()
+
+	// Positive cases matching exact macOS BSD `pfctl -a <anchor> -sr` output.
+	good := []struct {
+		name      string
+		uid       uint32
+		proxyPort uint16
+		rules     string
+	}{
+		{
+			name:      "macos_pfctl_sr_uid504_port41236",
+			uid:       504,
+			proxyPort: 41236,
+			rules: strings.Join([]string{
+				"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state",
+				"block return out quick proto tcp all user = 504",
+				"block return out quick proto udp all user = 504",
+			}, "\n") + "\n",
+		},
+		{
+			name:      "macos_pfctl_sr_uid503_port41235_ipv4_ipv6_from_any",
+			uid:       503,
+			proxyPort: 41235,
+			rules: strings.Join([]string{
+				"pass out quick on lo0 inet proto tcp from any to 127.0.0.1 port = 41235 user = 503 flags S/SA keep state",
+				"pass out quick on lo0 inet6 proto tcp from ::1 to ::1 port = 41235 user = 503 flags S/SA keep state",
+				"block return out quick proto tcp all user = 503",
+				"block return out quick proto udp all user = 503",
+			}, "\n") + "\n",
+		},
+		{
+			name:      "macos_pfctl_sr_unix_socket_only_block_drop",
+			uid:       504,
+			proxyPort: 0,
+			rules:     "block drop out quick all user = 504\n",
+		},
+		{
+			name:      "macos_pfctl_sr_from_any_to_any_deny",
+			uid:       503,
+			proxyPort: 41235,
+			rules: strings.Join([]string{
+				"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41235 user = 503 flags S/SA keep state",
+				"block return out quick proto tcp from any to any user = 503",
+				"block return out quick proto udp from any to any user = 503",
+			}, "\n") + "\n",
+		},
+	}
+	for _, tc := range good {
+		t.Run("pos_"+tc.name, func(t *testing.T) {
+			if err := fw.ValidateRules(tc.uid, tc.rules); err != nil {
+				t.Fatalf("ValidateRules(%d) rejected canonical macOS pfctl -sr output: %v", tc.uid, err)
+			}
+			if err := fw.ValidateLoadedRules(tc.uid, tc.proxyPort, tc.rules); err != nil {
+				t.Fatalf("ValidateLoadedRules(%d, %d) rejected canonical macOS pfctl -sr output: %v", tc.uid, tc.proxyPort, err)
+			}
+		})
+	}
+
+	// Negative cases: every comparison/range/port/target/deny bypass MUST fail closed.
+	deny504 := "block return out quick proto tcp all user = 504\nblock return out quick proto udp all user = 504\n"
+	bad := []struct {
+		name      string
+		uid       uint32
+		proxyPort uint16
+		rules     string
+	}{
+		{"user_not_equal", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user != 504 flags S/SA keep state\n" + deny504},
+		{"user_less_than", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user < 504 flags S/SA keep state\n" + deny504},
+		{"user_greater_than", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user > 504 flags S/SA keep state\n" + deny504},
+		{"user_range_colon", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user 503:504 flags S/SA keep state\n" + deny504},
+		{"user_range_exclusive", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user 504 >< 600 flags S/SA keep state\n" + deny504},
+		{"user_wrong_uid", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 503 flags S/SA keep state\n" + deny504},
+		{"user_dangling_equals", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = flags S/SA keep state\n" + deny504},
+		{"user_dangling_equals_eol", 504, 41236, "block return out quick all user =\n"},
+		{"user_double_equals", 504, 41236, "block return out quick all user = = 504\n"},
+		{"port_not_equal", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port != 41236 user = 504 flags S/SA keep state\n" + deny504},
+		{"port_wrong_number", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41235 user = 504 flags S/SA keep state\n" + deny504},
+		{"port_range", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41236:41240 user = 504 flags S/SA keep state\n" + deny504},
+		{"port_range_op_after", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port 41236 >< 41240 user = 504 flags S/SA keep state\n" + deny504},
+		{"pass_in_unix_only_mode", 504, 0, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
+		{"non_loopback_target", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 1.1.1.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
+		{"any_target", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to any port = 41236 user = 504 flags S/SA keep state\n" + deny504},
+		{"non_lo0_interface", 504, 41236, "pass out quick on en0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\n" + deny504},
+		{"unexpected_pass_all", 504, 41236, "pass out quick all user = 504\n" + deny504},
+		{"only_tcp_denied_missing_udp", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\nblock return out quick proto tcp all user = 504\n"},
+		{"only_udp_denied_missing_tcp", 504, 41236, "pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = 41236 user = 504 flags S/SA keep state\nblock return out quick proto udp all user = 504\n"},
+	}
+	for _, tc := range bad {
+		t.Run("neg_"+tc.name, func(t *testing.T) {
+			if err := fw.ValidateLoadedRules(tc.uid, tc.proxyPort, tc.rules); err == nil {
+				t.Fatalf("ValidateLoadedRules(%d, %d) unexpectedly accepted unsafe rules:\n%s", tc.uid, tc.proxyPort, tc.rules)
+			}
+		})
+	}
+}

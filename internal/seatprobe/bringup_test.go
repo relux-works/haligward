@@ -474,7 +474,16 @@ func TestNativeLifecycle(t *testing.T) {
 			case "-sr":
 				return ExecResult{Stdout: "anchor \"com.apple/*\" all\n"}
 			case "-a " + anchor + " -sr":
-				return ExecResult{Stdout: rules}
+				if rules == "" {
+					return ExecResult{Stdout: ""}
+				}
+				// Emit exact macOS BSD pfctl -sr canonicalized readback format.
+				return ExecResult{Stdout: fmt.Sprintf(
+					"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = %d user = %d flags S/SA keep state\n"+
+						"block return out quick proto tcp all user = %d\n"+
+						"block return out quick proto udp all user = %d\n",
+					f.port, f.uid, f.uid, f.uid,
+				)}
 			case "-a " + anchor + " -F all":
 				rules = ""
 			case "-X 123456":
@@ -965,7 +974,16 @@ func TestNativePFStaleTokenRebootRecovery(t *testing.T) {
 				liveToken = "999888"
 				return ExecResult{Stderr: "pf enabled\nToken : 999888\n"}
 			case "-a " + anchor + " -sr":
-				return ExecResult{Stdout: rules}
+				if rules == "" {
+					return ExecResult{Stdout: ""}
+				}
+				// Emit exact macOS BSD pfctl -sr canonicalized readback format.
+				return ExecResult{Stdout: fmt.Sprintf(
+					"pass out quick on lo0 inet proto tcp from 127.0.0.1 to 127.0.0.1 port = %d user = %d flags S/SA keep state\n"+
+						"block return out quick proto tcp all user = %d\n"+
+						"block return out quick proto udp all user = %d\n",
+					f.port, f.uid, f.uid, f.uid,
+				)}
 			case "-a " + anchor + " -F all":
 				rules = ""
 				return ExecResult{}

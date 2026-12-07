@@ -162,7 +162,11 @@ func (b *MacOSPFBackend) Plan(p Policy) (Plan, error) {
 	sb.WriteString("# LIMITATION: PF user matching covers TCP/UDP only; ICMP/ICMPv6 require OS raw-socket privilege controls.\n")
 
 	rules := sb.String()
-	if err := b.ValidateRules(p.SeatUID, rules); err != nil {
+	expectedPort := p.ProxyPort
+	if p.UnixSocketOnly {
+		expectedPort = 0
+	}
+	if err := b.ValidateLoadedRules(p.SeatUID, expectedPort, rules); err != nil {
 		return Plan{}, fmt.Errorf("seatfirewall: internal validation failed: %w", err)
 	}
 
@@ -190,18 +194,34 @@ func (b *MacOSPFBackend) Plan(p Policy) (Plan, error) {
 	}, nil
 }
 
-// ValidateRules mechanically parses every non-comment PF rule line and refuses:
+// ValidateRules mechanically parses every non-comment PF rule line (accepting
+// both input syntax and macOS `pfctl -sr` canonicalized readback such as
+// `user = <uid>`, `port = <port>`, `flags S/SA keep state`, and split
+// `proto tcp` / `proto udp` deny lines) and refuses:
 //   - invalid seatUID (< 500 or 0),
 //   - empty rulesets,
 //   - any non-pass/block directive (e.g. set, scrub, nat, rdr, anchor, table),
 //   - any routing override (route-to, reply-to, dup-to, fastroute) that could
 //     bypass host VPN utun routing,
-//   - any rule lacking an exact positive 'user <seatUID>' match (rejecting
-//     missing user clauses, wrong UIDs, negated operators like '!=', ranges,
-//     or multi-UID lists),
+//   - any rule lacking an exact positive 'user <seatUID>' or 'user = <seatUID>'
+//     match (rejecting missing user clauses, wrong UIDs, negated operators like
+//     '!=', '<', '>', ranges, or multi-UID lists),
+//   - any unexpected pass rule (only outbound quick TCP on lo0 to 127.0.0.1 or
+//     ::1 on a single exact TCP port is allowed),
 //   - missing an unconditional outbound quick deny for the seat's TCP/UDP traffic,
 //   - ICMP/ICMPv6 user rules, which PF cannot attribute to a UID.
-func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
+func (b *MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
+	return b.validateRules(seatUID, false, 0, rules)
+}
+
+// ValidateLoadedRules performs all ValidateRules checks and additionally enforces
+// that every `pass` rule matches exact `proxyPort` (when proxyPort > 0) or
+// refuses all `pass` rules (when proxyPort == 0, i.e. unix-socket-only mode).
+func (b *MacOSPFBackend) ValidateLoadedRules(seatUID uint32, proxyPort uint16, rules string) error {
+	return b.validateRules(seatUID, true, proxyPort, rules)
+}
+
+func (*MacOSPFBackend) validateRules(seatUID uint32, checkPort bool, proxyPort uint16, rules string) error {
 	if seatUID == 0 || seatUID < MinSeatUID {
 		return fmt.Errorf("seatfirewall: hard refusal: invalid seat UID %d (must be >= %d)", seatUID, MinSeatUID)
 	}
@@ -209,6 +229,8 @@ func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
 	lines := strings.Split(rules, "\n")
 	ruleCount := 0
 	hasDefaultDeny := false
+	hasDenyTCP := false
+	hasDenyUDP := false
 
 	for idx, raw := range lines {
 		lineNum := idx + 1
@@ -240,21 +262,181 @@ func (*MacOSPFBackend) ValidateRules(seatUID uint32, rules string) error {
 		if err := validateRuleTokens(lineNum, tokens, wantUID); err != nil {
 			return err
 		}
-		// Recognize only unconditional deny forms, never a port/address-limited
-		// block or a comment that merely mentions the required rule.
-		deny := strings.Join(tokens, " ")
+		if first == "pass" {
+			if err := validatePassRule(lineNum, tokens, wantUID, checkPort, proxyPort); err != nil {
+				return err
+			}
+			continue
+		}
+		// Recognize only unconditional outbound quick deny forms (both input
+		// form and macOS `pfctl -sr` canonicalized `user = <uid>` / split TCP+UDP
+		// readback), never a port/address-limited block.
+		deny := normalizeCanonicalUserClause(tokens, wantUID)
 		for _, action := range []string{"block", "block return", "block drop"} {
-			if deny == action+" out quick all user "+wantUID ||
-				deny == action+" out quick proto { tcp udp } all user "+wantUID {
-				hasDefaultDeny = true
+			for _, scope := range []string{"all", "from any to any"} {
+				switch deny {
+				case action + " out quick " + scope + " user " + wantUID,
+					action + " out quick proto { tcp udp } " + scope + " user " + wantUID:
+					hasDefaultDeny = true
+				case action + " out quick proto tcp " + scope + " user " + wantUID:
+					hasDenyTCP = true
+				case action + " out quick proto udp " + scope + " user " + wantUID:
+					hasDenyUDP = true
+				}
 			}
 		}
 	}
 	if ruleCount == 0 {
 		return errors.New("seatfirewall: ruleset contains zero PF rules")
 	}
-	if !hasDefaultDeny {
+	if !hasDefaultDeny && !(hasDenyTCP && hasDenyUDP) {
 		return errors.New("seatfirewall: ruleset requires an explicit outbound default-deny rule for the seat UID")
+	}
+	return nil
+}
+
+func isPFComparisonOrRangeOp(tok string) bool {
+	switch tok {
+	case "=", "!=", "<", "<=", ">", ">=", "<>", "><", ":":
+		return true
+	}
+	return false
+}
+
+// consumeExactUser consumes `user <wantUID>` or macOS `pfctl -sr` canonicalized
+// `user = <wantUID>` starting at tokens[idx] == "user", returning the index of
+// the next unconsumed token. Strictly refuses `!=`, `<`, `>`, ranges, lists,
+// dangling `=`, or wrong UIDs.
+func consumeExactUser(lineNum int, tokens []string, idx int, wantUID string) (int, error) {
+	if idx+1 >= len(tokens) {
+		return idx, fmt.Errorf("seatfirewall: line %d: dangling 'user' token", lineNum)
+	}
+	next := tokens[idx+1]
+	valIdx := idx + 1
+	if next == "=" {
+		if idx+2 >= len(tokens) {
+			return idx, fmt.Errorf("seatfirewall: line %d: rule must match exact 'user %s', got dangling 'user ='", lineNum, wantUID)
+		}
+		valIdx = idx + 2
+		next = tokens[valIdx]
+	}
+	if next != wantUID {
+		return idx, fmt.Errorf("seatfirewall: line %d: rule must match exact 'user %s', got 'user %s'", lineNum, wantUID, strings.Join(tokens[idx+1:valIdx+1], " "))
+	}
+	if valIdx+1 < len(tokens) && isPFComparisonOrRangeOp(tokens[valIdx+1]) {
+		return idx, fmt.Errorf("seatfirewall: line %d: rule must match exact 'user %s', got range/comparison operator %q", lineNum, wantUID, tokens[valIdx+1])
+	}
+	return valIdx + 1, nil
+}
+
+// normalizeCanonicalUserClause collapses an already-validated `user = <wantUID>`
+// clause to `user <wantUID>` and lowercases tokens for deterministic default-deny matching.
+func normalizeCanonicalUserClause(tokens []string, wantUID string) string {
+	out := make([]string, 0, len(tokens))
+	for i := 0; i < len(tokens); i++ {
+		if strings.EqualFold(tokens[i], "user") && i+2 < len(tokens) && tokens[i+1] == "=" && tokens[i+2] == wantUID {
+			out = append(out, "user", wantUID)
+			i += 2
+			continue
+		}
+		out = append(out, strings.ToLower(tokens[i]))
+	}
+	return strings.Join(out, " ")
+}
+
+func validatePassRule(lineNum int, tokens []string, wantUID string, checkPort bool, proxyPort uint16) error {
+	if checkPort && proxyPort == 0 {
+		return fmt.Errorf("seatfirewall: line %d: unexpected pass rule (unix-socket-only mode forbids TCP pass rules)", lineNum)
+	}
+	// Minimum valid pass rule:
+	// pass out quick on lo0 (inet|inet6) proto tcp from <src> to <dst> port <p> user <uid>
+	if len(tokens) < 16 {
+		return fmt.Errorf("seatfirewall: line %d: unexpected pass rule format", lineNum)
+	}
+	if !strings.EqualFold(tokens[0], "pass") ||
+		!strings.EqualFold(tokens[1], "out") ||
+		!strings.EqualFold(tokens[2], "quick") ||
+		!strings.EqualFold(tokens[3], "on") ||
+		tokens[4] != "lo0" ||
+		!strings.EqualFold(tokens[6], "proto") ||
+		!strings.EqualFold(tokens[7], "tcp") ||
+		!strings.EqualFold(tokens[8], "from") ||
+		!strings.EqualFold(tokens[10], "to") ||
+		!strings.EqualFold(tokens[12], "port") {
+		return fmt.Errorf("seatfirewall: line %d: unexpected pass rule (only outbound quick TCP on lo0 to loopback proxy port is permitted)", lineNum)
+	}
+	var loopback string
+	switch strings.ToLower(tokens[5]) {
+	case "inet":
+		loopback = "127.0.0.1"
+	case "inet6":
+		loopback = "::1"
+	default:
+		return fmt.Errorf("seatfirewall: line %d: pass rule must specify inet or inet6, got %q", lineNum, tokens[5])
+	}
+	src := strings.ToLower(tokens[9])
+	if src != loopback && src != "any" {
+		return fmt.Errorf("seatfirewall: line %d: pass rule source %q must be %s or any", lineNum, tokens[9], loopback)
+	}
+	dst := strings.ToLower(tokens[11])
+	if dst != loopback {
+		return fmt.Errorf("seatfirewall: line %d: pass rule target %q must be loopback %s", lineNum, tokens[11], loopback)
+	}
+	i := 13
+	if i < len(tokens) && tokens[i] == "=" {
+		i++
+	}
+	if i >= len(tokens) {
+		return fmt.Errorf("seatfirewall: line %d: missing port in pass rule", lineNum)
+	}
+	portTok := tokens[i]
+	if portTok == "" || strings.TrimLeft(portTok, "0123456789") != "" {
+		return fmt.Errorf("seatfirewall: line %d: pass rule must match exact numeric port, got %q", lineNum, portTok)
+	}
+	portNum, err := strconv.ParseUint(portTok, 10, 16)
+	if err != nil || portNum == 0 {
+		return fmt.Errorf("seatfirewall: line %d: invalid TCP port %q in pass rule", lineNum, portTok)
+	}
+	i++
+	if i < len(tokens) && isPFComparisonOrRangeOp(tokens[i]) {
+		return fmt.Errorf("seatfirewall: line %d: pass rule forbids port range/comparison operator %q", lineNum, tokens[i])
+	}
+	if checkPort && uint16(portNum) != proxyPort {
+		return fmt.Errorf("seatfirewall: line %d: pass rule port %d does not match expected proxy port %d", lineNum, portNum, proxyPort)
+	}
+	seenUser := false
+	seenFlags := false
+	seenKeep := false
+	for i < len(tokens) {
+		switch strings.ToLower(tokens[i]) {
+		case "user":
+			if seenUser {
+				return fmt.Errorf("seatfirewall: line %d: duplicate 'user' clause in pass rule", lineNum)
+			}
+			nextIdx, err := consumeExactUser(lineNum, tokens, i, wantUID)
+			if err != nil {
+				return err
+			}
+			seenUser = true
+			i = nextIdx
+		case "flags":
+			if seenFlags || i+1 >= len(tokens) || !strings.EqualFold(tokens[i+1], "S/SA") {
+				return fmt.Errorf("seatfirewall: line %d: unexpected flags clause in pass rule", lineNum)
+			}
+			seenFlags = true
+			i += 2
+		case "keep":
+			if seenKeep || i+1 >= len(tokens) || !strings.EqualFold(tokens[i+1], "state") {
+				return fmt.Errorf("seatfirewall: line %d: unexpected keep clause in pass rule", lineNum)
+			}
+			seenKeep = true
+			i += 2
+		default:
+			return fmt.Errorf("seatfirewall: line %d: unexpected token %q in pass rule", lineNum, tokens[i])
+		}
+	}
+	if !seenUser {
+		return fmt.Errorf("seatfirewall: line %d: missing required exact 'user %s' match", lineNum, wantUID)
 	}
 	return nil
 }
@@ -268,21 +450,20 @@ func validateRuleTokens(lineNum int, tokens []string, wantUID string) error {
 			return fmt.Errorf("seatfirewall: line %d: forbidden routing override %q (must honor host VPN/utun routing)", lineNum, tok)
 		}
 	}
-	// Mechanically require an exact positive 'user <wantUID>' clause.
+	// Mechanically require an exact positive 'user <wantUID>' or macOS
+	// `pfctl -sr` canonicalized 'user = <wantUID>' clause.
 	matchedUser := 0
-	for i := 0; i < len(tokens); i++ {
+	for i := 0; i < len(tokens); {
 		if strings.ToLower(tokens[i]) != "user" {
+			i++
 			continue
 		}
-		if i+1 >= len(tokens) {
-			return fmt.Errorf("seatfirewall: line %d: dangling 'user' token", lineNum)
-		}
-		next := tokens[i+1]
-		// Refuse negated/range/group forms like '!=', '<', '>', '{', '='.
-		if next != wantUID {
-			return fmt.Errorf("seatfirewall: line %d: rule must match exact 'user %s', got 'user %s'", lineNum, wantUID, next)
+		nextIdx, err := consumeExactUser(lineNum, tokens, i, wantUID)
+		if err != nil {
+			return err
 		}
 		matchedUser++
+		i = nextIdx
 	}
 	if matchedUser != 1 {
 		return fmt.Errorf("seatfirewall: line %d: missing required exact 'user %s' match", lineNum, wantUID)
