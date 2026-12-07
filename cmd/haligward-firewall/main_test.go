@@ -35,8 +35,11 @@ func TestPlanAndValidateCLI(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &plan); err != nil {
 		t.Fatalf("unmarshal plan: %v", err)
 	}
-	if !plan.DryRun || plan.Anchor != "com.apple/works.relux.haligward-seat/testseat" {
+	if !plan.DryRun || plan.Anchor != "com.apple/works.relux.haligward-seat-testseat" {
 		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if strings.Count(plan.Anchor, "/") != 1 || strings.Contains(plan.Rules, "works.relux.haligward-seat/") {
+		t.Fatalf("plan must emit a direct 1-level com.apple/* child anchor: %+v", plan)
 	}
 
 	rulesFile := filepath.Join(t.TempDir(), "seat.pf")

@@ -16,10 +16,18 @@ import (
 )
 
 const (
-	// MacOSAnchorPrefix is the parent macOS PF anchor under Apple's built-in
-	// com.apple/* hierarchy. Every seat gets its own isolated child sub-anchor:
-	// com.apple/works.relux.haligward-seat/<seat>.
+	// MacOSAnchorPrefix is the direct-child macOS PF anchor prefix under
+	// Apple's built-in com.apple/* hierarchy. Every seat gets its own isolated
+	// direct child sub-anchor: com.apple/works.relux.haligward-seat-<seat>.
+	//
+	// macOS /etc/pf.conf evaluates `anchor "com.apple/*"`, which matches ONLY
+	// 1-level direct children (`com.apple/<name>`) and silently skips 2-level
+	// grandchildren (`com.apple/<parent>/<child>`).
 	MacOSAnchorPrefix = "com.apple/works.relux.haligward-seat"
+
+	// MaxMacOSPFAnchorChildLen is PF_ANCHOR_NAME_SIZE - 1 on macOS/OpenBSD
+	// (63 bytes for the child anchor segment under "com.apple/").
+	MaxMacOSPFAnchorChildLen = 63
 
 	// MinSeatUID is the minimum macOS user UID eligible for seat firewalling.
 	// System/daemon accounts (< 500) and root (0) are always hard-refused.
@@ -106,12 +114,24 @@ func ValidatePolicy(p Policy) error {
 	return nil
 }
 
-// SubAnchorForSeat returns the isolated per-seat macOS PF sub-anchor path.
+// SubAnchorForSeat returns the isolated per-seat macOS PF direct child
+// sub-anchor path (`com.apple/works.relux.haligward-seat-<seat>`).
+//
+// macOS /etc/pf.conf evaluates `anchor "com.apple/*"`, which matches only
+// 1-level direct children (`com.apple/<name>`), never 2-level grandchildren.
 func SubAnchorForSeat(seatName string) (string, error) {
 	if !validSeatNameRE.MatchString(seatName) {
 		return "", fmt.Errorf("seatfirewall: invalid seat name %q", seatName)
 	}
-	return MacOSAnchorPrefix + "/" + seatName, nil
+	anchor := MacOSAnchorPrefix + "-" + seatName
+	child, ok := strings.CutPrefix(anchor, "com.apple/")
+	if !ok || strings.Contains(child, "/") {
+		return "", fmt.Errorf("seatfirewall: invalid macOS PF anchor depth for %q (must be direct child of com.apple)", anchor)
+	}
+	if len(child) == 0 || len(child) > MaxMacOSPFAnchorChildLen {
+		return "", fmt.Errorf("seatfirewall: macOS PF child anchor %q exceeds %d bytes", child, MaxMacOSPFAnchorChildLen)
+	}
+	return anchor, nil
 }
 
 // Plan compiles a dry-run macOS PF sub-anchor plan and runs mechanical rule

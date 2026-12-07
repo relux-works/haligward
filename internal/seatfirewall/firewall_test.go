@@ -20,7 +20,7 @@ func TestMacOSPFBackendPlanAndScopedTeardown(t *testing.T) {
 	if !plan.DryRun {
 		t.Fatal("expected DryRun=true")
 	}
-	wantAnchor := "com.apple/works.relux.haligward-seat/fleettest"
+	wantAnchor := "com.apple/works.relux.haligward-seat-fleettest"
 	if plan.Anchor != wantAnchor {
 		t.Fatalf("Anchor = %q, want %q", plan.Anchor, wantAnchor)
 	}
@@ -30,7 +30,7 @@ func TestMacOSPFBackendPlanAndScopedTeardown(t *testing.T) {
 	if !strings.Contains(plan.Rules, "block return out quick proto { tcp udp } all user 503") {
 		t.Fatalf("missing tcp/udp block rule:\n%s", plan.Rules)
 	}
-	if plan.TeardownCommand != `pfctl -a "com.apple/works.relux.haligward-seat/fleettest" -F all && pfctl -X "${pf_enable_token:?missing PF enable token}"` {
+	if plan.TeardownCommand != `pfctl -a "com.apple/works.relux.haligward-seat-fleettest" -F all && pfctl -X "${pf_enable_token:?missing PF enable token}"` {
 		t.Fatalf("unexpected teardown command: %q", plan.TeardownCommand)
 	}
 	// Teardown MUST NEVER be global flush.
@@ -39,6 +39,69 @@ func TestMacOSPFBackendPlanAndScopedTeardown(t *testing.T) {
 	}
 	if err := fw.ValidateRules(503, plan.Rules); err != nil {
 		t.Fatalf("ValidateRules rejected generated rules: %v", err)
+	}
+}
+
+func TestMacOSPFSubAnchorIsDirectChildOfComApple(t *testing.T) {
+	fw := NewMacOSPFBackend()
+	maxSeat := "a" + strings.Repeat("b", 28) // 29 chars: maximum allowed by validSeatNameRE
+
+	for _, seat := range []string{"fleettest", "hw_seat-01", maxSeat} {
+		t.Run(seat, func(t *testing.T) {
+			anchor, err := SubAnchorForSeat(seat)
+			if err != nil {
+				t.Fatalf("SubAnchorForSeat(%q) failed: %v", seat, err)
+			}
+			want := "com.apple/works.relux.haligward-seat-" + seat
+			if anchor != want {
+				t.Fatalf("SubAnchorForSeat(%q) = %q, want %q", seat, anchor, want)
+			}
+			// macOS /etc/pf.conf `anchor "com.apple/*"` evaluates ONLY direct
+			// 1-level children (exactly one '/'), never 2-level grandchildren.
+			if strings.Count(anchor, "/") != 1 {
+				t.Fatalf("anchor %q has %d slashes, want 1 (direct child of com.apple)", anchor, strings.Count(anchor, "/"))
+			}
+			child, ok := strings.CutPrefix(anchor, "com.apple/")
+			if !ok || strings.Contains(child, "/") {
+				t.Fatalf("anchor %q is not a direct child of com.apple/", anchor)
+			}
+			if len(child) > MaxMacOSPFAnchorChildLen {
+				t.Fatalf("child anchor %q len=%d exceeds MaxMacOSPFAnchorChildLen=%d", child, len(child), MaxMacOSPFAnchorChildLen)
+			}
+
+			plan, err := fw.Plan(Policy{
+				SeatName:    seat,
+				SeatUID:     503,
+				OperatorUID: 501,
+				ProxyPort:   41234,
+			})
+			if err != nil {
+				t.Fatalf("Plan(%q) failed: %v", seat, err)
+			}
+			if plan.Anchor != want {
+				t.Fatalf("plan.Anchor = %q, want %q", plan.Anchor, want)
+			}
+			if strings.Contains(plan.Rules, "works.relux.haligward-seat/") || !strings.Contains(plan.Rules, want) {
+				t.Fatalf("plan.Rules used wrong anchor format:\n%s", plan.Rules)
+			}
+			if strings.Contains(plan.TeardownCommand, "works.relux.haligward-seat/") || !strings.Contains(plan.TeardownCommand, want) {
+				t.Fatalf("plan.TeardownCommand used wrong anchor format: %q", plan.TeardownCommand)
+			}
+			if strings.Contains(plan.InspectCommand, "works.relux.haligward-seat/") || !strings.Contains(plan.InspectCommand, want) {
+				t.Fatalf("plan.InspectCommand used wrong anchor format: %q", plan.InspectCommand)
+			}
+			joinedApply := strings.Join(plan.ApplyCommands, "\n")
+			if strings.Contains(joinedApply, "works.relux.haligward-seat/") || !strings.Contains(joinedApply, want) {
+				t.Fatalf("plan.ApplyCommands used wrong anchor format:\n%s", joinedApply)
+			}
+		})
+	}
+
+	// Negative checks: embedded slash or over-length seat name must be rejected.
+	for _, badSeat := range []string{"a/b", "a" + strings.Repeat("b", 29), "../escape"} {
+		if got, err := SubAnchorForSeat(badSeat); err == nil {
+			t.Fatalf("SubAnchorForSeat(%q) unexpectedly succeeded with %q", badSeat, got)
+		}
 	}
 }
 
