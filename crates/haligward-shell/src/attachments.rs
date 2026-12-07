@@ -291,6 +291,12 @@ fn probe_one(
     };
     let mut command = Command::new(&entry.executable);
     command.args(entry.args.as_deref().unwrap_or_default()).env_clear();
+    if !ctx.workspace.is_empty() {
+        let workspace_dir = Path::new(ctx.workspace);
+        if workspace_dir.is_dir() {
+            command.current_dir(workspace_dir);
+        }
+    }
     for key in ["PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);

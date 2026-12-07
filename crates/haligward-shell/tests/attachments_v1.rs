@@ -969,3 +969,112 @@ fn conf017_antigravity_seat_zero_symlink_sync_and_preservation() -> Result {
     assert_eq!(fs::read_to_string(solo_cli.join("history.jsonl"))?, "{\"live\":true}\n");
     Ok(())
 }
+
+#[test]
+fn bug010_attachment_provider_sets_current_dir_to_existing_workspace() -> Result {
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let root = temp.path();
+    let home = root.join("home");
+    let workspace = root.join("seat-workspace");
+    let caller_cwd = root.join("caller-cwd");
+    let not_a_dir = root.join("not-a-dir.txt");
+    let missing_dir = root.join("does-not-exist");
+    fs::create_dir_all(home.join(".haligward"))?;
+    fs::create_dir_all(&workspace)?;
+    fs::create_dir_all(&caller_cwd)?;
+    fs::write(&not_a_dir, "plain file")?;
+
+    let cwd_provider = write_exec(
+        &root.join("cwd-provider.sh"),
+        "#!/bin/sh\ncat >/dev/null\nCWD=$(pwd -P)\nprintf '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-cwd\",\"status\":\"ok\",\"env\":{\"MOCK_PROVIDER_CWD\":\"%s\"},\"warnings\":[],\"error\":null,\"ingress\":true}\\n' \"$CWD\"\n",
+    )?;
+    let cfg_path = home.join(".haligward/config.json");
+    fs::write(
+        &cfg_path,
+        serde_json::to_vec(&json!({
+            "schema_version": 12,
+            "skills_root": root.join("skills"),
+            "projects": {},
+            "attachments": {
+                "board": {
+                    "executable": cwd_provider,
+                    "allowed_env_keys": ["MOCK_PROVIDER_CWD"],
+                    "ingress_args": ["watch"],
+                    "timeout_seconds": 10
+                }
+            }
+        }))?,
+    )?;
+    let mut paths = ConfigPaths::new(&home, Some(cfg_path));
+    paths.system_config_path = root.join("system.json");
+    let store = ConfigStore::new(paths);
+    let decls = vec![SeatAttachment { slot: "board".into(), required: true, params: BTreeMap::new() }];
+    let session_dir = root.join("sessions/cwdseat");
+
+    // 1. Positive (library): existing workspace dir sets child current_dir to workspace.
+    let ws_str = workspace.to_str().ok_or("utf8")?;
+    let ctx_ok = AttachmentContext {
+        op: "prepare",
+        seat: "cwdseat",
+        profile: "starter",
+        workspace: ws_str,
+        session_dir: &session_dir,
+    };
+    let run_ok = run_seat_attachments(&store, &ctx_ok, &decls, false)?;
+    assert_eq!(run_ok.snapshot.overall_status, AttachmentStatus::Ok);
+    assert!(run_ok.required_failure.is_none());
+    assert_eq!(run_ok.env.get("MOCK_PROVIDER_CWD").map(String::as_str), Some(ws_str));
+
+    // 2. Positive (CLI `attachment resolve`): even when haligward is invoked from another cwd,
+    //    the spawned attachment provider runs with current_dir == launch.json `cwd`.
+    let seat_dir = home.join(".haligward/sanctuary/sessions/cwdseat");
+    fs::create_dir_all(&seat_dir)?;
+    fs::write(
+        seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "cwdseat",
+            "environment": "starter",
+            "harness": "antigravity",
+            "cwd": workspace,
+            "backend": "native",
+            "attachments": [{"slot": "board", "required": true}]
+        }))?,
+    )?;
+    let mut cli = Command::new(haligward()?);
+    for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+        for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG", "RUNTIME_PROVIDER", "SESSION_HOST"] {
+            cli.env_remove(format!("{prefix}_{suffix}"));
+        }
+    }
+    let out = cli
+        .current_dir(&caller_cwd)
+        .env("HOME", &home)
+        .args(["attachment", "resolve", "--seat", "cwdseat", "--json"])
+        .output()?;
+    assert!(out.status.success(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+    let resolved = parse_json(&out.stdout)?;
+    assert_eq!(resolved.pointer("/ingress/0/env/MOCK_PROVIDER_CWD"), Some(&json!(ws_str)));
+    assert_ne!(resolved.pointer("/ingress/0/env/MOCK_PROVIDER_CWD"), Some(&json!(caller_cwd.to_str().ok_or("utf8")?)));
+
+    // 3. Negative/guard: empty, missing, or non-directory workspace does NOT fail spawn with ENOENT/ENOTDIR
+    //    and leaves the provider inheriting the parent cwd.
+    let parent_cwd = fs::canonicalize(std::env::current_dir()?)?;
+    for bad_ws in ["", missing_dir.to_str().ok_or("utf8")?, not_a_dir.to_str().ok_or("utf8")?] {
+        let ctx_bad = AttachmentContext {
+            op: "check",
+            seat: "cwdseat",
+            profile: "starter",
+            workspace: bad_ws,
+            session_dir: &session_dir,
+        };
+        let run_bad = run_seat_attachments(&store, &ctx_bad, &decls, false)?;
+        assert_eq!(run_bad.snapshot.overall_status, AttachmentStatus::Ok, "workspace={bad_ws:?}");
+        assert_eq!(
+            run_bad.env.get("MOCK_PROVIDER_CWD").map(String::as_str),
+            parent_cwd.to_str(),
+            "workspace={bad_ws:?} must not chdir"
+        );
+    }
+    Ok(())
+}
