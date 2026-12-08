@@ -1078,3 +1078,140 @@ fn bug010_attachment_provider_sets_current_dir_to_existing_workspace() -> Result
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn bug015_attachment_resolve_succeeds_under_strict_seatbelt_sbpl() -> Result {
+    let temp = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+    let root = temp.path();
+    let seats = root.join("seats");
+    let seat_a = seats.join("seat-a");
+    let seat_b = seats.join("seat-b");
+    let sanc = seat_a.join(".haligward/sanctuary");
+    let sess_dir = sanc.join("sessions/seat-a-lead");
+    let workspace = seat_a.join("work");
+    for dir in [&seats, &seat_a, &seat_b, &seat_a.join(".haligward"), &sanc, &sanc.join("sessions"), &sess_dir, &workspace] {
+        fs::create_dir_all(dir)?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    fs::write(seat_b.join("sibling-secret.txt"), "must-stay-unreadable\n")?;
+
+    let provider = write_exec(
+        &root.join("mock_comms.sh"),
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"protocol\":\"attachment-provider/v1\",\"provider\":\"mock-comms\",\"status\":\"ok\",\"env\":{\"MOCK_COMMS_SOCK\":\"/tmp/mock.sock\"},\"ingress\":true}'\n",
+    )?;
+    fs::write(
+        seat_a.join(".haligward/config.json"),
+        serde_json::to_vec(&json!({
+            "schema_version": 12,
+            "skills_root": seat_a.join(".haligward/skills"),
+            "projects": {},
+            "attachments": {
+                "comms": {
+                    "executable": provider,
+                    "allowed_env_keys": ["MOCK_COMMS_SOCK"],
+                    "ingress_args": ["attach-watch"],
+                    "timeout_seconds": 5
+                }
+            }
+        }))?,
+    )?;
+    fs::set_permissions(seat_a.join(".haligward/config.json"), fs::Permissions::from_mode(0o600))?;
+    fs::write(
+        sess_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "seat-a-lead",
+            "environment": "starter",
+            "harness": "antigravity",
+            "cwd": workspace,
+            "backend": "native",
+            "attachments": [{"slot": "comms", "required": true}]
+        }))?,
+    )?;
+    fs::set_permissions(sess_dir.join("launch.json"), fs::Permissions::from_mode(0o600))?;
+
+    let sb_path = root.join("seat-a.sb");
+    let sb_profile = format!(
+        "(version 1)\n\
+         (allow default)\n\
+         (deny network*)\n\
+         (deny file-write* (subpath \"{}\"))\n\
+         (deny file-read-data (subpath \"{}\"))\n\
+         (allow file-write* (subpath \"{}\"))\n\
+         (allow file-read-data (subpath \"{}\"))\n",
+        seats.display(),
+        seats.display(),
+        seat_a.display(),
+        seat_a.display(),
+    );
+    fs::write(&sb_path, sb_profile)?;
+
+    let sandbox_run = |program: &Path, args: &[&str]| -> Result<Output> {
+        let mut cmd = Command::new("/usr/bin/sandbox-exec");
+        for prefix in ["HALIGWARD", "ARCHON", "CURATOR"] {
+            for suffix in ["CONFIG", "HOME", "SYSTEM_CONFIG", "RUNTIME_PROVIDER", "SESSION_HOST"] {
+                cmd.env_remove(format!("{prefix}_{suffix}"));
+            }
+        }
+        Ok(cmd
+            .env("HOME", &seat_a)
+            .arg("-f")
+            .arg(&sb_path)
+            .arg(program)
+            .args(args)
+            .output()?)
+    };
+
+    // 1. Positive: `haligward attachment resolve` succeeds under strict SBPL with ingress populated.
+    let hw = haligward()?;
+    let sanc_str = sanc.to_str().ok_or("utf8")?;
+    let out = sandbox_run(
+        &hw,
+        &["attachment", "resolve", "--seat", "seat-a-lead", "--home", sanc_str, "--json"],
+    )?;
+    assert!(
+        out.status.success(),
+        "expected exit 0 under Seatbelt SBPL; code={:?} stdout={} stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let resolved = parse_json(&out.stdout)?;
+    assert_eq!(resolved.get("protocol"), Some(&json!(ATTACHMENTS_RESOLVED_PROTOCOL)));
+    assert_eq!(resolved.pointer("/startup_attachments/overall_status"), Some(&json!("ok")));
+    assert_eq!(resolved.pointer("/ingress/0/slot"), Some(&json!("comms")));
+    assert_eq!(resolved.pointer("/ingress/0/args"), Some(&json!(["attach-watch"])));
+    assert_eq!(
+        resolved.pointer("/ingress/0/env/MOCK_COMMS_SOCK"),
+        Some(&json!("/tmp/mock.sock"))
+    );
+    assert!(sess_dir.join("startup.log").is_file());
+    assert_eq!(fs::metadata(sess_dir.join("startup.log"))?.permissions().mode() & 0o777, 0o600);
+
+    // 2. Negative 1: cross-seat isolation remains enforced (`readdir` of shared parent and sibling denied).
+    let ls_parent = sandbox_run(Path::new("/bin/ls"), &[seats.to_str().ok_or("utf8")?])?;
+    assert!(!ls_parent.status.success(), "shared seats parent must remain unreadable under SBPL");
+    let ls_sibling = sandbox_run(Path::new("/bin/ls"), &[seat_b.to_str().ok_or("utf8")?])?;
+    assert!(!ls_sibling.status.success(), "sibling seat must remain unreadable under SBPL");
+
+    // 3. Negative 2: symlinks inside allowed seat tree still fail closed under Seatbelt SBPL.
+    let link_seat = sanc.join("sessions/seat-a-link");
+    std::os::unix::fs::symlink(&sess_dir, &link_seat)?;
+    let link_dir_out = sandbox_run(
+        &hw,
+        &["attachment", "resolve", "--seat", "seat-a-link", "--home", sanc_str, "--json"],
+    )?;
+    assert!(!link_dir_out.status.success(), "symlinked session dir must fail closed");
+
+    let leaf_seat = sanc.join("sessions/seat-a-leaf");
+    fs::create_dir_all(&leaf_seat)?;
+    fs::set_permissions(&leaf_seat, fs::Permissions::from_mode(0o700))?;
+    std::os::unix::fs::symlink(sess_dir.join("launch.json"), leaf_seat.join("launch.json"))?;
+    let link_leaf_out = sandbox_run(
+        &hw,
+        &["attachment", "resolve", "--seat", "seat-a-leaf", "--home", sanc_str, "--json"],
+    )?;
+    assert!(!link_leaf_out.status.success(), "symlinked launch.json must fail closed");
+    Ok(())
+}

@@ -92,6 +92,20 @@ impl From<nix::errno::Errno> for ProfileError {
         Self::Io(std::io::Error::from_raw_os_error(error as i32))
     }
 }
+#[cfg(target_os = "macos")]
+fn dir_open_flags() -> nix::fcntl::OFlag {
+    // Open directories for search/traversal (O_SEARCH = O_EXEC | O_DIRECTORY) rather
+    // than O_RDONLY so ancestor directories denied `file-read-data` by macOS Seatbelt
+    // SBPL (e.g. shared seat roots) can still be safely traversed via openat/fstatat
+    // without enabling `readdir` on forbidden ancestors.
+    nix::fcntl::OFlag::from_bits_retain(nix::libc::O_SEARCH)
+        | nix::fcntl::OFlag::O_DIRECTORY
+        | nix::fcntl::OFlag::O_CLOEXEC
+}
+#[cfg(not(target_os = "macos"))]
+fn dir_open_flags() -> nix::fcntl::OFlag {
+    nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_CLOEXEC
+}
 fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
     use nix::{
         fcntl::{OFlag, open, openat},
@@ -103,11 +117,7 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
     } else {
         std::env::current_dir()?.join(path)
     };
-    let mut dir = Descriptor(open(
-        Path::new("/"),
-        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC,
-        Mode::empty(),
-    )?);
+    let mut dir = Descriptor(open(Path::new("/"), dir_open_flags(), Mode::empty())?);
     let mut owned = false;
     for component in absolute.components() {
         let part = match component {
@@ -115,7 +125,7 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
             std::path::Component::Normal(part) => Path::new(part),
             _ => return Err(CoreError::PathEscapeRefused.into()),
         };
-        let mut flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW;
+        let mut flags = dir_open_flags() | OFlag::O_NOFOLLOW;
         let entry = fstatat(Some(dir.0), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW);
         match entry {
             // System-owned aliases such as /var and /tmp are trusted only above
@@ -127,6 +137,9 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
             {
                 flags.remove(OFlag::O_NOFOLLOW);
             }
+            Ok(meta) if meta.st_mode & nix::libc::S_IFMT == nix::libc::S_IFLNK => {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
             Err(nix::errno::Errno::ENOENT) if create => {
                 match mkdirat(Some(dir.0), part, Mode::from_bits_truncate(0o700)) {
                     Ok(()) => dir.sync()?,
@@ -137,7 +150,17 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
             Err(e) => return Err(e.into()),
             _ => {}
         }
-        let next = Descriptor(openat(Some(dir.0), part, flags, Mode::empty())?);
+        let next = Descriptor(match openat(Some(dir.0), part, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(nix::errno::Errno::ELOOP) => return Err(CoreError::PathEscapeRefused.into()),
+            Err(nix::errno::Errno::ENOTDIR)
+                if fstatat(Some(dir.0), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+                    .is_ok_and(|m| m.st_mode & nix::libc::S_IFMT == nix::libc::S_IFLNK) =>
+            {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            Err(e) => return Err(e.into()),
+        });
         let meta = fstat(next.0)?;
         if owned && meta.st_uid != Uid::effective().as_raw() {
             return Err(CoreError::PathEscapeRefused.into());
@@ -2752,7 +2775,64 @@ impl ProfileManager {
 }
 #[cfg(test)]
 mod tests {
-    use super::{glob, glob_valid};
+    use super::{CoreError, ProfileError, glob, glob_valid, read_file, reject_symlinks};
+    use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
+
+    #[test]
+    fn reject_symlinks_and_read_file_refuse_symlinks_and_traverse_search_only_parent()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir_in(fs::canonicalize(std::env::temp_dir())?)?;
+        let parent = root.path().join("restricted-parent");
+        let child = parent.join("seat-a");
+        fs::create_dir_all(&child)?;
+        let leaf = child.join("launch.json");
+        fs::write(&leaf, b"{\"ok\":true}\n")?;
+        let link_leaf = child.join("link.json");
+        symlink(&leaf, &link_leaf)?;
+        let link_dir = child.join("link-dir");
+        symlink(&child, &link_dir)?;
+
+        struct RestorePerm(std::path::PathBuf);
+        impl Drop for RestorePerm {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let _guard = RestorePerm(parent.clone());
+
+        #[cfg(target_os = "macos")]
+        {
+            // Execute-only (0o111) parent denies `readdir` (O_RDONLY) even for owner
+            // while still permitting O_SEARCH traversal.
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o111))?;
+            assert!(
+                fs::read_dir(&parent).is_err(),
+                "0o111 parent must deny readdir"
+            );
+        }
+
+        // Positive: reject_symlinks and read_file succeed across the restricted parent.
+        reject_symlinks(&leaf)?;
+        assert_eq!(read_file(&leaf)?, b"{\"ok\":true}\n");
+
+        // Negative 1: leaf symlink fails closed with PathEscapeRefused.
+        assert!(matches!(
+            reject_symlinks(&link_leaf),
+            Err(ProfileError::Core(CoreError::PathEscapeRefused))
+        ));
+        assert!(read_file(&link_leaf).is_err());
+
+        // Negative 2: ancestor symlink fails closed with PathEscapeRefused.
+        assert!(matches!(
+            reject_symlinks(&link_dir.join("launch.json")),
+            Err(ProfileError::Core(CoreError::PathEscapeRefused))
+        ));
+        assert!(matches!(
+            read_file(&link_dir.join("launch.json")),
+            Err(ProfileError::Core(CoreError::PathEscapeRefused))
+        ));
+        Ok(())
+    }
     fn chars(text: &str) -> Vec<char> {
         text.chars().collect()
     }
