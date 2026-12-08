@@ -24,8 +24,9 @@ const (
 	CurrentVersion        = "launch-spec/v1"
 	CurrentRuntimeVersion = "seat-runtime/v1"
 
-	ResumeLast = "last"
-	ResumeNew  = "new"
+	ResumeLast     = "last"
+	ResumeContinue = "continue"
+	ResumeNew      = "new"
 
 	BackendNative = "native"
 	BackendTmux   = "tmux"
@@ -344,7 +345,7 @@ func ResolveResume(spec LaunchSpec, rt *RuntimeSnapshot) (bool, string, string) 
 	switch {
 	case r == "", strings.EqualFold(r, ResumeNew):
 		return false, "", ResumeNew
-	case strings.EqualFold(r, ResumeLast):
+	case strings.EqualFold(r, ResumeLast), strings.EqualFold(r, ResumeContinue):
 		if rt != nil && strings.TrimSpace(rt.LastConversationID) != "" {
 			id := strings.TrimSpace(rt.LastConversationID)
 			return false, id, id

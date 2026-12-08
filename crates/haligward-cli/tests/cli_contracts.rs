@@ -2024,3 +2024,98 @@ fn up_all_and_doctor_live_memoize_git_verification_and_fail_closed_on_tampered_c
     );
     Ok(())
 }
+
+// Claim: explicit CLI `--continue` sets `spec.resume = "last"` and takes strict precedence over
+// saved seat `launch.json` resume values (including `"new"`, `"continue"`, or an explicit ID),
+// while saved seat resume is preserved when neither `--continue` nor `--resume` is passed.
+#[test]
+fn run_continue_precedence_over_saved_seat_resume() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.providers()?;
+    f.install()?;
+    f.ok(&["profile", "use", "starter"])?;
+    let ws = f.root.join("ws");
+    fs::create_dir_all(&ws)?;
+    let seat_dir = f.state().join("sanctuary/sessions/desk");
+    fs::create_dir_all(&seat_dir)?;
+
+    let read_compile_req = || -> Result<Value> {
+        Ok(serde_json::from_slice(&fs::read(
+            f.root.join("provider-log/request-launch-compile"),
+        )?)?)
+    };
+
+    // 1. Without --seat, `--continue` sets both spec.resume="last" and continue=true.
+    f.ok(&["--dry-run", "run", "codex", "--continue"])?;
+    let req = read_compile_req()?;
+    assert_eq!(req.pointer("/spec/resume"), Some(&json!("last")));
+    assert_eq!(req.get("continue"), Some(&json!(true)));
+
+    // 2. Saved seat has resume="new": explicit `--continue` overrides to "last".
+    fs::write(
+        seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "desk",
+            "environment": "starter",
+            "harness": "codex",
+            "cwd": utf8(&ws)?,
+            "resume": "new",
+            "backend": "native"
+        }))?,
+    )?;
+    f.ok(&["--dry-run", "run", "codex", "--seat", "desk", "--continue", "--no-save"])?;
+    let req = read_compile_req()?;
+    assert_eq!(req.pointer("/spec/resume"), Some(&json!("last")));
+    assert_eq!(req.get("continue"), Some(&json!(true)));
+
+    // 3. Saved seat has explicit resume ID: explicit `--continue` still overrides to "last".
+    fs::write(
+        seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "desk",
+            "environment": "starter",
+            "harness": "codex",
+            "cwd": utf8(&ws)?,
+            "resume": "conv-old-123",
+            "backend": "native"
+        }))?,
+    )?;
+    f.ok(&["--dry-run", "run", "codex", "--seat", "desk", "--continue", "--no-save"])?;
+    let req = read_compile_req()?;
+    assert_eq!(req.pointer("/spec/resume"), Some(&json!("last")));
+    assert_eq!(req.get("continue"), Some(&json!(true)));
+
+    // 4. Saved seat has resume="continue": omitting CLI flags preserves saved resume="continue".
+    fs::write(
+        seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "desk",
+            "environment": "starter",
+            "harness": "codex",
+            "cwd": utf8(&ws)?,
+            "resume": "continue",
+            "backend": "native"
+        }))?,
+    )?;
+    f.ok(&["--dry-run", "run", "codex", "--seat", "desk", "--no-save"])?;
+    let req = read_compile_req()?;
+    assert_eq!(req.pointer("/spec/resume"), Some(&json!("continue")));
+    assert_eq!(req.get("continue"), Some(&json!(false)));
+
+    // 5. Explicit `--resume new` overrides saved resume="continue".
+    f.ok(&["--dry-run", "run", "codex", "--seat", "desk", "--resume", "new", "--no-save"])?;
+    let req = read_compile_req()?;
+    assert_eq!(req.pointer("/spec/resume"), Some(&json!("new")));
+    assert_eq!(req.get("continue"), Some(&json!(false)));
+
+    // 6. Negative: combining `--continue` and `--resume` with `--seat` still refuses fail-closed.
+    f.refused(
+        &["--dry-run", "run", "codex", "--seat", "desk", "--continue", "--resume", "new"],
+        "invalid_knob_value",
+    )?;
+    Ok(())
+}

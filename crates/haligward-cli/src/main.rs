@@ -1279,8 +1279,13 @@ impl Cli {
         } else {
             None
         };
+        let cli_resume = if args.has("continue") {
+            Some("last")
+        } else {
+            args.get("resume")
+        };
         let mut spec = LaunchSpec::parse(&serde_json::to_vec(
-            &json!({"version":"launch-spec/v1","seat":seat_name,"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":cwd,"permissions":args.get("permissions"),"resume":args.get("resume"),"backend":"native"}),
+            &json!({"version":"launch-spec/v1","seat":seat_name,"harness":harness.canonical(),"environment":profile,"model":args.get("model"),"effort":args.get("reasoning").or(args.get("effort")),"cwd":cwd,"permissions":args.get("permissions"),"resume":cli_resume,"backend":"native"}),
         )?)?;
         if let Some((saved, _)) = &saved_seat {
             if spec.model.is_none() {
