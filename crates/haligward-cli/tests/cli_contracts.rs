@@ -2119,3 +2119,83 @@ fn run_continue_precedence_over_saved_seat_resume() -> Result {
     )?;
     Ok(())
 }
+
+// Claim: `haligward up` and `haligward up --attach` surface `reply.seats[*].quarantine_skipped`
+// as a 1-line `[WARN]` stderr banner without polluting stdout JSON, and emit no quarantine warning
+// when `quarantine_skipped` is absent.
+#[test]
+fn up_surfaces_quarantine_skipped_warning_on_stderr() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.providers()?;
+    f.install()?;
+    f.ok(&["profile", "use", "starter"])?;
+    let ws = f.root.join("ws");
+    fs::create_dir_all(&ws)?;
+    let seat_dir = f.state().join("sanctuary/sessions/desk");
+    fs::create_dir_all(&seat_dir)?;
+    fs::write(
+        seat_dir.join("launch.json"),
+        serde_json::to_vec(&json!({
+            "version": "launch-spec/v1",
+            "seat": "desk",
+            "environment": "starter",
+            "harness": "codex",
+            "cwd": utf8(&ws)?,
+            "resume": "last",
+            "backend": "native"
+        }))?,
+    )?;
+
+    let session = f.root.join("figantuary");
+    script(
+        &session,
+        "#!/bin/sh\ncmd=\"$1\"\nprintf '%s\\n' \"$@\" >> \"$LOG/session-args\"\ncat > \"$LOG/session-$cmd\"\nif [ \"$cmd\" = \"up\" ]; then\n  printf '%s\\n' '{\"ok\":true,\"seats\":[{\"seat\":\"desk\",\"status\":\"started\",\"ok\":true,\"quarantine_skipped\":{\"conversation_id\":\"conv-bad-7\",\"reason\":\"dead_session_loop\",\"quarantined_at\":\"2026-12-08T13:00:00Z\"}}]}'\nelse\n  printf '%s\\n' '{\"ok\":true}'\nfi\n",
+    )?;
+
+    // 1. Positive (`up`): stdout remains valid JSON; stderr carries 1-line [WARN] banner.
+    let up_out = f.command().args(["up", "desk"]).output()?;
+    assert!(up_out.status.success(), "{}", String::from_utf8_lossy(&up_out.stderr));
+    let up_json: Value = serde_json::from_slice(&up_out.stdout)?;
+    assert_eq!(
+        up_json.pointer("/seats/0/quarantine_skipped/conversation_id"),
+        Some(&json!("conv-bad-7"))
+    );
+    let up_err = String::from_utf8(up_out.stderr)?;
+    let warn_lines: Vec<&str> = up_err.lines().filter(|l| l.starts_with("[WARN]")).collect();
+    assert_eq!(warn_lines.len(), 1, "expected 1 [WARN] line, got: {up_err}");
+    assert_eq!(
+        warn_lines[0],
+        "[WARN] seat desk: skipped resume for quarantined conversation conv-bad-7 (reason=dead_session_loop, at=2026-12-08T13:00:00Z); clear with: haligward up desk --fresh --attach"
+    );
+
+    // 2. Positive (`up --attach`): stderr still emits [WARN] banner before attach runs.
+    let att_out = f.command().args(["up", "desk", "--attach"]).output()?;
+    assert!(att_out.status.success(), "{}", String::from_utf8_lossy(&att_out.stderr));
+    let att_err = String::from_utf8(att_out.stderr)?;
+    assert!(
+        att_err.lines().any(|l| l == warn_lines[0]),
+        "expected quarantine banner on --attach stderr, got: {att_err}"
+    );
+    assert!(f.root.join("provider-log/session-attach").exists());
+
+    // 3. Negative: seat without `quarantine_skipped` emits no quarantine banner on stderr,
+    // and `--fresh` forwards `--fresh` to session_host CLI args alongside payload.fresh.
+    script(
+        &session,
+        "#!/bin/sh\ncmd=\"$1\"\nprintf '%s\\n' \"$@\" >> \"$LOG/session-args\"\ncat > \"$LOG/session-$cmd\"\nprintf '%s\\n' '{\"ok\":true,\"seats\":[{\"seat\":\"desk\",\"status\":\"started\",\"ok\":true}]}'\n",
+    )?;
+    let clean_out = f.command().args(["up", "desk", "--fresh"]).output()?;
+    assert!(clean_out.status.success(), "{}", String::from_utf8_lossy(&clean_out.stderr));
+    let clean_err = String::from_utf8(clean_out.stderr)?;
+    assert!(
+        !clean_err.contains("[WARN]") && !clean_err.contains("quarantined"),
+        "unexpected stderr warning: {clean_err}"
+    );
+    let session_args = fs::read_to_string(f.root.join("provider-log/session-args"))?;
+    assert!(
+        session_args.lines().any(|l| l == "--fresh"),
+        "expected --fresh forwarded in session_host args, got: {session_args}"
+    );
+    Ok(())
+}

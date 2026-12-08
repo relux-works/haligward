@@ -166,6 +166,92 @@ fn sanitize_token(token: &str) -> String {
         .take(48)
         .collect()
 }
+fn clean_banner_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
+    let Some(raw) = raw else {
+        return fallback.into();
+    };
+    let mut out = String::new();
+    let mut count = 0usize;
+    let mut chars = raw.chars().peekable();
+    let mut prev_space = true;
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            } else if chars.peek() == Some(&']') {
+                chars.next();
+                while let Some(c) = chars.next() {
+                    if c == '\x07' {
+                        break;
+                    }
+                    if c == '\x1b' && chars.peek() == Some(&'\\') {
+                        chars.next();
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space && count < max_chars {
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+            continue;
+        }
+        if count >= max_chars {
+            break;
+        }
+        out.push(ch);
+        count += 1;
+        prev_space = false;
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        fallback.into()
+    } else {
+        trimmed.into()
+    }
+}
+fn render_quarantine_skipped_banner(seat_entry: &Value) -> Option<String> {
+    let skipped = seat_entry.get("quarantine_skipped")?.as_object()?;
+    let seat_raw = seat_entry.get("seat").and_then(Value::as_str).unwrap_or("");
+    let seat_clean = sanitize_token(&clean_banner_field(Some(seat_raw), "", 48));
+    let seat = if seat_clean.is_empty() {
+        "<unknown>".to_owned()
+    } else {
+        seat_clean
+    };
+    let conv = clean_banner_field(
+        skipped.get("conversation_id").and_then(Value::as_str),
+        "<unknown>",
+        128,
+    );
+    let reason = clean_banner_field(
+        skipped.get("reason").and_then(Value::as_str),
+        "unknown",
+        160,
+    );
+    let at = clean_banner_field(
+        skipped.get("quarantined_at").and_then(Value::as_str),
+        "",
+        64,
+    );
+    let meta = if at.is_empty() {
+        format!("reason={reason}")
+    } else {
+        format!("reason={reason}, at={at}")
+    };
+    Some(format!(
+        "[WARN] seat {seat}: skipped resume for quarantined conversation {conv} ({meta}); clear with: haligward up {seat} --fresh --attach"
+    ))
+}
 fn profile_error(e: ProfileError) -> ShellError {
     match e {
         ProfileError::Shell(e) => *e,
@@ -1592,6 +1678,9 @@ impl Cli {
             store.active_home().to_string_lossy().into_owned(),
             "--json".into(),
         ]);
+        if fresh {
+            provider_args.push("--fresh".into());
+        }
         if restart {
             provider_args.push("--restart".into());
         }
@@ -1639,6 +1728,14 @@ impl Cli {
         });
         if any_failed && let Some(obj) = reply.as_object_mut() {
             obj.entry("ok").or_insert(Value::Bool(false));
+        }
+        if let Some(seats) = reply.get("seats").and_then(Value::as_array) {
+            let mut stderr = io::stderr().lock();
+            for seat_entry in seats {
+                if let Some(banner) = render_quarantine_skipped_banner(seat_entry) {
+                    let _ = output(&mut stderr, banner);
+                }
+            }
         }
         if attach {
             let seat = args.required("seat")?;
@@ -2742,9 +2839,62 @@ fn main() -> ExitCode {
 }
 #[cfg(test)]
 mod tests {
-    use super::{json, preview_publication};
+    use super::{json, preview_publication, render_quarantine_skipped_banner};
     use std::{fs, os::unix::fs::symlink, path::Path};
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn quarantine_skipped_banner_formats_sanitizes_and_skips_clean_seats() -> TestResult {
+        let full = render_quarantine_skipped_banner(&json!({
+            "seat": "desk",
+            "ok": true,
+            "quarantine_skipped": {
+                "conversation_id": "conv-bad-7",
+                "reason": "dead_session_loop",
+                "quarantined_at": "2026-12-08T13:00:00Z"
+            }
+        }))
+        .ok_or("expected full banner")?;
+        assert_eq!(
+            full,
+            "[WARN] seat desk: skipped resume for quarantined conversation conv-bad-7 (reason=dead_session_loop, at=2026-12-08T13:00:00Z); clear with: haligward up desk --fresh --attach"
+        );
+
+        let fallback = render_quarantine_skipped_banner(&json!({
+            "seat": "desk",
+            "quarantine_skipped": {
+                "conversation_id": "   ",
+                "reason": "",
+                "quarantined_at": ""
+            }
+        }))
+        .ok_or("expected fallback banner")?;
+        assert_eq!(
+            fallback,
+            "[WARN] seat desk: skipped resume for quarantined conversation <unknown> (reason=unknown); clear with: haligward up desk --fresh --attach"
+        );
+
+        let sanitized = render_quarantine_skipped_banner(&json!({
+            "seat": "desk\x1b[31m",
+            "quarantine_skipped": {
+                "conversation_id": "conv\x1b[31m-9\nforged",
+                "reason": "bad\x1b]0;title\x07\r\nloop",
+                "quarantined_at": "2026-12-08T13:00:00Z\n"
+            }
+        }))
+        .ok_or("expected sanitized banner")?;
+        assert!(!sanitized.contains('\n') && !sanitized.contains('\r') && !sanitized.contains('\x1b'), "{sanitized}");
+        assert!(sanitized.contains("seat desk: skipped resume for quarantined conversation conv-9 forged (reason=bad loop, at=2026-12-08T13:00:00Z); clear with: haligward up desk --fresh --attach"), "{sanitized}");
+
+        for clean in [
+            json!({"seat": "desk", "ok": true}),
+            json!({"seat": "desk", "quarantine_skipped": null}),
+            json!({"seat": "desk", "quarantine_skipped": "not-an-object"}),
+        ] {
+            assert_eq!(render_quarantine_skipped_banner(&clean), None);
+        }
+        Ok(())
+    }
 
     // Claim (P0-1): the dry-run preview copy keeps a credential entry's presence but never its bytes
     // — a recorded passthrough path a harness replaced with a regular file, `auth.json`, a
