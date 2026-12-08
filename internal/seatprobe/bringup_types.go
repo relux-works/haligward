@@ -107,9 +107,10 @@ type SeatUpResult struct {
 	UID          int                  `json:"uid,omitempty"`
 	Home         string               `json:"home"`
 	ManifestPath string               `json:"manifest_path,omitempty"`
-	DryRun       bool                 `json:"dry_run"`
-	OK           bool                 `json:"ok"`
-	Proxy        ProxyCheckResult     `json:"proxy"`
+	DryRun         bool                    `json:"dry_run"`
+	OK             bool                    `json:"ok"`
+	ResourcePolicy *ResolvedResourcePolicy `json:"resource_policy,omitempty"`
+	Proxy          ProxyCheckResult        `json:"proxy"`
 	Sandbox      SandboxCheckResult   `json:"sandbox"`
 	PF           PFCheckResult        `json:"pf"`
 	Sanctuary    SanctuaryCheckResult `json:"sanctuary"`

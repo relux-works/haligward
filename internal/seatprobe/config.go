@@ -165,8 +165,9 @@ type SeatConfig struct {
 	Hidden     bool                  `json:"hidden"`
 	Harnesses  []string              `json:"harnesses,omitempty"`
 	Plugins    *SeatPluginsConfig    `json:"plugins,omitempty"`
-	ZeroSecret *SeatZeroSecretConfig `json:"zero_secret,omitempty"`
-	Runtime    *SeatRuntimeConfig    `json:"runtime,omitempty"`
+	ZeroSecret     *SeatZeroSecretConfig `json:"zero_secret,omitempty"`
+	Runtime        *SeatRuntimeConfig    `json:"runtime,omitempty"`
+	ResourcePolicy *SeatResourcePolicy   `json:"resource_policy,omitempty"`
 }
 
 // SeatMarker is written into <home>/.haligward-seat.json by provision --apply
@@ -448,6 +449,9 @@ func (c SeatConfig) Validate(sctx SafetyContext) error {
 		if err := validateSeatRuntimeConfig(c.Seat, c.Home, c.Group, *c.Runtime); err != nil {
 			return err
 		}
+	}
+	if _, err := ValidateResourcePolicy(c.ResourcePolicy); err != nil {
+		return err
 	}
 	return nil
 }

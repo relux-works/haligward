@@ -715,14 +715,14 @@ func sandboxValidateSpec(cred *ExecCredential, profilePath string) ExecSpec {
 	}
 }
 
-func sandboxStartSpec(cfg SeatConfig, cred *ExecCredential, profilePath, proxyListenAddr string) ExecSpec {
+func sandboxStartSpec(cfg SeatConfig, cred *ExecCredential, profilePath, proxyListenAddr string, rp ResolvedResourcePolicy) ExecSpec {
 	inner := startSpecWithProxy(cfg, cred, proxyListenAddr)
 	args := make([]string, 0, len(inner.Args)+3)
 	args = append(args, "-f", profilePath, inner.Binary)
 	args = append(args, inner.Args...)
 	inner.Binary = sandboxExecBinary
 	inner.Args = args
-	return inner
+	return wrapWithResourcePolicy(inner, rp)
 }
 
 func (e seatEngine) run(ctx context.Context, spec ExecSpec) (ExecResult, error) {
@@ -2433,6 +2433,14 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 	if err = checkSandboxBinary(); err != nil {
 		return err
 	}
+	rp, err := ValidateResourcePolicy(cfg.ResourcePolicy)
+	if err != nil {
+		return err
+	}
+	if err = checkResourcePolicyBinaries(rp); err != nil {
+		return err
+	}
+	r.ResourcePolicy = &rp
 	if err = checkSeatFiles(ctx, cfg, cred.UID); err != nil {
 		if !o.DryRun || e.euid == 0 || !errors.Is(err, os.ErrPermission) {
 			return err
@@ -2490,7 +2498,7 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 	}
 	r.Sanctuary = SanctuaryCheckResult{Socket: rt.Socket, Execution: rt.Execution}
 	validateSpec := sandboxValidateSpec(cred, profilePath)
-	start := sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr)
+	start := sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr, rp)
 	if o.DryRun {
 		r.Steps = append(r.Steps, LifecycleStep{Name: "sandbox_profile", Status: "planned", Detail: profilePath})
 		if _, err = e.step(ctx, &r.Steps, "sandbox_validate", validateSpec, true); err != nil {
@@ -2529,7 +2537,7 @@ func (e seatEngine) up(ctx context.Context, m registeredManifest, o SeatUpOption
 		return err
 	}
 	// Refresh start spec now that <seatHome>/.tmp is provisioned so TMPDIR points inside seatHome.
-	start = sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr)
+	start = sandboxStartSpec(cfg, cred, profilePath, r.Proxy.ListenAddr, rp)
 
 	publishedProfile := false
 	launchedNew := false
@@ -3221,6 +3229,9 @@ func RenderSeatUpBatch(r SeatUpBatchResult) string {
 		renderResult(&b, s.Seat, s.OK, s.Steps, s.Error)
 		if s.Proxy.ReadyFile != "" {
 			fmt.Fprintf(&b, "  proxy %s  healthy=%t\n", s.Proxy.ListenAddr, s.Proxy.Healthy)
+		}
+		if s.ResourcePolicy != nil {
+			fmt.Fprintf(&b, "  resource_policy %s\n", s.ResourcePolicy.Summary())
 		}
 		if s.Sandbox.ProfilePath != "" {
 			fmt.Fprintf(&b, "  sandbox %s  %s  %s\n", s.Sandbox.ProfilePath, s.Sandbox.Status, s.Sandbox.Detail)

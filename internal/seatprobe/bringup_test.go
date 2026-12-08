@@ -512,16 +512,21 @@ func TestNativeLifecycle(t *testing.T) {
 				t.Fatalf("DIR-101 violation: unexpected PF command %q (must NEVER load PF user rules or call pfctl -E)", args)
 			}
 		}
-		if s.Binary == sandboxExecBinary {
+		if s.Binary == sandboxExecBinary || isSandboxStartInvocation(s) {
 			if s.Credential == nil || s.Credential.UID != uint32(f.uid) || s.Credential.GID != 64002 || !slices.Equal(s.Credential.Groups, []uint32{64002, 64003}) {
 				t.Fatal(s)
 			}
-			if len(s.Args) >= 3 && s.Args[0] == "-f" && s.Args[1] == profilePath && s.Args[2] == "/usr/bin/true" {
+			if s.Binary == sandboxExecBinary && len(s.Args) >= 3 && s.Args[0] == "-f" && s.Args[1] == profilePath && s.Args[2] == "/usr/bin/true" {
 				return ExecResult{}
 			}
-			if len(s.Args) >= 4 && s.Args[0] == "-f" && s.Args[1] == profilePath && s.Args[2] == filepath.Join(f.bin, "haligward-sanctuary") && s.Args[3] == "start" {
+			sbIdx := slices.Index(s.Args, sandboxExecBinary)
+			if s.Binary == rlimitShellBinary && sbIdx > 0 && len(s.Args) >= sbIdx+5 && s.Args[sbIdx+1] == "-f" && s.Args[sbIdx+2] == profilePath && s.Args[sbIdx+3] == filepath.Join(f.bin, "haligward-sanctuary") && s.Args[sbIdx+4] == "start" {
 				if s.Dir != f.workspace {
 					t.Fatal(s)
+				}
+				wantPrefix := []string{"-c", rlimitExecScript, "haligward-seat-rlimit", "128", "2048", "512", taskpolicyBinary, "-c", "utility", niceBinary, "-n", "15"}
+				if !slices.Equal(s.Args[:sbIdx], wantPrefix) {
+					t.Fatalf("unexpected resource-limit wrapper prefix: got %v want %v", s.Args[:sbIdx], wantPrefix)
 				}
 				wantProxyURL := fmt.Sprintf("http://127.0.0.1:%d", f.port)
 				wantEnv := []string{
@@ -539,8 +544,8 @@ func TestNativeLifecycle(t *testing.T) {
 					t.Fatal(s.Env)
 				}
 				wantStart := []string{"start", "--detach", "--home", filepath.Dir(filepath.Dir(f.session)), "--execution", f.seat + "-lead", "--workspace", f.workspace, "--haligward-bin", filepath.Join(f.bin, "haligward"), "--socket", f.socket, "--socket-group", DefaultIPCGroup, "--socket-mode", "0660", "--adapter", "json-fixture", "--plan", filepath.Join(f.session, "plan.json"), "--mode", "headless", "--resume-stopped=true", "--vendor", "openai", "--model", "fixture-model", "--reasoning", "high", "--supervisor", "cto"}
-				if !slices.Equal(s.Args[3:], wantStart) {
-					t.Fatal(s.Args[3:])
+				if !slices.Equal(s.Args[sbIdx+4:], wantStart) {
+					t.Fatal(s.Args[sbIdx+4:])
 				}
 				for _, p := range []string{f.socket, runnerSock, lock} {
 					if _, err := os.Lstat(p); !os.IsNotExist(err) {
@@ -744,8 +749,11 @@ func TestNativeUpDryRun(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	if r.Steps[3].Name != "sanctuary_start" || r.Steps[3].Detail != f.workspace || len(r.Steps[3].Command) == 0 || r.Steps[3].Command[0] != sandboxExecBinary {
+	if r.Steps[3].Name != "sanctuary_start" || r.Steps[3].Detail != f.workspace || len(r.Steps[3].Command) == 0 || r.Steps[3].Command[0] != rlimitShellBinary || !slices.Contains(r.Steps[3].Command, sandboxExecBinary) {
 		t.Fatal(r.Steps[3])
+	}
+	if r.ResourcePolicy == nil || *r.ResourcePolicy != DefaultResourcePolicy() {
+		t.Fatalf("expected default resource policy in dry-run result, got %+v", r.ResourcePolicy)
 	}
 	if _, err = os.Stat(f.sandbox); !os.IsNotExist(err) {
 		t.Fatal("dry run created sandbox directory")
@@ -947,7 +955,7 @@ func TestNativeInvalidTokenStopsBeforeMutation(t *testing.T) {
 		if s.Binary == filepath.Join(f.bin, "haligward-sanctuary") && len(s.Args) > 0 && s.Args[0] == "status" {
 			return ExecResult{ExitCode: 1, Stderr: "not running"}
 		}
-		if s.Binary == sandboxExecBinary {
+		if s.Binary == sandboxExecBinary || isSandboxStartInvocation(s) {
 			return ExecResult{}
 		}
 		if s.Binary == "/sbin/pfctl" {
@@ -1092,8 +1100,8 @@ func TestNativeLegacyPFPurgeAndUnsandboxedGuard(t *testing.T) {
 				t.Fatalf("unexpected pfctl %q", args)
 			}
 		}
-		if s.Binary == sandboxExecBinary {
-			if len(s.Args) >= 3 && s.Args[2] == "/usr/bin/true" {
+		if s.Binary == sandboxExecBinary || isSandboxStartInvocation(s) {
+			if s.Binary == sandboxExecBinary && len(s.Args) >= 3 && s.Args[2] == "/usr/bin/true" {
 				return ExecResult{}
 			}
 			nativeSocket(t, f.socket)
@@ -1566,7 +1574,7 @@ func TestRound3SecurityHardeningRegressions(t *testing.T) {
 			switch {
 			case spec.Binary == "/sbin/pfctl":
 				return ExecResult{}
-			case spec.Binary == sandboxExecBinary && slices.Contains(spec.Args, "start"):
+			case isSandboxStartInvocation(spec) && slices.Contains(spec.Args, "start"):
 				// Missing host_pid in launch output MUST fail closed and trigger rollback.
 				livePIDs = []int{777}
 				return ExecResult{Stdout: `{}`}
@@ -1606,7 +1614,7 @@ func TestRound3SecurityHardeningRegressions(t *testing.T) {
 			switch {
 			case spec.Binary == "/sbin/pfctl":
 				return ExecResult{}
-			case spec.Binary == sandboxExecBinary && slices.Contains(spec.Args, "start"):
+			case isSandboxStartInvocation(spec) && slices.Contains(spec.Args, "start"):
 				nativeSocket(t, f.socket)
 				f.setOwner(f.socket, uint32(f.uid))
 				alive = true
@@ -1831,7 +1839,7 @@ func TestRound3SecurityHardeningRegressions(t *testing.T) {
 			switch {
 			case spec.Binary == "/sbin/pfctl":
 				return ExecResult{}
-			case spec.Binary == sandboxExecBinary && slices.Contains(spec.Args, "start"):
+			case isSandboxStartInvocation(spec) && slices.Contains(spec.Args, "start"):
 				// Simulate detached child launched right before launcher timed out / errored.
 				liveNow = []int{919}
 				return ExecResult{ExitCode: 1, TimedOut: true, Stderr: "timeout after detach"}
