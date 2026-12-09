@@ -1,6 +1,7 @@
 package seatproxy
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -37,6 +38,17 @@ type SecretBinding struct {
 	RealAccess    string
 	RealRefresh   string
 	RealAccountID string
+
+	// Optional read-only backing file and hot-reload state (strictly host-side).
+	SourcePath          string
+	RefreshFunc         func(ctx context.Context) (access, refresh, accountID string, err error)
+	reloadMu            sync.Mutex
+	lastFingerprint     fileFingerprint
+	lastForcedReload    time.Time
+	forceReloadCooldown time.Duration
+	clock               func() time.Time
+	secretHistory       []string
+	accountIDHistory    []string
 }
 
 // SnapshotReal returns the current host-RAM real secrets under read lock.
@@ -52,50 +64,75 @@ func (b *SecretBinding) UpdateReal(access, refresh, accountID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if strings.TrimSpace(access) != "" {
-		b.RealAccess = strings.TrimSpace(access)
+		next := strings.TrimSpace(access)
+		b.secretHistory = appendSecretBounded(b.secretHistory, b.RealAccess, 8)
+		b.RealAccess = next
+		b.secretHistory = appendSecretBounded(b.secretHistory, next, 8)
 	}
 	if strings.TrimSpace(refresh) != "" {
-		b.RealRefresh = strings.TrimSpace(refresh)
+		next := strings.TrimSpace(refresh)
+		b.secretHistory = appendSecretBounded(b.secretHistory, b.RealRefresh, 8)
+		b.RealRefresh = next
+		b.secretHistory = appendSecretBounded(b.secretHistory, next, 8)
 	}
 	if strings.TrimSpace(accountID) != "" {
-		b.RealAccountID = strings.TrimSpace(accountID)
+		next := strings.TrimSpace(accountID)
+		b.accountIDHistory = appendSecretBounded(b.accountIDHistory, b.RealAccountID, 4)
+		b.RealAccountID = next
+		b.accountIDHistory = appendSecretBounded(b.accountIDHistory, next, 4)
 	}
 }
 
 // AllRealSecrets returns all non-empty real credential strings currently held
-// in host RAM so the response scrubber can guarantee zero reflection back to
-// the seat.
+// (plus recently rotated host-RAM values) so the response scrubber guarantees
+// zero reflection back to the seat even across in-flight rotations.
 func (b *SecretBinding) AllRealSecrets() []string {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	seen := map[string]bool{}
 	var out []string
-	for _, s := range []string{b.RealAccess, b.RealRefresh} {
-		if len(s) >= 8 {
+	add := func(s string) {
+		if len(s) >= 8 && !seen[s] {
+			seen[s] = true
 			out = append(out, s)
 		}
+	}
+	add(b.RealAccess)
+	add(b.RealRefresh)
+	for _, s := range b.secretHistory {
+		add(s)
 	}
 	return out
 }
 
 // AccountIDReplacePairs returns response-side replacement pairs mapping the
-// real workspace/account ID (preserving lowercase/uppercase UUID forms) back
-// to the seat's worthless AccountIDMacro so routing/account discovery responses
-// match the seat's dummy identity while keeping real workspace IDs strictly
-// in host RAM.
+// real workspace/account ID (preserving lowercase/uppercase UUID forms, and
+// recently rotated IDs) back to the seat's worthless AccountIDMacro so
+// routing/account discovery responses match the seat's dummy identity while
+// keeping real workspace IDs strictly in host RAM.
 func (b *SecretBinding) AccountIDReplacePairs() []replacePair {
 	b.mu.RLock()
-	realAcct := b.RealAccountID
 	macroAcct := b.AccountIDMacro
+	accts := make([]string, 0, 1+len(b.accountIDHistory))
+	if b.RealAccountID != "" {
+		accts = append(accts, b.RealAccountID)
+	}
+	accts = append(accts, b.accountIDHistory...)
 	b.mu.RUnlock()
-	if len(realAcct) < 8 || macroAcct == "" || realAcct == macroAcct {
+	if macroAcct == "" {
 		return nil
 	}
 	seen := map[string]bool{}
 	var out []replacePair
-	for _, variant := range []string{realAcct, strings.ToLower(realAcct), strings.ToUpper(realAcct)} {
-		if variant != "" && !seen[variant] {
-			seen[variant] = true
-			out = append(out, replacePair{from: []byte(variant), to: []byte(macroAcct)})
+	for _, realAcct := range accts {
+		if len(realAcct) < 8 || realAcct == macroAcct {
+			continue
+		}
+		for _, variant := range []string{realAcct, strings.ToLower(realAcct), strings.ToUpper(realAcct)} {
+			if variant != "" && !seen[variant] {
+				seen[variant] = true
+				out = append(out, replacePair{from: []byte(variant), to: []byte(macroAcct)})
+			}
 		}
 	}
 	return out
@@ -127,7 +164,8 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 
 	switch p.MacroKind {
 	case "token-env":
-		realTok, found, err := loadTokenEnvSecret(p, opts.TokenFiles[p.Name], lookupEnv)
+		tf := strings.TrimSpace(opts.TokenFiles[p.Name])
+		realTok, fp, found, err := loadTokenEnvSecret(p, tf, lookupEnv)
 		if err != nil || !found {
 			return nil, found, err
 		}
@@ -135,11 +173,15 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 		if err != nil {
 			return nil, false, err
 		}
-		return &SecretBinding{
-			Profile:     p,
-			AccessMacro: p.MacroPrefix + tokHex,
-			RealAccess:  realTok,
-		}, true, nil
+		bind := &SecretBinding{
+			Profile:         p,
+			AccessMacro:     p.MacroPrefix + tokHex,
+			RealAccess:      realTok,
+			SourcePath:      tf,
+			lastFingerprint: fp,
+		}
+		bind.secretHistory = appendSecretBounded(bind.secretHistory, realTok, 8)
+		return bind, true, nil
 
 	case "jwt-auth-json":
 		if opHome == "" || p.OperatorCredRelPath == "" {
@@ -152,6 +194,10 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 				return nil, false, nil
 			}
 			return nil, false, fmt.Errorf("seatproxy: reading %s: %w", srcPath, err)
+		}
+		var fp fileFingerprint
+		if info, serr := os.Stat(srcPath); serr == nil {
+			fp = fingerprintFromInfo(info)
 		}
 		var doc struct {
 			Tokens struct {
@@ -185,15 +231,23 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 		if realAcct == "" {
 			realAcct = extractJWTAccountID(doc.Tokens.AccessToken, p)
 		}
-		return &SecretBinding{
-			Profile:        p,
-			AccessMacro:    dummyJWT,
-			RefreshMacro:   p.MacroPrefix + "refresh_" + refHex,
-			AccountIDMacro: acctMacro,
-			RealAccess:     strings.TrimSpace(doc.Tokens.AccessToken),
-			RealRefresh:    strings.TrimSpace(doc.Tokens.RefreshToken),
-			RealAccountID:  realAcct,
-		}, true, nil
+		realAccess := strings.TrimSpace(doc.Tokens.AccessToken)
+		realRefresh := strings.TrimSpace(doc.Tokens.RefreshToken)
+		bind := &SecretBinding{
+			Profile:         p,
+			AccessMacro:     dummyJWT,
+			RefreshMacro:    p.MacroPrefix + "refresh_" + refHex,
+			AccountIDMacro:  acctMacro,
+			RealAccess:      realAccess,
+			RealRefresh:     realRefresh,
+			RealAccountID:   realAcct,
+			SourcePath:      srcPath,
+			lastFingerprint: fp,
+		}
+		bind.secretHistory = appendSecretBounded(bind.secretHistory, realAccess, 8)
+		bind.secretHistory = appendSecretBounded(bind.secretHistory, realRefresh, 8)
+		bind.accountIDHistory = appendSecretBounded(bind.accountIDHistory, realAcct, 4)
+		return bind, true, nil
 
 	case "oauth-token-json":
 		if opHome == "" || p.OperatorCredRelPath == "" {
@@ -206,6 +260,10 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 				return nil, false, nil
 			}
 			return nil, false, fmt.Errorf("seatproxy: reading %s: %w", srcPath, err)
+		}
+		var fp fileFingerprint
+		if info, serr := os.Stat(srcPath); serr == nil {
+			fp = fingerprintFromInfo(info)
 		}
 		var doc struct {
 			Token struct {
@@ -227,48 +285,55 @@ func LoadBindingForProfile(p harnessregistry.SeatProxyProfile, opts LoadOptions)
 		if err != nil {
 			return nil, false, err
 		}
-		return &SecretBinding{
-			Profile:      p,
-			AccessMacro:  p.MacroPrefix + accHex,
-			RefreshMacro: "1//HWPROXY_REFRESH_" + refHex,
-			RealAccess:   strings.TrimSpace(doc.Token.AccessToken),
-			RealRefresh:  strings.TrimSpace(doc.Token.RefreshToken),
-		}, true, nil
+		realAccess := strings.TrimSpace(doc.Token.AccessToken)
+		realRefresh := strings.TrimSpace(doc.Token.RefreshToken)
+		bind := &SecretBinding{
+			Profile:         p,
+			AccessMacro:     p.MacroPrefix + accHex,
+			RefreshMacro:    "1//HWPROXY_REFRESH_" + refHex,
+			RealAccess:      realAccess,
+			RealRefresh:     realRefresh,
+			SourcePath:      srcPath,
+			lastFingerprint: fp,
+		}
+		bind.secretHistory = appendSecretBounded(bind.secretHistory, realAccess, 8)
+		bind.secretHistory = appendSecretBounded(bind.secretHistory, realRefresh, 8)
+		return bind, true, nil
 
 	default:
 		return nil, false, fmt.Errorf("seatproxy: unsupported macro kind %q", p.MacroKind)
 	}
 }
 
-func loadTokenEnvSecret(p harnessregistry.SeatProxyProfile, tokenFile string, lookupEnv func(string) string) (string, bool, error) {
+func loadTokenEnvSecret(p harnessregistry.SeatProxyProfile, tokenFile string, lookupEnv func(string) string) (string, fileFingerprint, bool, error) {
 	tf := strings.TrimSpace(tokenFile)
 	if tf != "" {
 		info, err := os.Lstat(tf)
 		if err != nil {
-			return "", false, fmt.Errorf("seatproxy: stat token file %s: %w", tf, err)
+			return "", fileFingerprint{}, false, fmt.Errorf("seatproxy: stat token file %s: %w", tf, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", false, fmt.Errorf("seatproxy: refusing non-regular or symlink token file %s", tf)
+			return "", fileFingerprint{}, false, fmt.Errorf("seatproxy: refusing non-regular or symlink token file %s", tf)
 		}
 		if perm := info.Mode().Perm(); perm&0o077 != 0 {
-			return "", false, fmt.Errorf("seatproxy: refusing overly permissive token file %s (mode %04o; want 0600); run: chmod 0600 %s", tf, perm, tf)
+			return "", fileFingerprint{}, false, fmt.Errorf("seatproxy: refusing overly permissive token file %s (mode %04o; want 0600); run: chmod 0600 %s", tf, perm, tf)
 		}
 		raw, err := os.ReadFile(tf)
 		if err != nil {
-			return "", false, err
+			return "", fileFingerprint{}, false, err
 		}
 		tok := strings.TrimSpace(string(raw))
 		if tok == "" {
-			return "", false, fmt.Errorf("seatproxy: token file %s is empty", tf)
+			return "", fileFingerprint{}, false, fmt.Errorf("seatproxy: token file %s is empty", tf)
 		}
-		return tok, true, nil
+		return tok, fingerprintFromInfo(info), true, nil
 	}
 	if p.TokenEnvVar != "" {
 		if val := strings.TrimSpace(lookupEnv(p.TokenEnvVar)); val != "" {
-			return val, true, nil
+			return val, fileFingerprint{}, true, nil
 		}
 	}
-	return "", false, nil
+	return "", fileFingerprint{}, false, nil
 }
 
 // MintDummyJWT creates a validly structured, cryptographically worthless dummy

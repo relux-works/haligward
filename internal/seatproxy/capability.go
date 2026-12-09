@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 )
 
@@ -51,11 +52,22 @@ type TokenSource interface {
 	AllActiveSecrets() []string
 }
 
-// StaticTokenSource holds an immutable host-RAM token (e.g., host FG-PAT
-// fallback, GitLab PAT, or Axiloom per-seat RBAC token).
+// StaticTokenSource holds a host-RAM token (e.g., host FG-PAT fallback,
+// GitLab PAT, or Axiloom per-seat RBAC token). When constructed via
+// LoadStaticTokenFile, it supports thread-safe in-place hot-reload on backing
+// 0600 file rotation while preserving last-known-good RAM state on disk errors.
 type StaticTokenSource struct {
-	name  string
-	token string
+	name string
+
+	mu                  sync.RWMutex
+	token               string
+	history             []string
+	filePath            string
+	reloadMu            sync.Mutex
+	lastFingerprint     fileFingerprint
+	lastForcedReload    time.Time
+	forceReloadCooldown time.Duration
+	clock               func() time.Time
 }
 
 // NewStaticTokenSource constructs a RAM-only TokenSource.
@@ -64,11 +76,12 @@ func NewStaticTokenSource(name, token string) (*StaticTokenSource, error) {
 	if t == "" {
 		return nil, fmt.Errorf("seatproxy: static token source %q requires non-empty token", name)
 	}
-	return &StaticTokenSource{name: name, token: t}, nil
+	return &StaticTokenSource{name: name, token: t, history: []string{t}}, nil
 }
 
 // LoadStaticTokenFile loads a real token strictly from a regular 0600
-// non-symlink file (NEVER reads macOS Keychain).
+// non-symlink file (NEVER reads macOS Keychain) and records its file path and
+// stat fingerprint for zero-downtime hot-reload on rotation.
 func LoadStaticTokenFile(name, path string) (*StaticTokenSource, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -88,12 +101,115 @@ func LoadStaticTokenFile(name, path string) (*StaticTokenSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewStaticTokenSource(name, string(raw))
+	src, err := NewStaticTokenSource(name, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	src.filePath = p
+	src.lastFingerprint = fingerprintFromInfo(info)
+	return src, nil
 }
 
-func (s *StaticTokenSource) Name() string                            { return s.name }
-func (s *StaticTokenSource) Token(_ context.Context) (string, error) { return s.token, nil }
-func (s *StaticTokenSource) AllActiveSecrets() []string              { return []string{s.token} }
+func (s *StaticTokenSource) Name() string { return s.name }
+
+func (s *StaticTokenSource) Token(ctx context.Context) (string, error) {
+	_, _ = s.Reload(ctx, false)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.token, nil
+}
+
+// SnapshotToken returns the currently cached host-RAM token without touching disk.
+func (s *StaticTokenSource) SnapshotToken() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.token
+}
+
+// Reload checks the backing 0600 token file (if any) and atomically swaps the
+// host-RAM token when changed. On any stat/perm/symlink/empty error, the last
+// known good token stays intact and a non-secret error code is returned.
+func (s *StaticTokenSource) Reload(_ context.Context, force bool) (bool, error) {
+	s.mu.RLock()
+	path := s.filePath
+	lastFP := s.lastFingerprint
+	s.mu.RUnlock()
+	if path == "" {
+		return false, nil
+	}
+	if !force {
+		curFP, err := statFingerprint(path, true)
+		if err != nil {
+			return false, err
+		}
+		if lastFP.valid && curFP == lastFP {
+			return false, nil
+		}
+	}
+
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
+	now := time.Now()
+	if s.clock != nil {
+		now = s.clock()
+	}
+	cooldown := s.forceReloadCooldown
+	if cooldown <= 0 {
+		cooldown = defaultForceReloadCooldown
+	}
+
+	s.mu.RLock()
+	path = s.filePath
+	lastFP = s.lastFingerprint
+	s.mu.RUnlock()
+	if path == "" {
+		return false, nil
+	}
+
+	curFP, statErr := statFingerprint(path, true)
+	if statErr != nil {
+		return false, statErr
+	}
+	statChanged := !lastFP.valid || curFP != lastFP
+	if !statChanged {
+		if !force {
+			return false, nil
+		}
+		if !s.lastForcedReload.IsZero() && now.Sub(s.lastForcedReload) < cooldown {
+			return false, nil
+		}
+		s.lastForcedReload = now
+	}
+
+	raw, readFP, err := readBoundedFile(path, true)
+	if err != nil {
+		return false, err
+	}
+	tok := strings.TrimSpace(string(raw))
+	if tok == "" {
+		return false, &reloadFailureError{code: "empty_token"}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastFingerprint = readFP
+	if tok == s.token {
+		return false, nil
+	}
+	s.history = appendSecretBounded(s.history, s.token, 8)
+	s.token = tok
+	s.history = appendSecretBounded(s.history, tok, 8)
+	return true, nil
+}
+
+func (s *StaticTokenSource) AllActiveSecrets() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, len(s.history))
+	copy(out, s.history)
+	return out
+}
 
 // DynamicTokenSource wraps a thread-safe provider function (e.g., GitLab
 // scoped project/group token mint+revoke or external refresher) in host RAM.
@@ -647,8 +763,13 @@ func validateModeAAuthHeader(h http.Header, rule *CredentialRule) (bool, string)
 // injectCapabilityHeader substitutes rule.Macro with the real host-RAM token
 // from rule.Source strictly according to rule.InjectMode. Returns (injected, err).
 func injectCapabilityHeader(ctx context.Context, h http.Header, rule *CredentialRule) (bool, error) {
+	injected, _, err := injectCapabilityHeaderWithToken(ctx, h, rule)
+	return injected, err
+}
+
+func injectCapabilityHeaderWithToken(ctx context.Context, h http.Header, rule *CredentialRule) (bool, string, error) {
 	if rule == nil || rule.Source == nil || rule.Macro == "" {
-		return false, nil
+		return false, "", nil
 	}
 	hdrName := rule.InjectHeader
 	if hdrName == "" {
@@ -674,7 +795,7 @@ func injectCapabilityHeader(ctx context.Context, h http.Header, rule *Credential
 			if passPart == rule.Macro || userPart == rule.Macro {
 				realTok, terr := rule.Source.Token(ctx)
 				if terr != nil {
-					return false, terr
+					return false, "", terr
 				}
 				user := rule.BasicUsername
 				if user == "" {
@@ -682,10 +803,10 @@ func injectCapabilityHeader(ctx context.Context, h http.Header, rule *Credential
 				}
 				encoded := base64.StdEncoding.EncodeToString([]byte(user + ":" + realTok))
 				h.Set(hdrName, "Basic "+encoded)
-				return true, nil
+				return true, realTok, nil
 			}
 		}
-		return false, nil
+		return false, "", nil
 
 	case InjectBearer, InjectHeader:
 		// Also check Authorization fallback for GitLab/API clients sending Bearer macro.
@@ -710,7 +831,7 @@ func injectCapabilityHeader(ctx context.Context, h http.Header, rule *Credential
 			}
 			realTok, terr := rule.Source.Token(ctx)
 			if terr != nil {
-				return false, terr
+				return false, "", terr
 			}
 			updated := make([]string, len(vals))
 			for i, v := range vals {
@@ -720,11 +841,23 @@ func injectCapabilityHeader(ctx context.Context, h http.Header, rule *Credential
 			for _, v := range updated {
 				h.Add(candidate, v)
 			}
-			return true, nil
+			return true, realTok, nil
 		}
-		return false, nil
+		return false, "", nil
 
 	default:
-		return false, fmt.Errorf("seatproxy: unsupported inject mode %q", rule.InjectMode)
+		return false, "", fmt.Errorf("seatproxy: unsupported inject mode %q", rule.InjectMode)
+	}
+}
+
+func restoreHeaderKeys(dst, src http.Header, keys ...string) {
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		dst.Del(k)
+		for _, v := range src.Values(k) {
+			dst.Add(k, v)
+		}
 	}
 }

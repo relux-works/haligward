@@ -65,6 +65,10 @@ type BrokerConfig struct {
 
 	// AuditSink receives sanitized audit events when non-nil.
 	AuditSink func(AuditEvent)
+
+	// WarningSink optionally receives sanitized non-secret operational warnings
+	// (e.g. credential hot-reload parse failure while retaining cached RAM token).
+	WarningSink io.Writer
 }
 
 // Broker runs Mode A (BASE_URL reverse proxy) and Mode B (selective HTTPS MITM
@@ -473,8 +477,12 @@ func (b *Broker) handleCapabilityModeA(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "haligward_proxy_"+authReason, ev.Status)
 		return
 	}
+	bodyBuf, replayable := bufferReplayableBody(r)
+	b.maybeReloadCapabilitySource(r.Context(), rule, "mode_a", upstream.Host, rest, false)
+	preSubHdrs := r.Header.Clone()
 	out := r.Clone(r.Context())
-	injected, err := injectCapabilityHeader(r.Context(), out.Header, rule)
+	out.Header = preSubHdrs.Clone()
+	injected, sentToken, err := injectCapabilityHeaderWithToken(r.Context(), out.Header, rule)
 	if err != nil {
 		ev.Action, ev.Status, ev.Decision = "capability_token_error", http.StatusBadGateway, string(DecisionDenyPolicy)
 		ev.Error = "token source failed"
@@ -492,8 +500,31 @@ func (b *Broker) handleCapabilityModeA(w http.ResponseWriter, r *http.Request, r
 		base.Path = "/"
 	}
 	target := base.JoinPath(suffix.EscapedPath())
+	transport := b.selectTransport(r)
+	if injected {
+		hdrName := rule.InjectHeader
+		if hdrName == "" {
+			hdrName = "Authorization"
+		}
+		transport = &retryOn401RoundTripper{
+			base:        transport,
+			replayable:  replayable,
+			bodyBuf:     bodyBuf,
+			wasInjected: func() bool { return injected },
+			reloadOn401: func(ctx context.Context) bool {
+				b.maybeReloadCapabilitySource(ctx, rule, "mode_a", upstream.Host, rest, true)
+				newTok, terr := rule.Source.Token(ctx)
+				return terr == nil && newTok != "" && newTok != sentToken
+			},
+			prepareRetry: func(retryReq *http.Request) error {
+				restoreHeaderKeys(retryReq.Header, preSubHdrs, hdrName, "Authorization")
+				_, _, ierr := injectCapabilityHeaderWithToken(retryReq.Context(), retryReq.Header, rule)
+				return ierr
+			},
+		}
+	}
 	rp := httputil.ReverseProxy{
-		Transport:     b.selectTransport(r),
+		Transport:     transport,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			u := *target
@@ -558,9 +589,34 @@ func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *Secre
 		http.Error(w, "haligward_proxy_"+callerReason, http.StatusForbidden)
 		return
 	}
+	bodyBuf, replayable := bufferReplayableBody(r)
+	b.maybeReloadBinding(r.Context(), bind, "mode_a", upstream.Host, restPath, false)
+	preSubHdrs := r.Header.Clone()
+	preSubRawQuery := r.URL.RawQuery
+	sentAccess := ""
 	injected := false
+	transport := &retryOn401RoundTripper{
+		base:        b.selectTransport(r),
+		replayable:  replayable,
+		bodyBuf:     bodyBuf,
+		wasInjected: func() bool { return injected },
+		reloadOn401: func(ctx context.Context) bool {
+			b.maybeReloadBinding(ctx, bind, "mode_a", upstream.Host, restPath, true)
+			newAccess, _, _ := bind.SnapshotReal()
+			return newAccess != "" && newAccess != sentAccess
+		},
+		prepareRetry: func(retryReq *http.Request) error {
+			restoreKeys := append(append([]string(nil), bind.Profile.HeaderNames...), bind.Profile.AccountIDHeader)
+			restoreHeaderKeys(retryReq.Header, preSubHdrs, restoreKeys...)
+			retryReq.URL.Path = restPath
+			retryReq.URL.RawPath = ""
+			retryReq.URL.RawQuery = preSubRawQuery
+			substituteRequest(retryReq, bind)
+			return nil
+		},
+	}
 	rp := &httputil.ReverseProxy{
-		Transport:     b.selectTransport(r),
+		Transport:     transport,
 		FlushInterval: -1, // Streaming SSE safe (zero buffering)
 		Director: func(req *http.Request) {
 			req.URL.Scheme = upstream.Scheme
@@ -574,8 +630,9 @@ func (b *Broker) handleModeA(w http.ResponseWriter, r *http.Request, bind *Secre
 				// aliasing always operate on plaintext streams.
 				req.Header.Del("Accept-Encoding")
 			}
-			if substituteRequest(req, bind) {
+			if ok, usedAccess := substituteRequestWithToken(req, bind); ok {
 				injected = true
+				sentAccess = usedAccess
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
@@ -693,10 +750,15 @@ const maxAccountRewriteBodyBytes = 256 * 1024
 // substituteRequest applies host-RAM macro->real substitution on allowlisted
 // headers, URL path/query account-ID references, and small JSON bodies.
 func substituteRequest(req *http.Request, bind *SecretBinding) bool {
-	injected := substituteHeaders(req.Header, bind)
-	_, _, realAcct := bind.SnapshotReal()
+	injected, _ := substituteRequestWithToken(req, bind)
+	return injected
+}
+
+func substituteRequestWithToken(req *http.Request, bind *SecretBinding) (bool, string) {
+	realAccess, _, realAcct := bind.SnapshotReal()
+	injected := substituteHeadersWithSnapshot(req.Header, bind, realAccess, realAcct)
 	if bind.AccountIDMacro == "" || realAcct == "" || bind.AccountIDMacro == realAcct {
-		return injected
+		return injected, realAccess
 	}
 	if strings.Contains(req.URL.Path, bind.AccountIDMacro) {
 		req.URL.Path = strings.ReplaceAll(req.URL.Path, bind.AccountIDMacro, realAcct)
@@ -723,13 +785,17 @@ func substituteRequest(req *http.Request, bind *SecretBinding) bool {
 		req.ContentLength = int64(len(raw))
 		req.Header.Del("Content-Length")
 	}
-	return injected
+	return injected, realAccess
 }
 
 // substituteHeaders replaces worthless seat macros in allowlisted request
 // headers with real host-RAM credentials strictly in place.
 func substituteHeaders(h http.Header, bind *SecretBinding) bool {
 	realAccess, _, realAcct := bind.SnapshotReal()
+	return substituteHeadersWithSnapshot(h, bind, realAccess, realAcct)
+}
+
+func substituteHeadersWithSnapshot(h http.Header, bind *SecretBinding, realAccess, realAcct string) bool {
 	injected := false
 	if bind.AccessMacro != "" && realAccess != "" {
 		for _, hdrName := range bind.Profile.HeaderNames {

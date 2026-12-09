@@ -259,8 +259,37 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 	// 2. Allowlisted provider API route -> inject real secret strictly in RAM.
 	bind, allowed := b.matchAllowBinding(host, r.URL.Path)
 	injected := false
+	sentAccess := ""
+	transport := b.selectTransport(r)
+	if allowed && bind != nil {
+		bodyBuf, replayable := bufferReplayableBody(r)
+		b.maybeReloadBinding(r.Context(), bind, "mode_b", host, r.URL.Path, false)
+		preSubHdrs := r.Header.Clone()
+		preSubPath := r.URL.Path
+		preSubRawQuery := r.URL.RawQuery
+		transport = &retryOn401RoundTripper{
+			base:        transport,
+			replayable:  replayable,
+			bodyBuf:     bodyBuf,
+			wasInjected: func() bool { return injected },
+			reloadOn401: func(ctx context.Context) bool {
+				b.maybeReloadBinding(ctx, bind, "mode_b", host, preSubPath, true)
+				newAccess, _, _ := bind.SnapshotReal()
+				return newAccess != "" && newAccess != sentAccess
+			},
+			prepareRetry: func(retryReq *http.Request) error {
+				restoreKeys := append(append([]string(nil), bind.Profile.HeaderNames...), bind.Profile.AccountIDHeader)
+				restoreHeaderKeys(retryReq.Header, preSubHdrs, restoreKeys...)
+				retryReq.URL.Path = preSubPath
+				retryReq.URL.RawPath = ""
+				retryReq.URL.RawQuery = preSubRawQuery
+				substituteRequest(retryReq, bind)
+				return nil
+			},
+		}
+	}
 	rp := &httputil.ReverseProxy{
-		Transport:     b.selectTransport(r),
+		Transport:     transport,
 		FlushInterval: -1, // Streaming SSE + H2 safe
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "https"
@@ -273,8 +302,9 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 					// aliasing always operate on plaintext streams.
 					req.Header.Del("Accept-Encoding")
 				}
-				if substituteRequest(req, bind) {
+				if ok, usedAccess := substituteRequestWithToken(req, bind); ok {
 					injected = true
+					sentAccess = usedAccess
 				}
 			}
 		},
@@ -334,8 +364,11 @@ func (b *Broker) handleMITMRequest(w http.ResponseWriter, r *http.Request, host,
 func (b *Broker) handleCapabilityMITMRequest(w http.ResponseWriter, r *http.Request, capRule *CredentialRule, host, authority string) {
 	// Perform header substitution ahead of ReverseProxy so token minting errors
 	// fail closed with HTTP 502 and never leak dummy credentials upstream.
-	clonedHdrs := r.Header.Clone()
-	injected, err := injectCapabilityHeader(r.Context(), clonedHdrs, capRule)
+	bodyBuf, replayable := bufferReplayableBody(r)
+	b.maybeReloadCapabilitySource(r.Context(), capRule, "mode_b", host, r.URL.Path, false)
+	preSubHdrs := r.Header.Clone()
+	clonedHdrs := preSubHdrs.Clone()
+	injected, sentToken, err := injectCapabilityHeaderWithToken(r.Context(), clonedHdrs, capRule)
 	if err != nil {
 		b.recordAudit(AuditEvent{
 			Mode:     "mode_b",
@@ -357,8 +390,33 @@ func (b *Broker) handleCapabilityMITMRequest(w http.ResponseWriter, r *http.Requ
 		decision = DecisionAllowInject
 	}
 
+	transport := b.selectTransport(r)
+	if injected {
+		hdrName := capRule.InjectHeader
+		if hdrName == "" {
+			hdrName = "Authorization"
+		}
+		reqPath := r.URL.Path
+		transport = &retryOn401RoundTripper{
+			base:        transport,
+			replayable:  replayable,
+			bodyBuf:     bodyBuf,
+			wasInjected: func() bool { return injected },
+			reloadOn401: func(ctx context.Context) bool {
+				b.maybeReloadCapabilitySource(ctx, capRule, "mode_b", host, reqPath, true)
+				newTok, terr := capRule.Source.Token(ctx)
+				return terr == nil && newTok != "" && newTok != sentToken
+			},
+			prepareRetry: func(retryReq *http.Request) error {
+				restoreHeaderKeys(retryReq.Header, preSubHdrs, hdrName, "Authorization")
+				_, _, ierr := injectCapabilityHeaderWithToken(retryReq.Context(), retryReq.Header, capRule)
+				return ierr
+			},
+		}
+	}
+
 	rp := &httputil.ReverseProxy{
-		Transport:     b.selectTransport(r),
+		Transport:     transport,
 		FlushInterval: -1,
 		Director: func(req *http.Request) {
 			req.URL.Scheme = "https"
@@ -409,6 +467,7 @@ func (b *Broker) handleRefreshIntercept(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "haligward_proxy_read_error", http.StatusBadRequest)
 		return
 	}
+	b.maybeReloadBinding(r.Context(), bind, "mode_b", host, r.URL.Path, false)
 	_, realRefresh, _ := bind.SnapshotReal()
 	injected := false
 	outBody := bodyBytes

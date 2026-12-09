@@ -263,6 +263,10 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	}
 	defer closeAudit()
 
+	var warnSink io.Writer
+	if !*auditStderr {
+		warnSink = stderr
+	}
 	broker, err := seatproxy.NewBroker(seatproxy.BrokerConfig{
 		SeatID:              resolvedSeatID,
 		Bindings:            bindings,
@@ -271,6 +275,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		CATTL:               *caTTL,
 		PassthroughPorts:    ports,
 		AuditSink:           auditSink,
+		WarningSink:         warnSink,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "haligward-proxy: %v\n", err)
@@ -462,12 +467,17 @@ func cmdExec(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	var execWarnSink io.Writer
+	if !*auditStderr {
+		execWarnSink = stderr
+	}
 	broker, err := seatproxy.NewBroker(seatproxy.BrokerConfig{
 		Bindings:            []*seatproxy.SecretBinding{bind},
 		BlockNonAllowlisted: *blockUnknown,
 		CATTL:               *caTTL,
 		PassthroughPorts:    ports,
 		AuditSink:           auditSink,
+		WarningSink:         execWarnSink,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "haligward-proxy exec: %v\n", err)
