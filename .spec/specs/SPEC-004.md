@@ -2,7 +2,7 @@
 
 > **Key:** `SPEC-004` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r3` (`rev_2efhelz4tcnkummji2fmpgxcaa`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md)
-> **Supports:** [CONF-001](./CONF-001.md), [REG-001](./REG-001.md), [SPEC-027](./SPEC-027.md)
+> **Supports:** [CONF-001](./CONF-001.md), [REG-001](./REG-001.md)
 
 # SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)
 

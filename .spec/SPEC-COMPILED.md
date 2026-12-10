@@ -1,8 +1,8 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1145`
-- **Published Nodes:** `43` (`95` support edges)
+- **Board Sequence (`board_seq`):** `1147`
+- **Published Nodes:** `43` (`92` support edges)
 
 ## Table of Contents
 
@@ -30,7 +30,7 @@
   - [`SPEC-024` — SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)](./specs/SPEC-024.md) (`accepted`)
   - [`SPEC-025` — SPEC-025: Abstract Seat Attachments (attachment-provider/v1), Launch Env Policy & One-Command Seat Lifecycle (HW-ATT-001..006)](./specs/SPEC-025.md) (`accepted`)
   - [`SPEC-026` — SPEC-026: Decoupled Push Ingress (attachment-ingress/v1) & Host Attachment Resolution (HW-ATT-007..009)](./specs/SPEC-026.md) (`accepted`)
-  - [`SPEC-027` — SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)](./specs/SPEC-027.md) (`accepted`)
+  - [`SPEC-027` — SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)](./specs/SPEC-027.md) (`accepted`)
 - **5. SSOT Registries & Schemas**
   - [`REG-001` — REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry](./specs/REG-001.md) (`accepted`)
 - **7. Executable Conformance Suites**
@@ -80,7 +80,7 @@ Haligward (`github.com/relux-works/haligward`) is a deterministic, fail-closed a
 
 - **Key:** `SPEC-004` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r3` (`rev_2efhelz4tcnkummji2fmpgxcaa`)
 - **Grounded On:** `AXIOM-261126-39atr4`
-- **Supports:** `CONF-001`, `REG-001`, `SPEC-027`
+- **Supports:** `CONF-001`, `REG-001`
 
 # SPEC-004: Context Manifests, Same-Repo Relative Composition & Deterministic Closure Graph (HW-CTX-001..008)
 
@@ -867,7 +867,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-021` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r2` (`rev_unocmod22m76u3cvjst47xmzqy`)
 - **Grounded On:** `AXIOM-261126-39atr4`
-- **Supports:** `CONF-013`, `CONF-014`, `CONF-015`, `SPEC-022`, `SPEC-023`, `SPEC-024`, `SPEC-027`
+- **Supports:** `CONF-013`, `CONF-014`, `CONF-015`, `SPEC-022`, `SPEC-023`, `SPEC-024`
 
 # SPEC-021: Haligward Lean 4 + no_std Rust Core Architecture, Strip Charter & Bounded Verification Contract (HW-CORE-001..010)
 
@@ -1112,7 +1112,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-024` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_jlyy5anudbq4zhuejp3lelqvca`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `SPEC-007`, `SPEC-021`, `SPEC-023`
-- **Supports:** `CONF-015`, `SPEC-025`, `SPEC-027`
+- **Supports:** `CONF-015`, `SPEC-025`
 
 # SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008)
 
@@ -1288,10 +1288,10 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ---
 
-### SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)
+### SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)
 
-- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `4` · **Revision:** `r1` (`rev_4kfkkoa3kihb45ydvyzgbfll2a`)
-- **Grounded On:** `AXIOM-261126-39atr4`, `FSPEC-001`, `SPEC-004`, `SPEC-021`, `SPEC-024`
+- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r2` (`rev_xrmmys6nxk7bxcjoptmd5l7n34`)
+- **Grounded On:** `AXIOM-261126-39atr4`, `FSPEC-001`
 - **Supports:** `CONF-018`
 
 # SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)
@@ -1787,7 +1787,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)

@@ -1,5 +1,5 @@
 {
-  "board_seq": 1145,
+  "board_seq": 1147,
   "edges": [
     {
       "kind": "supports",
@@ -175,11 +175,6 @@
       "kind": "supports",
       "source": "SPEC-004",
       "target": "REG-001"
-    },
-    {
-      "kind": "supports",
-      "source": "SPEC-004",
-      "target": "SPEC-027"
     },
     {
       "kind": "supports",
@@ -418,11 +413,6 @@
     },
     {
       "kind": "supports",
-      "source": "SPEC-021",
-      "target": "SPEC-027"
-    },
-    {
-      "kind": "supports",
       "source": "SPEC-022",
       "target": "CONF-013"
     },
@@ -450,11 +440,6 @@
       "kind": "supports",
       "source": "SPEC-024",
       "target": "SPEC-025"
-    },
-    {
-      "kind": "supports",
-      "source": "SPEC-024",
-      "target": "SPEC-027"
     },
     {
       "kind": "supports",
@@ -743,15 +728,15 @@
       "type": "spec"
     },
     {
-      "depth": 4,
+      "depth": 2,
       "entity_id": "ent_vwhyxc6ddgfsaft3ygzfpbp2si",
       "file": "specs/SPEC-027.md",
       "key": "SPEC-027",
-      "rev_id": "rev_4kfkkoa3kihb45ydvyzgbfll2a",
-      "rev_no": 1,
+      "rev_id": "rev_xrmmys6nxk7bxcjoptmd5l7n34",
+      "rev_no": 2,
       "state": "accepted",
-      "support_state": "unsupported",
-      "title": "SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)",
+      "support_state": "supported",
+      "title": "SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)",
       "type": "spec"
     },
     {
@@ -959,7 +944,7 @@
       "type": "conformance"
     },
     {
-      "depth": 5,
+      "depth": 3,
       "entity_id": "ent_k2xbwvtsccphcqlxpiqqjq5yhu",
       "file": "specs/CONF-018.md",
       "key": "CONF-018",
@@ -1011,7 +996,7 @@
       "registry": 1,
       "spec": 22
     },
-    "support_edges": 95,
+    "support_edges": 92,
     "total_nodes": 43
   }
 }

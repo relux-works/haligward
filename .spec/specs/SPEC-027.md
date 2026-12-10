@@ -1,7 +1,7 @@
-<!-- axiloom-spec-sync: key=SPEC-027 type=spec state=accepted rev_no=1 rev_id=rev_4kfkkoa3kihb45ydvyzgbfll2a -->
+<!-- axiloom-spec-sync: key=SPEC-027 type=spec state=accepted rev_no=2 rev_id=rev_xrmmys6nxk7bxcjoptmd5l7n34 -->
 
-> **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_4kfkkoa3kihb45ydvyzgbfll2a`)
-> **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [FSPEC-001](./FSPEC-001.md), [SPEC-004](./SPEC-004.md), [SPEC-021](./SPEC-021.md), [SPEC-024](./SPEC-024.md)
+> **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_xrmmys6nxk7bxcjoptmd5l7n34`)
+> **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md), [FSPEC-001](./FSPEC-001.md)
 > **Supports:** [CONF-018](./CONF-018.md)
 
 # SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)
