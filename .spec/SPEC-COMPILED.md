@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1136`
+- **Board Sequence (`board_seq`):** `1142`
 - **Published Nodes:** `43` (`95` support edges)
 
 ## Table of Contents
@@ -1290,7 +1290,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)
 
-- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r1` (`rev_4kfkkoa3kihb45ydvyzgbfll2a`)
+- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `4` · **Revision:** `r1` (`rev_4kfkkoa3kihb45ydvyzgbfll2a`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `FSPEC-001`, `SPEC-004`, `SPEC-021`, `SPEC-024`
 - **Supports:** `CONF-018`
 
@@ -1787,7 +1787,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `5` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
@@ -1818,7 +1818,7 @@ Executable Rust conformance suite verifying `SPEC-027` (`HW-VREPO-001..008`) via
 
 ### FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)
 
-- **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r1` (`rev_6tgben5u75nxcdjqzkcccnxt6a`)
+- **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r5` (`rev_fz3x2rcxayd62xpmra5gyfmaoy`)
 - **Grounded On:** `AXIOM-261126-39atr4`
 - **Supports:** `PROOF-001`, `SPEC-027`
 
@@ -1872,7 +1872,7 @@ Every core error variant maps injectively via `core_error_code` to a stable non-
 | `HW-FCORE-018` | `haligward_core::knob::supported_config_schema_raw` | `HaligwardCore.Proofs.supported_config_schema_parse_iff` | Accessor preserves exact validated raw schema version from SupportedConfigSchema |
 | `HW-FCORE-019` | `haligward_core::knob::promote_schema_monotone` | `HaligwardCore.Proofs.config_schema_monotone` | Schema promotion returns max(current, knob_min_schema(k)) for supported schemas, monotone and idempotent |
 | `HW-FCORE-020` | `haligward_core::knob::validate_system_schema` | `HaligwardCore.Proofs.system_schema_v12_admitted` | System config schema accepts exactly {1,2,3,5,7,11,12} and rejects all others |
-| `HW-FCORE-021` | `haligward_core::knob::validate_waiver_hash_version` | `HaligwardCore.Proofs.waiver_hash_version_v11_v12_admitted` | Supported schemas >= v3 require hash_version; v1..v2 admit without it |
+| `HW-FCORE-021` | `haligward_core::knob::validate_waiver_hash_version` | `HaligwardCore.Proofs.waiver_hash_version_v11_v12_admitted` | Supported schemas >= v3 permit hash_version; v1..v2 reject it when present |
 | `HW-FCORE-022` | `haligward_core::knob::validate_isolation_profile_sel` | `HaligwardCore.Proofs.isolation_default_star_unlocked` | Default star isolation selector refused when locked; unlocked star and named selectors admitted |
 | `HW-FCORE-023` | `haligward_core::knob::validate_knob_edit` | `HaligwardCore.Proofs.knob_edit_progress` | Knob edit gate checks lock before schema, matches dry-run to apply, and returns validated SupportedConfigSchema |
 | `HW-FCORE-024` | `haligward_core::sig::admit_sig_algorithm` | `HaligwardCore.Proofs.signature_algorithm_no_fallback` | Admits SshEd25519/SkSshEd25519; closes ReservedPq/Unknown and Hardened+ClassicalWeak; refuses Unsigned |
@@ -1918,7 +1918,7 @@ Every core error variant maps injectively via `core_error_code` to a stable non-
 
 ### PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)
 
-- **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r1` (`rev_nfcqt7putxxgzwj6o7tqw2466e`)
+- **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r1` (`rev_nfcqt7putxxgzwj6o7tqw2466e`)
 - **Grounded On:** `FSPEC-001`
 
 # PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)

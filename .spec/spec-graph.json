@@ -1,5 +1,5 @@
 {
-  "board_seq": 1136,
+  "board_seq": 1142,
   "edges": [
     {
       "kind": "supports",
@@ -750,7 +750,7 @@
       "rev_id": "rev_4kfkkoa3kihb45ydvyzgbfll2a",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)",
       "type": "spec"
     },
@@ -966,7 +966,7 @@
       "rev_id": "rev_m4i3l5tds3bhd3jgkc3hxj5x2q",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)",
       "type": "conformance"
     },
@@ -975,8 +975,8 @@
       "entity_id": "ent_hie2xn3ld2cy2svylrfuaarhza",
       "file": "specs/FSPEC-001.md",
       "key": "FSPEC-001",
-      "rev_id": "rev_6tgben5u75nxcdjqzkcccnxt6a",
-      "rev_no": 1,
+      "rev_id": "rev_fz3x2rcxayd62xpmra5gyfmaoy",
+      "rev_no": 5,
       "state": "accepted",
       "support_state": "supported",
       "title": "FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)",
@@ -990,7 +990,7 @@
       "rev_id": "rev_nfcqt7putxxgzwj6o7tqw2466e",
       "rev_no": 1,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)",
       "type": "proof"
     }

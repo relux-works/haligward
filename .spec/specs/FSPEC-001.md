@@ -1,6 +1,6 @@
-<!-- axiloom-spec-sync: key=FSPEC-001 type=fspec state=accepted rev_no=1 rev_id=rev_6tgben5u75nxcdjqzkcccnxt6a -->
+<!-- axiloom-spec-sync: key=FSPEC-001 type=fspec state=accepted rev_no=5 rev_id=rev_fz3x2rcxayd62xpmra5gyfmaoy -->
 
-> **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_6tgben5u75nxcdjqzkcccnxt6a`)
+> **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r5` (`rev_fz3x2rcxayd62xpmra5gyfmaoy`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md)
 > **Supports:** [PROOF-001](./PROOF-001.md), [SPEC-027](./SPEC-027.md)
 
@@ -54,7 +54,7 @@ Every core error variant maps injectively via `core_error_code` to a stable non-
 | `HW-FCORE-018` | `haligward_core::knob::supported_config_schema_raw` | `HaligwardCore.Proofs.supported_config_schema_parse_iff` | Accessor preserves exact validated raw schema version from SupportedConfigSchema |
 | `HW-FCORE-019` | `haligward_core::knob::promote_schema_monotone` | `HaligwardCore.Proofs.config_schema_monotone` | Schema promotion returns max(current, knob_min_schema(k)) for supported schemas, monotone and idempotent |
 | `HW-FCORE-020` | `haligward_core::knob::validate_system_schema` | `HaligwardCore.Proofs.system_schema_v12_admitted` | System config schema accepts exactly {1,2,3,5,7,11,12} and rejects all others |
-| `HW-FCORE-021` | `haligward_core::knob::validate_waiver_hash_version` | `HaligwardCore.Proofs.waiver_hash_version_v11_v12_admitted` | Supported schemas >= v3 require hash_version; v1..v2 admit without it |
+| `HW-FCORE-021` | `haligward_core::knob::validate_waiver_hash_version` | `HaligwardCore.Proofs.waiver_hash_version_v11_v12_admitted` | Supported schemas >= v3 permit hash_version; v1..v2 reject it when present |
 | `HW-FCORE-022` | `haligward_core::knob::validate_isolation_profile_sel` | `HaligwardCore.Proofs.isolation_default_star_unlocked` | Default star isolation selector refused when locked; unlocked star and named selectors admitted |
 | `HW-FCORE-023` | `haligward_core::knob::validate_knob_edit` | `HaligwardCore.Proofs.knob_edit_progress` | Knob edit gate checks lock before schema, matches dry-run to apply, and returns validated SupportedConfigSchema |
 | `HW-FCORE-024` | `haligward_core::sig::admit_sig_algorithm` | `HaligwardCore.Proofs.signature_algorithm_no_fallback` | Admits SshEd25519/SkSshEd25519; closes ReservedPq/Unknown and Hardened+ClassicalWeak; refuses Unsigned |

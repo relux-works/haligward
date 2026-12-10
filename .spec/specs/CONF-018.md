@@ -1,6 +1,6 @@
 <!-- axiloom-spec-sync: key=CONF-018 type=conformance state=accepted rev_no=1 rev_id=rev_m4i3l5tds3bhd3jgkc3hxj5x2q -->
 
-> **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
+> **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
 > **Grounded On:** [SPEC-027](./SPEC-027.md)
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
