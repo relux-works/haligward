@@ -1,5 +1,5 @@
 {
-  "board_seq": 1097,
+  "board_seq": 1099,
   "edges": [
     {
       "kind": "supports",
@@ -110,6 +110,11 @@
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
       "target": "SPEC-026"
+    },
+    {
+      "kind": "supports",
+      "source": "FSPEC-001",
+      "target": "PROOF-001"
     },
     {
       "kind": "supports",
@@ -922,6 +927,18 @@
       "support_state": "supported",
       "title": "FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)",
       "type": "fspec"
+    },
+    {
+      "depth": 2,
+      "entity_id": "ent_i55e43s6w4otmgpbhgjdj4cerm",
+      "file": "specs/PROOF-001.md",
+      "key": "PROOF-001",
+      "rev_id": "rev_nfcqt7putxxgzwj6o7tqw2466e",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)",
+      "type": "proof"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -930,16 +947,17 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 40
+      "accepted": 41
     },
     "by_type": {
       "axiom": 1,
       "conformance": 16,
       "fspec": 1,
+      "proof": 1,
       "registry": 1,
       "spec": 21
     },
-    "support_edges": 88,
-    "total_nodes": 40
+    "support_edges": 89,
+    "total_nodes": 41
   }
 }

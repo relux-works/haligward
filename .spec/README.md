@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1097`
-- **Published Nodes:** `40` (`88` epistemic edges)
+- **Board Sequence (`board_seq`):** `1099`
+- **Published Nodes:** `41` (`89` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -51,3 +51,4 @@
 | [CONF-016](./specs/CONF-016.md) | `conformance` | `accepted` | `supported` | r1 (`rev_kykumtyj6lh7eaqxtvmmiohoju`) | CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor) |
 | [CONF-017](./specs/CONF-017.md) | `conformance` | `accepted` | `supported` | r1 (`rev_5pvshokbbv2r7kwrpqeuln2uk4`) | CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution) |
 | [FSPEC-001](./specs/FSPEC-001.md) | `fspec` | `accepted` | `supported` | r1 (`rev_6tgben5u75nxcdjqzkcccnxt6a`) | FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061) |
+| [PROOF-001](./specs/PROOF-001.md) | `proof` | `accepted` | `supported` | r1 (`rev_nfcqt7putxxgzwj6o7tqw2466e`) | PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry) |

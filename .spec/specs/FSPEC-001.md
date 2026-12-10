@@ -2,6 +2,7 @@
 
 > **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r1` (`rev_6tgben5u75nxcdjqzkcccnxt6a`)
 > **Grounded On:** [AXIOM-261126-39atr4](./AXIOM-261126-39atr4.md)
+> **Supports:** [PROOF-001](./PROOF-001.md)
 
 # FSPEC-001: Haligward Pure Verified Core Invariants (`haligward-core`, `HW-FCORE-001..061`)
 

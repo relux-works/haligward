@@ -1,8 +1,8 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1097`
-- **Published Nodes:** `40` (`88` support edges)
+- **Board Sequence (`board_seq`):** `1099`
+- **Published Nodes:** `41` (`89` support edges)
 
 ## Table of Contents
 
@@ -51,6 +51,7 @@
   - [`CONF-017` — CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)](./specs/CONF-017.md) (`accepted`)
 - **8. Additional Published Knowledge**
   - [`FSPEC-001` — FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)](./specs/FSPEC-001.md) (`accepted`)
+  - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)](./specs/PROOF-001.md) (`accepted`)
 
 ---
 
@@ -1736,6 +1737,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `FSPEC-001` · **Type:** `fspec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `1` · **Revision:** `r1` (`rev_6tgben5u75nxcdjqzkcccnxt6a`)
 - **Grounded On:** `AXIOM-261126-39atr4`
+- **Supports:** `PROOF-001`
 
 # FSPEC-001: Haligward Pure Verified Core Invariants (`haligward-core`, `HW-FCORE-001..061`)
 
@@ -1828,6 +1830,26 @@ Every core error variant maps injectively via `core_error_code` to a stable non-
 | `HW-FCORE-059` | `haligward_core::skills::evaluate_skill_admission` | `HaligwardCore.Proofs.skill_admission_sound` | Skill runtime admission admits Inert or Present+valid-mask+supported-bit+source-verified |
 | `HW-FCORE-060` | `haligward_core::skills::evaluate_skill_capability` | `HaligwardCore.Proofs.skill_capability_undeclared_enforced` | Skill execution capability gate enforces timeout, output cap, isolation, valid mask, and all 5 capability bits |
 | `HW-FCORE-061` | `haligward_core::skills::check_inert_file_mode` | `HaligwardCore.Proofs.inert_file_mode_sound` | Inert file mode check forbids all 8 set-id/sticky/write/execute bits in 0x0E5B |
+
+---
+
+### PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)
+
+- **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r1` (`rev_nfcqt7putxxgzwj6o7tqw2466e`)
+- **Grounded On:** `FSPEC-001`
+
+# PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)
+
+## 1. Scope & Extraction Pipeline
+`PROOF-001` certifies all 61 pure invariants of `FSPEC-001` (`HW-FCORE-001..061`) directly over the Aeneas-extracted Lean 4 translation of `crates/haligward-core` (`--no-default-features --locked`).
+
+- **Extracted Source:** `lean/HaligwardCore/HaligwardCore.lean` (167/167 transparent definitions, zero opaque items, zero drift verified by `rust-test 0.2.0 proof-tree` Step B).
+- **Proof Module:** `lean/HaligwardCore/Proofs.lean` (58 registered public kernel theorems with full-domain `Ok`/`Err` `iff`, totality `∃ r`, boundary `parse_iff` smart-constructor theorems, and concrete witnesses).
+- **Axiom & Hygiene Gate:** `lean/HaligwardCore/CheckAxioms.lean` verifying two-way registration of all 58 public theorems, `{propext, Classical.choice, Quot.sound}`-only axiom closure across all owned declarations (including private helpers and extracted definitions), zero `unsafe` declarations, and runtime negative control plants.
+
+## 2. Anti-Vacuity & Seam Enforcement
+- **Full-Domain `iff` & Refined Types:** Proofs directly constrain `SupportedConfigSchema`, `HarnessMask`, `SkillCapabilitySet`, linear `StagedPublication`, `SystemPolicyDecision`, `PathStepKind`, `FileDecision`, and `SourceTrustInput` across all valid and invalid branches.
+- **Proof-Tree Manifest & Schema v3 Attestation:** `lean/proof-manifest.json` binds every `HW-FCORE-001..061` rule 1:1 to its `(rust_symbol, aeneas_def, lean_theorem)` edge and is attested on the bound secondary build host via `TOOL-007` (`rust-test 0.2.0 proof-tree --strict-fspec --strict-shell-seam`).
 
 ---
 
