@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1160`
+- **Board Sequence (`board_seq`):** `1162`
 - **Published Nodes:** `43` (`92` support edges)
 
 ## Table of Contents
@@ -50,7 +50,7 @@
   - [`CONF-015` — CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)](./specs/CONF-015.md) (`accepted`)
   - [`CONF-016` — CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)](./specs/CONF-016.md) (`accepted`)
   - [`CONF-017` — CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)](./specs/CONF-017.md) (`accepted`)
-  - [`CONF-018` — CONF-018: Executable Conformance Suite for SPEC-027 (HW-VREPO-001..008)](./specs/CONF-018.md) (`accepted`)
+  - [`CONF-018` — CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)](./specs/CONF-018.md) (`accepted`)
 - **8. Additional Published Knowledge**
   - [`FSPEC-001` — FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)](./specs/FSPEC-001.md) (`accepted`)
   - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)](./specs/PROOF-001.md) (`accepted`)
@@ -1785,9 +1785,9 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ---
 
-### CONF-018: Executable Conformance Suite for SPEC-027 (HW-VREPO-001..008)
+### CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r3` (`rev_6mjw35ismbnh3xhrdyewurmgiu`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r4` (`rev_5woxxxtsgx7x7dal76z6owysfa`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
