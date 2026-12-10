@@ -372,9 +372,9 @@ impl ProviderEntry {
         {
             return Err(WireError::InvalidProviderExecutable);
         }
-        if !(1..=300).contains(&self.effective_timeout_seconds()) {
-            return Err(WireError::ProviderTimeoutOutOfBounds);
-        }
+        let timeout_u32 = u32::try_from(self.effective_timeout_seconds())
+            .map_err(|_| WireError::ProviderTimeoutOutOfBounds)?;
+        haligward_core::homes_txn::validate_provider_timeout(timeout_u32)?;
         if let Some(args) = &self.args
             && (args.len() > 64 || args.iter().any(|a| a.contains('\0')))
         {

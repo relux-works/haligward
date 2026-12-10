@@ -60,15 +60,15 @@ fn absent_system_keeps_user_posture() {
 }
 
 // Claim (B10): the system policy gate, exhaustive. Only a proven absence reads
-// as Ok(false); Unavailable and untrusted (non-root or group/world-writable)
-// files close as policy_path_untrusted; a trusted file is Ok(true).
+// as Ok(Absent); Unavailable and untrusted (non-root or group/world-writable)
+// files close as policy_path_untrusted; a trusted file is Ok(Trusted).
 #[test]
 fn b10_system_policy_gate_table() {
     for root in BOOLS {
         for writable in BOOLS {
             assert_eq!(
                 system_policy_gate(ObservationKind::Absent, root, writable),
-                Ok(false)
+                Ok(SystemPolicyDecision::Absent)
             );
             assert_eq!(
                 system_policy_gate(ObservationKind::Unavailable, root, writable),
@@ -76,7 +76,7 @@ fn b10_system_policy_gate_table() {
             );
             let present = system_policy_gate(ObservationKind::Present, root, writable);
             if root && !writable {
-                assert_eq!(present, Ok(true));
+                assert_eq!(present, Ok(SystemPolicyDecision::Trusted));
             } else {
                 assert_eq!(present, Err(CoreError::PolicyPathUntrusted));
             }

@@ -74,7 +74,17 @@ fn good() -> TrustInput {
 }
 
 fn eval(i: TrustInput) -> Result<(), CoreError> {
-    evaluate_source_trust(i.0, i.1, i.2, i.3, i.4, i.5, i.6, i.7, i.8)
+    evaluate_source_trust(SourceTrustInput {
+        posture: i.0,
+        source_allowed: i.1,
+        require_signers: i.2,
+        signer_configured: i.3,
+        signer_in_allowlist: i.4,
+        alg: i.5,
+        sig_verified: i.6,
+        is_tag: i.7,
+        tag_target_matches: i.8,
+    })
 }
 
 // Claim: the fully trusted input passes, and each single fault yields its own
@@ -170,7 +180,7 @@ proptest! {
         allow in any::<bool>(), alg in any_sig_alg(), ver in any::<bool>(),
         tag in any::<bool>(), tgt in any::<bool>(),
     ) {
-        if evaluate_source_trust(Posture::Hardened, allowed, req, conf, allow, alg, ver, tag, tgt).is_ok() {
+        if eval((Posture::Hardened, allowed, req, conf, allow, alg, ver, tag, tgt)).is_ok() {
             prop_assert!(allowed && conf && allow && ver);
             prop_assert!(matches!(alg, SigAlg::SshEd25519 | SigAlg::SkSshEd25519));
             prop_assert!(!tag || tgt);
@@ -185,7 +195,7 @@ proptest! {
         tag in any::<bool>(), tgt in any::<bool>(),
     ) {
         prop_assert_eq!(
-            evaluate_source_trust(posture, false, req, conf, allow, alg, ver, tag, tgt),
+            eval((posture, false, req, conf, allow, alg, ver, tag, tgt)),
             Err(CoreError::SourceNotAllowed)
         );
     }
@@ -197,7 +207,7 @@ proptest! {
         posture in any_posture(), allowed in any::<bool>(), req in any::<bool>(),
         conf in any::<bool>(), allow in any::<bool>(), alg in any_sig_alg(), ver in any::<bool>(),
     ) {
-        prop_assert!(evaluate_source_trust(posture, allowed, req, conf, allow, alg, ver, true, false).is_err());
+        prop_assert!(eval((posture, allowed, req, conf, allow, alg, ver, true, false)).is_err());
     }
 
     // Claim: reserved PQ and unknown algorithms are never admitted when
@@ -208,6 +218,6 @@ proptest! {
         ver in any::<bool>(), tag in any::<bool>(), tgt in any::<bool>(), pq in any::<bool>(),
     ) {
         let alg = if pq { SigAlg::ReservedPq } else { SigAlg::Unknown };
-        prop_assert!(evaluate_source_trust(posture, true, true, conf, allow, alg, ver, tag, tgt).is_err());
+        prop_assert!(eval((posture, true, true, conf, allow, alg, ver, tag, tgt)).is_err());
     }
 }

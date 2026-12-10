@@ -158,7 +158,7 @@ fn knob_edit_lock_and_promotion() {
                     Err(CoreError::LockedBySystem)
                 );
                 assert_eq!(
-                    validate_knob_edit(k, s, false, dry),
+                    validate_knob_edit(k, s, false, dry).map(supported_config_schema_raw),
                     promote_schema_monotone(s, k)
                 );
             }

@@ -44,41 +44,32 @@ pub struct HomeInspection {
 
 /// Enumerate only an explicitly admitted surface, refusing links and bounded by
 /// the same file/byte limits as the skill integrity carrier.
+pub(crate) struct SurfaceTree { pub files: BTreeMap<String, Vec<u8>>, pub dirs: BTreeSet<String> }
 pub(crate) fn read_surface_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
-    fn walk(
-        root: &Path,
-        path: &Path,
-        out: &mut BTreeMap<String, Vec<u8>>,
-        total: &mut usize,
-        depth: u32,
-    ) -> Result<(), ProfileError> {
+    Ok(read_surface_tree_with_dirs(root)?.files)
+}
+pub(crate) fn read_surface_tree_with_dirs(root: &Path) -> Result<SurfaceTree, ProfileError> {
+    fn walk(root: &Path, path: &Path, out: &mut BTreeMap<String, Vec<u8>>, dirs: &mut BTreeSet<String>, total: &mut usize, depth: u32) -> Result<(), ProfileError> {
         reject_symlinks(path)?;
-        if depth > 64 {
-            return Err(CoreError::PathDepthExceeded.into());
-        }
+        if depth > 64 { return Err(CoreError::PathDepthExceeded.into()); }
         for entry in fs::read_dir(path)? {
             let entry = entry?;
-            let path = entry.path();
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
-                return Err(CoreError::PathEscapeRefused.into());
-            }
+            let raw = entry.file_name();
+            let name = raw.to_str().ok_or(ProfileError::Invalid("surface UTF-8"))?;
+            if name.contains('\\') || name.contains('/') || name.contains('\0') { return Err(CoreError::PathInvalidComponent.into()); }
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            if kind.is_symlink() { return Err(CoreError::PathEscapeRefused.into()); }
+            let rel = path.strip_prefix(root).map_err(|_| ProfileError::Invalid("surface path"))?.to_str().ok_or(ProfileError::Invalid("surface UTF-8"))?.to_owned();
+            RepoRelPath::parse(&rel)?;
             if kind.is_dir() {
-                walk(root, &path, out, total, depth + 1)?;
+                if dirs.len() >= 16384 { return Err(CoreError::ClosureBudgetExceeded.into()); }
+                if !dirs.insert(rel) { return Err(CoreError::PathInvalidComponent.into()); }
+                walk(root, &path, out, dirs, total, depth + 1)?;
             } else if kind.is_file() {
-                let rel = path
-                    .strip_prefix(root)
-                    .map_err(|_| ProfileError::Invalid("surface path"))?
-                    .to_str()
-                    .ok_or(ProfileError::Invalid("surface UTF-8"))?
-                    .replace('\\', "/");
-                RepoRelPath::parse(&rel)?;
                 let bytes = read_file(&path)?;
                 *total += bytes.len();
-                if out.len() >= 16384 || *total > 64 * 1024 * 1024 {
-                    return Err(CoreError::ClosureBudgetExceeded.into());
-                }
-                out.insert(rel, bytes);
+                if out.len() >= 16384 || *total > 64 * 1024 * 1024 { return Err(CoreError::ClosureBudgetExceeded.into()); }
+                if out.insert(rel, bytes).is_some() { return Err(CoreError::PathInvalidComponent.into()); }
             } else {
                 return Err(ProfileError::Invalid("special file refused"));
             }
@@ -86,9 +77,9 @@ pub(crate) fn read_surface_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>
         Ok(())
     }
     reject_symlinks(root)?;
-    let mut files = BTreeMap::new();
-    walk(root, root, &mut files, &mut 0, 0)?;
-    Ok(files)
+    let (mut files, mut dirs) = (BTreeMap::new(), BTreeSet::new());
+    walk(root, root, &mut files, &mut dirs, &mut 0, 0)?;
+    Ok(SurfaceTree { files, dirs })
 }
 /// `HW-SKILL-003`: an inert skill file carries no execute, set-id, sticky or group/other-write bit.
 fn inert_mode(path: &Path) -> Result<(), ProfileError> {
@@ -109,7 +100,8 @@ pub(crate) fn locked_mode_drift(lock: &ContextLock, skill_root: &Path, drift: &m
     }
 }
 fn enabled(mask: u32, h: Harness) -> Result<bool, ProfileError> {
-    match core::harness_effect_allowed(mask, h) {
+    let parsed = core::parse_harness_mask(mask)?;
+    match core::harness_effect_allowed(parsed, h) {
         Ok(()) => Ok(true),
         Err(CoreError::HarnessDisabled) => Ok(false),
         Err(e) => Err(e.into()),
@@ -1047,6 +1039,13 @@ pub fn inspect_managed_homes(
     env_root: &Path,
     enabled_mask: u32,
 ) -> Result<HomeMaterializeReport, ProfileError> {
+    inspect_managed_homes_with_marker(env_root, enabled_mask, None)
+}
+pub(crate) fn inspect_managed_homes_with_marker(
+    env_root: &Path,
+    enabled_mask: u32,
+    pinned_marker: Option<(Harness, &[u8])>,
+) -> Result<HomeMaterializeReport, ProfileError> {
     let mut report = HomeMaterializeReport::default();
     for h in CATALOG {
         if !enabled(enabled_mask, h)? {
@@ -1056,7 +1055,10 @@ pub fn inspect_managed_homes(
             HomeInspection { harness: h.canonical().into(), marker_version: None, drift: Vec::new() };
         let home = env_root.join(h.canonical());
         let result = (|| {
-            let marker = EnvMarker::parse(&read_file(&home.join(".agent-environment.json"))?)?;
+            let marker = match pinned_marker {
+                Some((ph, bytes)) if ph == h => EnvMarker::parse(bytes)?,
+                _ => EnvMarker::parse(&read_file(&home.join(".agent-environment.json"))?)?,
+            };
             let version = marker_version(&marker)?;
             inspection.marker_version = Some(version);
             let hash_version = if version < 3 { 1 } else { 2 };

@@ -4,7 +4,7 @@
 //! The cryptographic verification itself happens outside this module; these
 //! functions decide admission from its typed results.
 
-use crate::types::{CoreError, Posture, SigAlg};
+use crate::types::{CoreError, Posture, SigAlg, SourceTrustInput};
 
 /// Signature algorithm admission.
 ///
@@ -102,32 +102,21 @@ fn check_signed_source(
 /// posture forces) configured signers, algorithm, allowlist membership,
 /// signature verification and tag-to-commit binding. A tag's target chain is
 /// checked even when signers are not required.
-#[allow(clippy::too_many_arguments)]
-pub fn evaluate_source_trust(
-    posture: Posture,
-    source_allowed: bool,
-    require_signers: bool,
-    signer_configured: bool,
-    signer_in_allowlist: bool,
-    alg: SigAlg,
-    sig_verified: bool,
-    is_tag: bool,
-    tag_target_matches: bool,
-) -> Result<(), CoreError> {
-    check_source_allowed(source_allowed)?;
-    if signers_required(posture, require_signers) {
+pub fn evaluate_source_trust(input: SourceTrustInput) -> Result<(), CoreError> {
+    check_source_allowed(input.source_allowed)?;
+    if signers_required(input.posture, input.require_signers) {
         check_signed_source(
-            posture,
-            signer_configured,
-            signer_in_allowlist,
-            alg,
-            sig_verified,
-            is_tag,
-            tag_target_matches,
+            input.posture,
+            input.signer_configured,
+            input.signer_in_allowlist,
+            input.alg,
+            input.sig_verified,
+            input.is_tag,
+            input.tag_target_matches,
         )
     } else {
-        check_optional_sig_alg(posture, alg)?;
-        check_unsigned_tag_target(is_tag, tag_target_matches)
+        check_optional_sig_alg(input.posture, input.alg)?;
+        check_unsigned_tag_target(input.is_tag, input.tag_target_matches)
     }
 }
 

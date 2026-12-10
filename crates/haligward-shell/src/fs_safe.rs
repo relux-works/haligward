@@ -89,12 +89,20 @@ pub(crate) fn check_config_parent(path: &Path, managed: bool) -> Result<()> {
     Ok(())
 }
 
-fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
+pub const MAX_STATE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn read_regular_bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || meta.file_type().is_symlink() {
         return Err(untrusted());
     }
-    let mut file = OpenOptions::new()
+    if meta.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags((OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK).bits())
         .open(path)?;
@@ -103,15 +111,24 @@ fn read_regular(path: &Path) -> io::Result<Vec<u8>> {
         return Err(untrusted());
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "file exceeds size limit",
+        ));
+    }
     Ok(bytes)
 }
-pub fn read_state_observation(path: &Path) -> Observation<Vec<u8>> {
-    match read_regular(path) {
+pub fn read_bounded_state_observation(path: &Path, limit: u64) -> Observation<Vec<u8>> {
+    match read_regular_bounded(path, limit) {
         Ok(bytes) => Observation::Present(bytes),
         Err(e) if e.raw_os_error() == Some(nix::libc::ENOENT) => Observation::Absent,
         Err(e) => Observation::Unavailable(e),
     }
+}
+pub fn read_state_observation(path: &Path) -> Observation<Vec<u8>> {
+    read_bounded_state_observation(path, MAX_STATE_FILE_BYTES)
 }
 pub fn sha256_file_observation(path: &Path) -> Observation<String> {
     match read_state_observation(path) {

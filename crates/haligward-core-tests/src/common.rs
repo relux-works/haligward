@@ -193,11 +193,8 @@ pub fn error_index(e: CoreError) -> usize {
     }
 }
 
-pub fn caps(declared: u32, enforceable: u32) -> SkillCapabilitySet {
-    SkillCapabilitySet {
-        declared,
-        enforceable,
-    }
+pub fn caps(declared: u32, enforceable: u32) -> Result<SkillCapabilitySet, CoreError> {
+    parse_skill_capability_set(declared, enforceable)
 }
 
 pub fn req(t: u32, provider_t: u32, out: u32, isolated: bool) -> SkillExecRequest {

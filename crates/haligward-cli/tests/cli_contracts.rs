@@ -2199,3 +2199,24 @@ fn up_surfaces_quarantine_skipped_warning_on_stderr() -> Result {
     );
     Ok(())
 }
+
+#[test]
+fn marker_only_home_refuses_under_hardened_startup_verification() -> Result {
+    let f = Fixture::new()?;
+    f.signed(&["codex_cli"])?;
+    f.install()?;
+    // Remove profiles/starter (leaving a clean, drift-free marker-only managed home).
+    fs::remove_dir_all(f.state().join("profiles/starter"))?;
+    // Positive: with startup_verification unset (level 0), marker-only home resolves cleanly.
+    f.ok(&["env", "resolve", "--profile", "starter", "--harness", "codex_cli"])?;
+    // Negative: under hardened posture with startup_verification.level = 1, absent lock evidence
+    // MUST close with evidence_unavailable (HW-FCORE-015).
+    let mut raw: Value = serde_json::from_slice(&fs::read(f.config())?)?;
+    raw["startup_verification"] = json!({"level": 1});
+    fs::write(f.config(), serde_json::to_vec(&raw)?)?;
+    f.refused(
+        &["env", "resolve", "--profile", "starter", "--harness", "codex_cli"],
+        "evidence_unavailable",
+    )?;
+    Ok(())
+}

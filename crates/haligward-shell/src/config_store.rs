@@ -4,7 +4,8 @@ use crate::{
     fs_safe::{self, Observation},
 };
 use haligward_core::{
-    CoreError, Harness, KnobKind, Posture, ProfileSelKind, ProviderRole, knob, policy,
+    CoreError, Harness, KnobKind, ObservationKind, Posture, ProfileSelKind, ProviderRole,
+    SystemPolicyDecision, knob, policy,
 };
 use haligward_wire::{
     WireError,
@@ -18,8 +19,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fs,
-    os::unix::fs::MetadataExt,
+    fs::OpenOptions,
+    io::Read,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -88,12 +90,7 @@ impl ConfigPaths {
                 .collect(),
         }
     }
-    fn system_paths(&self) -> Vec<PathBuf> {
-        for key in SYSTEM_ENV {
-            if let Some(value) = std::env::var_os(key).filter(|v| !v.is_empty()) {
-                return vec![self.expand_home(PathBuf::from(value))];
-            }
-        }
+    fn fixed_system_paths(&self) -> Vec<PathBuf> {
         if self.system_config_path != Path::new(SYSTEM_CONFIG_PATH) {
             return vec![self.system_config_path.clone()];
         }
@@ -105,6 +102,14 @@ impl ConfigPaths {
         .iter()
         .map(PathBuf::from)
         .collect()
+    }
+    fn env_system_override(&self) -> Option<PathBuf> {
+        for key in SYSTEM_ENV {
+            if let Some(value) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+                return Some(self.expand_home(PathBuf::from(value)));
+            }
+        }
+        None
     }
     fn managed_parent(&self, parent: &Path) -> bool {
         [".haligward", ".archon", ".curator"]
@@ -125,6 +130,7 @@ pub struct LoadedConfig {
     pub preimage_sha256: BTreeMap<PathBuf, Option<String>>,
     pub source_path: Option<PathBuf>,
     system_raw: Value,
+    system_config_path: PathBuf,
 }
 impl LoadedConfig {
     pub fn posture(&self) -> Posture {
@@ -245,7 +251,7 @@ fn merge(base: &mut Value, overlay: &Value) {
         *base = overlay.clone();
     }
 }
-fn merged(user: &Value, system: &Value, locks: &[String]) -> Result<MachineConfig> {
+pub(crate) fn merged(user: &Value, system: &Value, locks: &[String]) -> Result<MachineConfig> {
     let present = system.get("schema_version").is_some();
     let effective_posture = policy::effective_posture(
         posture(user),
@@ -276,13 +282,14 @@ fn merged(user: &Value, system: &Value, locks: &[String]) -> Result<MachineConfi
         Some(json!(version)),
     )?;
     if version >= 2 {
+        let posture_str = match effective_posture {
+            Posture::Hardened => "hardened",
+            Posture::Permissive => "permissive",
+        };
         put(
             &mut raw,
             &segments(&["security_posture"]),
-            Some(json!(match effective_posture {
-                Posture::Hardened => "hardened",
-                Posture::Permissive => "permissive",
-            })),
+            Some(json!(posture_str)),
         )?;
         let explicit = raw.pointer("/environments/require_source_signers");
         let required = policy::evaluate_require_signers(
@@ -308,6 +315,175 @@ fn merged(user: &Value, system: &Value, locks: &[String]) -> Result<MachineConfi
         }
     }
     Ok(MachineConfig::parse(&json_ccj::canonical(&raw)?)?)
+}
+
+const MAX_SYSTEM_POLICY_BYTES: u64 = 64 * 1024 * 1024;
+
+pub(crate) struct LoadedSystemPolicy {
+    pub raw: Value,
+    pub locks: Vec<String>,
+    pub selected_path: PathBuf,
+    pub preimages: BTreeMap<PathBuf, Option<String>>,
+}
+
+fn system_locks_from(raw: &Value) -> Vec<String> {
+    raw.get("locked")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn read_trusted_system_file(path: &Path) -> Result<(Option<(Value, String)>, SystemPolicyDecision)> {
+    path_text(path)?;
+    match OpenOptions::new()
+        .read(true)
+        .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
+        .open(path)
+    {
+        Err(e) if e.raw_os_error() == Some(nix::libc::ENOENT) => {
+            let decision = policy::system_policy_gate(ObservationKind::Absent, false, false)?;
+            Ok((None, decision))
+        }
+        Err(_) => {
+            policy::system_policy_gate(ObservationKind::Unavailable, false, false)?;
+            Err(CoreError::PolicyPathUntrusted.into())
+        }
+        Ok(file) => {
+            let meta = file.metadata().map_err(|_| CoreError::PolicyPathUntrusted)?;
+            let obs = if meta.is_file() {
+                ObservationKind::Present
+            } else {
+                ObservationKind::Unavailable
+            };
+            let decision =
+                policy::system_policy_gate(obs, meta.uid() == 0, meta.mode() & 0o022 != 0)?;
+            match decision {
+                SystemPolicyDecision::Trusted => {
+                    let mut bytes = Vec::new();
+                    file.take(MAX_SYSTEM_POLICY_BYTES + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(|_| CoreError::PolicyPathUntrusted)?;
+                    if bytes.len() as u64 > MAX_SYSTEM_POLICY_BYTES {
+                        return Err(CoreError::PolicyPathUntrusted.into());
+                    }
+                    let raw = SystemConfig::parse(&bytes)?.raw().clone();
+                    knob::validate_system_schema(schema(&raw)?)?;
+                    Ok((Some((raw, json_ccj::sha256_hex(&bytes))), decision))
+                }
+                SystemPolicyDecision::Absent => Err(CoreError::PolicyPathUntrusted.into()),
+            }
+        }
+    }
+}
+
+/// Shared `B10` system-policy loader: authenticates fixed paths first via `O_NOFOLLOW` FD metadata,
+/// derives effective posture, then gates any `SYSTEM_ENV` override via core before opening it.
+/// Per `HW-KNOB-005`, production builds never allow env vars to replace or weaken fixed system
+/// policy; explicit test builds (`cfg(test)`) may exercise non-hardened override paths while
+/// strictly preserving any fixed-policy locks.
+pub(crate) fn load_system_policy(
+    user_raw: &Value,
+    fixed_paths: &[PathBuf],
+    env_override: Option<PathBuf>,
+) -> Result<LoadedSystemPolicy> {
+    load_system_policy_with_reader(
+        user_raw,
+        fixed_paths,
+        env_override,
+        cfg!(test),
+        read_trusted_system_file,
+    )
+}
+
+fn load_system_policy_with_reader<F>(
+    user_raw: &Value,
+    fixed_paths: &[PathBuf],
+    env_override: Option<PathBuf>,
+    allow_test_override: bool,
+    mut read_policy: F,
+) -> Result<LoadedSystemPolicy>
+where
+    F: FnMut(&Path) -> Result<(Option<(Value, String)>, SystemPolicyDecision)>,
+{
+    let mut preimages = BTreeMap::new();
+    let mut system_raw = json!({});
+    let mut selected_path = fixed_paths
+        .first()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH));
+    for path in fixed_paths {
+        let (loaded, decision) = read_policy(path)?;
+        match (decision, loaded) {
+            (SystemPolicyDecision::Trusted, Some((raw, digest))) => {
+                preimages.insert(path.clone(), Some(digest));
+                selected_path = path.clone();
+                system_raw = raw;
+                break;
+            }
+            (SystemPolicyDecision::Absent, None) => {
+                preimages.insert(path.clone(), None);
+            }
+            _ => return Err(CoreError::PolicyPathUntrusted.into()),
+        }
+    }
+    let mut locks = system_locks_from(&system_raw);
+    let fixed_present = system_raw.get("schema_version").is_some();
+    let preliminary_posture = policy::effective_posture(
+        posture(user_raw),
+        schema(user_raw)?,
+        fixed_present,
+        posture(&system_raw),
+        locks.iter().any(|s| s == "security_posture"),
+    );
+    policy::evaluate_system_path_override(preliminary_posture, env_override.is_some())?;
+    if let Some(override_path) = env_override {
+        if !allow_test_override {
+            return Err(CoreError::PolicyPathUntrusted.into());
+        }
+        let (loaded, decision) = read_policy(&override_path)?;
+        match (decision, loaded) {
+            (SystemPolicyDecision::Trusted, Some((raw, digest))) => {
+                if fixed_present {
+                    // Never allow an override to drop or weaken locks established by fixed policy.
+                    let override_locks = system_locks_from(&raw);
+                    for lock in override_locks {
+                        if !locks.contains(&lock) {
+                            locks.push(lock);
+                        }
+                    }
+                    locks.sort();
+                } else {
+                    locks = system_locks_from(&raw);
+                    system_raw = raw;
+                    selected_path = override_path.clone();
+                }
+                preimages.insert(override_path, Some(digest));
+            }
+            _ => return Err(CoreError::PolicyPathUntrusted.into()),
+        }
+    }
+    Ok(LoadedSystemPolicy {
+        raw: system_raw,
+        locks,
+        selected_path,
+        preimages,
+    })
+}
+
+pub(crate) fn load_default_system_policy(user_raw: &Value) -> Result<LoadedSystemPolicy> {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let paths = ConfigPaths::new(home, None);
+    load_system_policy(
+        user_raw,
+        &paths.fixed_system_paths(),
+        paths.env_system_override(),
+    )
 }
 
 impl ConfigStore {
@@ -340,78 +516,21 @@ impl ConfigStore {
                 break;
             }
         }
-        let mut system_raw = json!({});
-        for path in self.paths.system_paths() {
-            path_text(&path)?;
-            let path = &path;
-            let (raw, digest) = match fs::symlink_metadata(path) {
-                Err(e) if e.raw_os_error() == Some(nix::libc::ENOENT) => {
-                    if SYSTEM_ENV
-                        .iter()
-                        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
-                    {
-                        return Err(CoreError::PolicyPathUntrusted.into());
-                    }
-                    policy::system_policy_gate(
-                        haligward_core::ObservationKind::Absent,
-                        false,
-                        false,
-                    )?;
-                    (json!({}), None)
-                }
-                Err(_) => {
-                    policy::system_policy_gate(
-                        haligward_core::ObservationKind::Unavailable,
-                        false,
-                        false,
-                    )?;
-                    return Err(CoreError::PolicyPathUntrusted.into());
-                }
-                Ok(meta) => {
-                    let obs = if meta.is_file() && !meta.file_type().is_symlink() {
-                        haligward_core::ObservationKind::Present
-                    } else {
-                        haligward_core::ObservationKind::Unavailable
-                    };
-                    policy::system_policy_gate(obs, meta.uid() == 0, meta.mode() & 0o022 != 0)?;
-                    let Observation::Present(bytes) = fs_safe::read_state_observation(path) else {
-                        return Err(CoreError::PolicyPathUntrusted.into());
-                    };
-                    let after =
-                        fs::symlink_metadata(path).map_err(|_| CoreError::PolicyPathUntrusted)?;
-                    policy::system_policy_gate(
-                        haligward_core::ObservationKind::Present,
-                        after.uid() == 0 && after.ino() == meta.ino() && after.dev() == meta.dev(),
-                        after.mode() & 0o022 != 0,
-                    )?;
-                    let raw = SystemConfig::parse(&bytes)?.raw().clone();
-                    knob::validate_system_schema(schema(&raw)?)?;
-                    (raw, Some(json_ccj::sha256_hex(&bytes)))
-                }
-            };
-            let present = digest.is_some();
-            preimages.insert(path.clone(), digest);
-            system_raw = raw;
-            if present {
-                break;
-            }
-        }
-        let system_locks = system_raw
-            .get("locked")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let effective = merged(&user_raw, &system_raw, &system_locks)?;
+        let sys = load_system_policy(
+            &user_raw,
+            &self.paths.fixed_system_paths(),
+            self.paths.env_system_override(),
+        )?;
+        preimages.extend(sys.preimages);
+        let effective = merged(&user_raw, &sys.raw, &sys.locks)?;
         Ok(LoadedConfig {
             user_raw,
             effective,
-            system_locks,
+            system_locks: sys.locks,
             preimage_sha256: preimages,
             source_path,
-            system_raw,
+            system_raw: sys.raw,
+            system_config_path: sys.selected_path,
         })
     }
     pub fn verify_preimages(&self, loaded: &LoadedConfig) -> Result<()> {
@@ -575,20 +694,12 @@ impl ConfigStore {
             .source_path
             .clone()
             .unwrap_or_else(|| self.paths.write_path());
-        let system = self
-            .paths
-            .system_paths()
-            .into_iter()
-            .find(|p| loaded.preimage_sha256.get(p).is_some_and(Option::is_some))
-            .unwrap_or_else(|| {
-                self.paths
-                    .system_paths()
-                    .into_iter()
-                    .next()
-                    .unwrap_or_default()
-            });
+        let posture_str = match loaded.posture() {
+            Posture::Hardened => "hardened",
+            Posture::Permissive => "permissive",
+        };
         Ok(
-            json!({"path":path_text(&destination)?,"source_path":loaded.source_path.as_deref().map(path_text).transpose()?,"exists":loaded.source_path.is_some(),"schema_version":loaded.effective.0.schema_version(),"security_posture":match loaded.posture() { Posture::Hardened => "hardened", Posture::Permissive => "permissive" },"system_config_path":path_text(&system)?,"locked_keys":loaded.system_locks}),
+            json!({"path":path_text(&destination)?,"source_path":loaded.source_path.as_deref().map(path_text).transpose()?,"exists":loaded.source_path.is_some(),"schema_version":loaded.effective.0.schema_version(),"security_posture":posture_str,"system_config_path":path_text(&loaded.system_config_path)?,"locked_keys":loaded.system_locks}),
         )
     }
 }
@@ -845,7 +956,7 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
             locked,
         )?;
     }
-    knob::validate_knob_edit(kind(&address), schema(&raw)?, locked, dry_run)?;
+    let validated = knob::validate_knob_edit(kind(&address), schema(&raw)?, locked, dry_run)?;
     let explicit_store = if runtime_store_written {
         value
             .as_ref()
@@ -869,7 +980,11 @@ fn candidate(loaded: &LoadedConfig, op: ConfigOp, dry_run: bool) -> Result<Value
         put(entry, &segments(&["credential_store"]), Some(authority))?;
     }
     if value.is_some() && at(&raw, &path) != value.as_ref() {
-        let promoted = schema(&raw)?.max(address.min_schema());
+        let promoted = knob::supported_config_schema_raw(validated);
+        let monotone = knob::promote_schema_monotone(schema(&raw)?, kind(&address))?;
+        if promoted != monotone {
+            return Err(CoreError::UnsupportedSchemaVersion.into());
+        }
         put(
             &mut raw,
             &segments(&["schema_version"]),
@@ -925,8 +1040,17 @@ fn edit_top(
     if key == "script_interpreters" && value.as_ref().is_some_and(|v| v.get("node-v1").is_some()) {
         return Err(WireError::UnknownField.into());
     }
-    // These closed top-level fields are v1 carriers; still pass the core edit gate.
-    knob::validate_knob_edit(KnobKind::CurrentProfile, schema(&raw)?, false, dry_run)?;
+    // These closed top-level fields are v1 carriers; validate and persist the core-approved schema.
+    let validated =
+        knob::validate_knob_edit(KnobKind::AllowedSources, schema(&raw)?, false, dry_run)?;
+    let promoted = knob::supported_config_schema_raw(validated);
+    if value.is_some() && at(&raw, std::slice::from_ref(&key)) != value.as_ref() {
+        put(
+            &mut raw,
+            &segments(&["schema_version"]),
+            Some(json!(promoted)),
+        )?;
+    }
     put(&mut raw, &[key], value)?;
     Ok(raw)
 }
@@ -934,6 +1058,7 @@ fn edit_top(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     fn fixture(raw: Value, legacy: &str) -> Result<(tempfile::TempDir, ConfigStore)> {
         let temp = tempfile::tempdir()?;
         let parent = temp.path().join(legacy);
@@ -1008,6 +1133,7 @@ mod tests {
             system_locks: vec!["environments.credential_store".into()],
             preimage_sha256: BTreeMap::new(),
             source_path: None,
+            system_config_path: PathBuf::from(SYSTEM_CONFIG_PATH),
         };
         for op in [
             ConfigOp::SetRuntime {
@@ -1273,6 +1399,7 @@ mod tests {
             preimage_sha256: BTreeMap::new(),
             source_path: None,
             system_raw: system.clone(),
+            system_config_path: PathBuf::from(SYSTEM_CONFIG_PATH),
         };
         for dry in [true, false] {
             assert!(matches!(
@@ -1313,6 +1440,7 @@ mod tests {
             system_locks: locks,
             preimage_sha256: BTreeMap::new(),
             source_path: None,
+            system_config_path: PathBuf::from(SYSTEM_CONFIG_PATH),
         };
         for address in [
             KnobAddress::OverlaysAllowed,
@@ -1342,6 +1470,133 @@ mod tests {
             Some(&json!("team.prod"))
         );
         assert_eq!(effective.raw().get("schema_version"), Some(&json!(12)));
+        Ok(())
+    }
+    #[test]
+    fn b10_hardened_posture_refuses_system_env_override_before_opening() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let fixed_path = temp.path().join("fixed-system.json");
+        let override_path = temp.path().join("override-system.json");
+        let hardened_user = json!({"schema_version":7,"skills_root":"/tmp/example","projects":{},"security_posture":"hardened"});
+        let permissive_user = json!({"schema_version":1,"skills_root":"/tmp/example","projects":{}});
+        let trusted_override = json!({"schema_version":7,"allowed_sources":["github.com/example-org/profiles"],"locked":["allowed_sources"]});
+        let trusted_fixed = json!({"schema_version":7,"security_posture":"permissive","locked":["audit"]});
+
+        // Observable ordering proof: hardened posture refuses override BEFORE invoking reader.
+        let mut override_opened = false;
+        let res = load_system_policy_with_reader(
+            &hardened_user,
+            std::slice::from_ref(&fixed_path),
+            Some(override_path.clone()),
+            true,
+            |path| {
+                if path == override_path {
+                    override_opened = true;
+                    return Ok((
+                        Some((trusted_override.clone(), "override-digest".into())),
+                        SystemPolicyDecision::Trusted,
+                    ));
+                }
+                Ok((None, SystemPolicyDecision::Absent))
+            },
+        );
+        assert!(matches!(
+            res,
+            Err(crate::ShellError::Core(CoreError::PolicyPathUntrusted))
+        ));
+        assert!(
+            !override_opened,
+            "hardened posture must refuse system env override before opening override path"
+        );
+
+        // Positive control (test build, permissive, absent fixed): override reader IS reached.
+        let mut permissive_opened = false;
+        let loaded = load_system_policy_with_reader(
+            &permissive_user,
+            std::slice::from_ref(&fixed_path),
+            Some(override_path.clone()),
+            true,
+            |path| {
+                if path == override_path {
+                    permissive_opened = true;
+                    return Ok((
+                        Some((trusted_override.clone(), "override-digest".into())),
+                        SystemPolicyDecision::Trusted,
+                    ));
+                }
+                Ok((None, SystemPolicyDecision::Absent))
+            },
+        )?;
+        assert!(permissive_opened);
+        assert_eq!(loaded.locks, vec!["allowed_sources".to_string()]);
+
+        // Production build boundary (`allow_test_override = false`): permissive env override is
+        // refused before opening so production can never swap or discard admin locks.
+        let mut prod_opened = false;
+        let prod_res = load_system_policy_with_reader(
+            &permissive_user,
+            std::slice::from_ref(&fixed_path),
+            Some(override_path.clone()),
+            false,
+            |path| {
+                if path == override_path {
+                    prod_opened = true;
+                    return Ok((
+                        Some((trusted_override.clone(), "override-digest".into())),
+                        SystemPolicyDecision::Trusted,
+                    ));
+                }
+                Ok((
+                    Some((trusted_fixed.clone(), "fixed-digest".into())),
+                    SystemPolicyDecision::Trusted,
+                ))
+            },
+        );
+        assert!(matches!(
+            prod_res,
+            Err(crate::ShellError::Core(CoreError::PolicyPathUntrusted))
+        ));
+        assert!(!prod_opened);
+
+        // Fixed locks are never dropped even when a test override is present under permissive.
+        let preserved = load_system_policy_with_reader(
+            &permissive_user,
+            std::slice::from_ref(&fixed_path),
+            Some(override_path.clone()),
+            true,
+            |path| {
+                if path == override_path {
+                    return Ok((
+                        Some((trusted_override.clone(), "override-digest".into())),
+                        SystemPolicyDecision::Trusted,
+                    ));
+                }
+                Ok((
+                    Some((trusted_fixed.clone(), "fixed-digest".into())),
+                    SystemPolicyDecision::Trusted,
+                ))
+            },
+        )?;
+        assert!(preserved.locks.contains(&"audit".to_string()));
+        assert!(preserved.locks.contains(&"allowed_sources".to_string()));
+        // Shared merger enforces BOTH unioned locks (fixed `audit` + override `allowed_sources`)
+        // on the resulting effective config for both ConfigStore and ProfileManager: neither user
+        // value leaks through when locked by the unioned lock set.
+        let mut user_mut = permissive_user.clone();
+        user_mut["allowed_sources"] = json!(["untrusted.example/repo"]);
+        user_mut["audit"] = json!({"revocations": ["source:user-supplied.example/*"]});
+        let effective = merged(&user_mut, &preserved.raw, &preserved.locks)?;
+        assert_eq!(effective.raw().get("allowed_sources"), None);
+        assert_eq!(effective.raw().get("audit"), None);
+
+        // Real filesystem check: absent override under permissive still fails closed.
+        assert!(
+            load_system_policy(&permissive_user, std::slice::from_ref(&fixed_path), None).is_ok()
+        );
+        assert!(matches!(
+            load_system_policy(&permissive_user, std::slice::from_ref(&fixed_path), Some(override_path)),
+            Err(crate::ShellError::Core(CoreError::PolicyPathUntrusted))
+        ));
         Ok(())
     }
 }

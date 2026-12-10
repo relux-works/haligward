@@ -1,7 +1,7 @@
 //! Canonical identifier bytes, segment-aware prefix matching and lexical path
 //! confinement (`SPEC-021` §3 `SourceId` / `RepoRelPath`).
 
-use crate::types::{CoreError, MAX_CANONICAL_ID_LEN, MAX_PATH_DEPTH};
+use crate::types::{CoreError, MAX_CANONICAL_ID_LEN, MAX_PATH_DEPTH, PathStepKind};
 
 /// Canonical host byte: lowercase ASCII letter, digit, `-` or `.`.
 pub fn is_valid_host_byte(b: u8) -> bool {
@@ -37,14 +37,6 @@ pub fn prefix_match_boundary(
     prefix_bytes_equal && (id_len == prefix_len || (id_len > prefix_len && next_byte_is_slash))
 }
 
-fn check_not_absolute(is_abs: bool) -> Result<(), CoreError> {
-    if is_abs {
-        Err(CoreError::PathEscapeRefused)
-    } else {
-        Ok(())
-    }
-}
-
 fn check_component_bytes(has_backslash_or_nul: bool) -> Result<(), CoreError> {
     if has_backslash_or_nul {
         Err(CoreError::PathInvalidComponent)
@@ -77,29 +69,21 @@ fn step_child(depth: u32) -> Result<u32, CoreError> {
     }
 }
 
-/// One lexical confinement step over a path component.
+/// One lexical confinement step over a typed `PathStepKind`.
 ///
 /// Refuses absolute components and `..` at the root (`path_escape_refused`),
 /// components with a backslash or NUL (`path_invalid_component`), and depth
 /// above `MAX_PATH_DEPTH` (`path_depth_exceeded`). `.` keeps the depth, `..`
-/// decrements it, any other component increments it. Whenever the input depth
+/// decrements it, any normal component increments it. Whenever the input depth
 /// is within bounds, so is the output depth.
-pub fn path_confinement_step(
-    depth: u32,
-    is_abs: bool,
-    is_dotdot: bool,
-    is_dot: bool,
-    has_backslash_or_nul: bool,
-) -> Result<u32, CoreError> {
+pub fn path_confinement_step(depth: u32, step: PathStepKind) -> Result<u32, CoreError> {
     check_depth_bound(depth)?;
-    check_not_absolute(is_abs)?;
-    check_component_bytes(has_backslash_or_nul)?;
-    if is_dotdot {
-        step_parent(depth)
-    } else if is_dot {
-        Ok(depth)
-    } else {
-        step_child(depth)
+    match step {
+        PathStepKind::Absolute => Err(CoreError::PathEscapeRefused),
+        PathStepKind::ForbiddenByte => Err(CoreError::PathInvalidComponent),
+        PathStepKind::DotDot => step_parent(depth),
+        PathStepKind::Dot => Ok(depth),
+        PathStepKind::Normal => step_child(depth),
     }
 }
 

@@ -45,12 +45,15 @@ def requiredTheorems : List Name :=
   , ``HaligwardCore.Proofs.verdict_refuse_absorbing
   , ``HaligwardCore.Proofs.verdict_close_never_admits
   , ``HaligwardCore.Proofs.admit_requires_complete_evidence
+  , ``HaligwardCore.Proofs.core_error_verdict_kind_sound
+  , ``HaligwardCore.Proofs.core_error_code_pinned_and_injective
   , ``HaligwardCore.Proofs.locked_policy_dominates
   , ``HaligwardCore.Proofs.hardened_floor_no_weakening
   , ``HaligwardCore.Proofs.no_env_downgrade
   , ``HaligwardCore.Proofs.system_policy_gate_soundness
   , ``HaligwardCore.Proofs.provider_overflow_closes
   , ``HaligwardCore.Proofs.startup_verification_hardened_complete
+  , ``HaligwardCore.Proofs.supported_config_schema_parse_iff
   , ``HaligwardCore.Proofs.knob_min_schema_pinned
   , ``HaligwardCore.Proofs.config_schema_monotone
   , ``HaligwardCore.Proofs.system_schema_v12_admitted
@@ -58,9 +61,12 @@ def requiredTheorems : List Name :=
   , ``HaligwardCore.Proofs.isolation_default_star_unlocked
   , ``HaligwardCore.Proofs.dry_run_matches_apply
   , ``HaligwardCore.Proofs.knob_edit_progress
+  , ``HaligwardCore.Proofs.tag_commit_binding_iff
   , ``HaligwardCore.Proofs.source_admit_authorized
   , ``HaligwardCore.Proofs.tag_signature_binds_selected_commit
   , ``HaligwardCore.Proofs.signature_algorithm_no_fallback
+  , ``HaligwardCore.Proofs.same_repo_edge_iff
+  , ``HaligwardCore.Proofs.closure_budget_iff
   , ``HaligwardCore.Proofs.resolve_same_repo_pin
   , ``HaligwardCore.Proofs.resolve_cycle_and_weights_refused
   , ``HaligwardCore.Proofs.emitted_order_weight_correct
@@ -68,14 +74,23 @@ def requiredTheorems : List Name :=
   , ``HaligwardCore.Proofs.ccj_bounds_sound
   , ``HaligwardCore.Proofs.path_confinement_step_safe
   , ``HaligwardCore.Proofs.skill_guards_and_inert_sound
+  , ``HaligwardCore.Proofs.host_byte_admitted_iff
   , ``HaligwardCore.Proofs.component_byte_rejects_forbidden
+  , ``HaligwardCore.Proofs.canonical_length_iff
   , ``HaligwardCore.Proofs.repo_rel_component_sound
   , ``HaligwardCore.Proofs.provider_timeout_bounds
   , ``HaligwardCore.Proofs.locked_override_sound
+  , ``HaligwardCore.Proofs.harness_from_index_iff
+  , ``HaligwardCore.Proofs.harness_mask_parse_iff
   , ``HaligwardCore.Proofs.disabled_harness_no_effect
+  , ``HaligwardCore.Proofs.lock_schema_readable_iff
+  , ``HaligwardCore.Proofs.marker_schema_readable_iff
   , ``HaligwardCore.Proofs.begin_staged_publication_requires_admission
   , ``HaligwardCore.Proofs.commit_staged_requires_verified_token
   , ``HaligwardCore.Proofs.publication_requires_admission_and_recovery_idempotent
+  , ``HaligwardCore.Proofs.required_file_present_iff
+  , ``HaligwardCore.Proofs.codex_skill_bounds_iff
+  , ``HaligwardCore.Proofs.skill_capability_set_parse_iff
   , ``HaligwardCore.Proofs.skill_default_refuses_exec
   , ``HaligwardCore.Proofs.skill_admission_sound
   , ``HaligwardCore.Proofs.skill_build_requires_advertisement
@@ -222,7 +237,7 @@ def requireCaught (label : String) (plants : List Declaration) (root : Name)
     customAx (some customAx)
   let unsafeDef := `HaligwardCore.Proofs.controlUnsafe
   requireCaught "unsafe definition"
-    [.defnDecl ⟨⟨unsafeDef, [], mkConst ``Nat⟩, mkNatLit 0, .opaque, .unsafe, [unsafeDef]⟩]
+    [.defnDecl ⟨⟨unsafeDef, [], mkConst ``Nat⟩, mkNatLit 0, .abbrev, default, [unsafeDef]⟩]
     unsafeDef none
   -- An owned theorem that reaches an axiom declared outside the owned namespace, the shape of
   -- the auxiliary axiom this toolchain records for a compiler-evaluated proof.

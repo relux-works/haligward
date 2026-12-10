@@ -1,9 +1,13 @@
 //! Bounded Git object reads. Trust decisions belong to the core and SSHSIG codec.
 #![forbid(unsafe_code)]
 use crate::profiles::{ProfileError, refusal};
-use haligward_core::{CoreError, Posture, SigAlg, evaluate_source_trust, path_confinement_step};
+use haligward_core::{
+    CoreError, PathStepKind, Posture, SigAlg, SourceTrustInput, evaluate_source_trust,
+    path_confinement_step,
+};
 use haligward_wire::{
     WireError,
+    context::{SemVer, is_valid_git_ref_format, parse_semver, parse_semver_range, semver_satisfies},
     ident::{RepoRelPath, SourceId, repo_cache_key},
     sshsig::{self, PublicKey, SignerAlg, SshSig},
 };
@@ -548,9 +552,11 @@ fn tag_target<'a>(raw: &'a [u8], expected_tag: Option<&str>) -> Result<&'a str, 
 pub fn resolve_commit(repo_dir: &Path, ref_spec: &str) -> Result<ResolvedGitRef, ProfileError> {
     verify_origin(repo_dir)?;
     let expected_tag = if let Some(name) = ref_spec.strip_prefix("refs/tags/") {
+        if !is_valid_git_ref_format(ref_spec) { return Err(ProfileError::Invalid("invalid git ref format")); }
         git(None, &["check-ref-format", ref_spec])?;
         Some(name.to_owned())
     } else if ref_spec.starts_with("refs/heads/") {
+        if !is_valid_git_ref_format(ref_spec) { return Err(ProfileError::Invalid("invalid git ref format")); }
         git(None, &["check-ref-format", ref_spec])?;
         None
     } else {
@@ -603,148 +609,6 @@ pub fn resolve_reference(repo_dir: &Path, reference: &str) -> Result<ResolvedGit
         None => resolve_commit(repo_dir, reference),
     }
 }
-/// SemVer 2.0 precedence over `MAJOR.MINOR.PATCH[-pre]`; build metadata is never a candidate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SemVer {
-    core: [u64; 3],
-    pre: Vec<PreId>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum PreId {
-    Num(u64),
-    Alpha(String),
-}
-impl Ord for SemVer {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.core, self.pre.is_empty(), &self.pre).cmp(&(other.core, other.pre.is_empty(), &other.pre))
-    }
-}
-impl PartialOrd for SemVer {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-/// One coerced comparator: `want` ordering (or equality when `inclusive`) against `version`.
-struct Comparator {
-    want: std::cmp::Ordering,
-    inclusive: bool,
-    version: SemVer,
-}
-fn number(part: &str) -> Option<u64> {
-    let canonical = part == "0" || !part.starts_with('0');
-    (canonical && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok())?
-}
-fn prerelease(text: &str) -> Option<Vec<PreId>> {
-    text.split('.')
-        .map(|id| match id {
-            "" => None,
-            _ if id.bytes().all(|b| b.is_ascii_digit()) => number(id).map(PreId::Num),
-            _ if id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(PreId::Alpha(id.into())),
-            _ => None,
-        })
-        .collect()
-}
-fn parse_semver(text: &str) -> Option<SemVer> {
-    let (core, pre) = match text.split_once('-') {
-        Some((core, pre)) => (core, prerelease(pre)?),
-        None => (text, Vec::new()),
-    };
-    let mut parts = core.split('.').map(number);
-    let version = SemVer { core: [parts.next()??, parts.next()??, parts.next()??], pre };
-    parts.next().is_none().then_some(version)
-}
-/// The node-semver subset of the Go resolver: `=`, `<`, `<=`, `>`, `>=`, `^`, `~`, x-ranges.
-/// `None` is the any-comparator; exclusive upper bounds are `<X.Y.Z-0`.
-fn primitive(text: &str) -> Option<Vec<Option<Comparator>>> {
-    use std::cmp::Ordering::{Equal, Greater, Less};
-    let op = ["<=", ">=", "<", ">", "=", "^", "~"].into_iter().find(|op| text.starts_with(op)).unwrap_or("");
-    let rest = text.strip_prefix(op)?;
-    let rest = rest.strip_prefix('v').unwrap_or(rest);
-    let (core, pre) = match rest.split_once('-') {
-        Some((core, pre)) => (core, prerelease(pre)?),
-        None => (rest, Vec::new()),
-    };
-    let mut nums = Vec::new();
-    let mut wild = false;
-    for (index, part) in core.split('.').enumerate() {
-        if index > 2 {
-            return None;
-        }
-        if matches!(part, "*" | "x" | "X") {
-            wild = true;
-        } else if wild {
-            number(part)?;
-        } else {
-            nums.push(number(part)?);
-        }
-    }
-    let at = |n: usize| nums.get(n).copied().unwrap_or(0);
-    if nums.is_empty() {
-        return (!matches!(op, ">" | "<") && pre.is_empty()).then(|| vec![None]);
-    }
-    if !pre.is_empty() && nums.len() != 3 {
-        return None;
-    }
-    let (major, minor, patch) = (at(0), at(1), at(2));
-    let (has_minor, has_patch) = (nums.len() > 1, nums.len() > 2);
-    let full = SemVer { core: [major, minor, patch], pre };
-    let stable = |core| SemVer { core, pre: Vec::new() };
-    let bound = |core| SemVer { core, pre: vec![PreId::Num(0)] };
-    let c = |want, inclusive, version| Some(Comparator { want, inclusive, version });
-    let next_major = [major.checked_add(1)?, 0, 0];
-    let next_minor = [major, minor.checked_add(1)?, 0];
-    Some(match op {
-        "" | "=" if has_patch => vec![c(Equal, true, full)],
-        "" | "=" => vec![c(Greater, true, full), c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
-        ">=" => vec![c(Greater, true, full)],
-        ">" if has_patch => vec![c(Greater, false, full)],
-        ">" => vec![c(Greater, true, stable(if has_minor { next_minor } else { next_major }))],
-        "<" if has_patch => vec![c(Less, false, full)],
-        "<" => vec![c(Less, false, bound([major, if has_minor { minor } else { 0 }, 0]))],
-        "<=" if has_patch => vec![c(Less, true, full)],
-        "<=" => vec![c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
-        "^" => {
-            let upper = if major != 0 || !has_minor {
-                next_major
-            } else if minor != 0 || !has_patch {
-                [0, minor.checked_add(1)?, 0]
-            } else {
-                [0, 0, patch.checked_add(1)?]
-            };
-            vec![c(Greater, true, full), c(Less, false, bound(upper))]
-        }
-        _ => vec![c(Greater, true, full), c(Less, false, bound(if has_minor { next_minor } else { next_major }))],
-    })
-}
-/// `||`-joined sets of space- or comma-separated comparators; `latest` spells `*`.
-fn parse_range(text: &str) -> Option<Vec<Vec<Option<Comparator>>>> {
-    if text.is_empty() || text.trim() != text || text.contains(['\t', '\r', '\n']) {
-        return None;
-    }
-    if text == "latest" {
-        return Some(vec![vec![None]]);
-    }
-    text.split("||")
-        .map(|set| {
-            let parts: Vec<_> = set.split([' ', ',']).filter(|p| !p.is_empty()).collect();
-            let sets = parts.into_iter().map(primitive).collect::<Option<Vec<_>>>()?;
-            (!sets.is_empty()).then(|| sets.into_iter().flatten().collect())
-        })
-        .collect()
-}
-/// A prerelease satisfies a set only when one of its comparators names a prerelease of the same
-/// `MAJOR.MINOR.PATCH`, so `*`/`latest` select the highest stable tag.
-fn satisfies(range: &[Vec<Option<Comparator>>], version: &SemVer) -> bool {
-    range.iter().any(|set| {
-        let matched = set.iter().flatten().all(|c| {
-            let order = version.cmp(&c.version);
-            order == c.want || c.inclusive && order == std::cmp::Ordering::Equal
-        });
-        matched
-            && (version.pre.is_empty()
-                || set.iter().flatten().any(|c| !c.version.pre.is_empty() && c.version.core == version.core))
-    })
-}
 /// `HW-PARITY-006` (`P1-2`): the highest tag (optional `v`, preferred on a tie) satisfying
 /// `range`, pinned through `resolve_commit` so the lock records its exact commit and signed tags
 /// keep their name binding. `latest` alone falls back to the default branch when the repository
@@ -752,7 +616,7 @@ fn satisfies(range: &[Vec<Option<Comparator>>], version: &SemVer) -> bool {
 pub fn resolve_semver_range(repo_dir: &Path, range: &str) -> Result<ResolvedGitRef, ProfileError> {
     verify_origin(repo_dir)?;
     let printable: String = range.chars().filter(|c| matches!(c, ' '..='~')).take(80).collect();
-    let parsed = parse_range(range)
+    let parsed = parse_semver_range(range)
         .ok_or_else(|| refusal(CoreError::InvalidKnobValue, format!("invalid semver range '{printable}'")))?;
     let listing = text(git(Some(repo_dir), &["tag", "--list"])?)?;
     let mut tagged = false;
@@ -763,7 +627,7 @@ pub fn resolve_semver_range(repo_dir: &Path, range: &str) -> Result<ResolvedGitR
         };
         tagged = true;
         let prefixed = tag.starts_with('v');
-        if satisfies(&parsed, &version) && best.as_ref().is_none_or(|(v, p, _)| (&version, prefixed) > (v, *p)) {
+        if semver_satisfies(&parsed, &version) && best.as_ref().is_none_or(|(v, p, _)| (&version, prefixed) > (v, *p)) {
             best = Some((version, prefixed, tag));
         }
     }
@@ -872,17 +736,17 @@ pub fn verify_git_object_trust(
             .verify(&signed.payload, "git", trusted_signers)
             .is_ok();
     }
-    evaluate_source_trust(
+    evaluate_source_trust(SourceTrustInput {
         posture,
         source_allowed,
         require_signers,
-        !trusted_signers.is_empty(),
-        authorized,
-        algorithm,
-        verified,
-        resolved.is_tag,
-        binding,
-    )?;
+        signer_configured: !trusted_signers.is_empty(),
+        signer_in_allowlist: authorized,
+        alg: algorithm,
+        sig_verified: verified,
+        is_tag: resolved.is_tag,
+        tag_target_matches: binding,
+    })?;
     Ok(())
 }
 /// Immutable files, with executable bits retained for the skill guards.
@@ -943,13 +807,18 @@ pub(crate) fn tree_files(
         }
         let mut depth = 0;
         for part in path.split('/') {
-            depth = path_confinement_step(
-                depth,
-                part.starts_with('/'),
-                part == "..",
-                part == ".",
-                part.contains(['\\', '\0']),
-            )?;
+            let step = if part.contains(['\\', '\0']) {
+                PathStepKind::ForbiddenByte
+            } else if part.starts_with('/') {
+                PathStepKind::Absolute
+            } else if part == ".." {
+                PathStepKind::DotDot
+            } else if part == "." {
+                PathStepKind::Dot
+            } else {
+                PathStepKind::Normal
+            };
+            depth = path_confinement_step(depth, step)?;
         }
         let path = RepoRelPath::parse(path)?;
         let mut fields = header.split_whitespace();

@@ -1,6 +1,9 @@
 //! Thin Edition 2024 adapter over the shared policy, storage and provider engines.
 #![forbid(unsafe_code)]
-use haligward_core::{CoreError, Harness, ProviderRole, harness_bit, harness_effect_allowed};
+use haligward_core::{
+    CoreError, Harness, ProviderRole, evaluate_require_signers, harness_bit,
+    harness_effect_allowed, parse_harness_mask,
+};
 use haligward_shell::{
     Result, ShellError,
     agentapi::{AgentApi, ApiOptions, error_value},
@@ -40,6 +43,7 @@ Usage: haligward [--home DIR] [--config PATH] [--format compact|json] [--dry-run
   guide | schema | q <dsl> | m <dsl>\n\
   profile install <source> [--as|--name ID] [--directory|--subdir PATH] [--revision|--ref REV | --tag TAG | --range EXPR] [--replace|--force] [--resolve] [--use] [--confirm]\n\
   profile sync [NAME] [--revision|--ref REV | --tag TAG | --range EXPR] [--resolve]\n\
+  profile validate-repo <dir> [--json]\n\
   profile list | use NAME | remove NAME [--confirm] | status [NAME] [--check] | compose [NAME] [--harness ID] | graph [NAME]\n\
   profile mcp status|install|repair [NAME] [--env HARNESS,...] [--dry-run]\n\
   env status [--profile NAME] [--check] | resolve [--profile NAME] [--harness ID] [--workspace DIR] [--format compact|json|shell|env]\n\
@@ -89,6 +93,9 @@ Options:\n\
         ("profile", Some("list")) => {
             "Usage: haligward profile list\nList installed profiles across primary and legacy tiers."
         }
+        ("profile", Some("validate-repo")) => {
+            "Usage: haligward profile validate-repo <dir> [--json]\nValidate an offline profile checkout, catalog parity, portability, and Antigravity render budgets.\nExit codes: 0 valid, 1 findings, 2 usage, 3 checkout unavailable."
+        }
         ("profile", Some("status")) => {
             "Usage: haligward profile status [NAME] [--check]\nInspect lock integrity and managed home drift; --check exits 1 on drift."
         }
@@ -102,7 +109,7 @@ Options:\n\
             "Usage: haligward profile mcp <status|install|repair> [NAME] [--env HARNESS,...] [--dry-run]\nInspect, first-install or repair the built-in native MCP entries of the profile's locked\nrequires.mcp servers (allowlist, passable_env_names and forbidden environment names enforced)."
         }
         ("profile", _) => {
-            "Usage: haligward profile <install|sync|list|use|remove|status|compose|graph|mcp> [OPTIONS]\nRun `haligward profile <subcommand> --help` for subcommand details."
+            "Usage: haligward profile <install|sync|list|use|remove|status|compose|graph|mcp|validate-repo> [OPTIONS]\nRun `haligward profile <subcommand> --help` for subcommand details."
         }
         ("env", Some("config")) => {
             "Usage: haligward env config <get|show|set|unset> [KNOB] [VALUE]\nInspect or mutate typed environment configuration knobs."
@@ -153,18 +160,41 @@ Options:\n\
         _ => HELP,
     }
 }
+fn is_repo_validation(args: &[String]) -> bool {
+    matches!(args, [command, action, ..] if command == "profile" && action == "validate-repo")
+}
 fn invalid<T>() -> Result<T> {
     Err(WireError::InvalidKnobValue.into())
 }
 fn invalid_detail<T>(detail: impl Into<String>) -> Result<T> {
     Err(ShellError::from(WireError::InvalidKnobValue).with_detail(detail))
 }
+fn looks_like_secret(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    lower.contains("ghp_")
+        || lower.contains("github_pat_")
+        || lower.contains("sk-ant-")
+        || lower.contains("sk-proj-")
+        || lower.starts_with("sk-")
+        || lower.contains("akia")
+        || lower.contains("asia")
+        || lower.contains("xox")
+        || lower.contains("bearer")
+        || lower.contains("private")
+        || lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("password")
+        || token.contains("-----BEGIN")
+}
 fn sanitize_token(token: &str) -> String {
-    token
-        .chars()
-        .filter(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\'' | '\\'))
-        .take(48)
-        .collect()
+    if looks_like_secret(token)
+        || !token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return "[redacted]".into();
+    }
+    token.chars().take(48).collect()
 }
 fn clean_banner_field(raw: Option<&str>, fallback: &str, max_chars: usize) -> String {
     let Some(raw) = raw else {
@@ -277,14 +307,13 @@ struct Cli {
     config_override: Option<PathBuf>,
     options: ApiOptions,
     args: Vec<String>,
+    format_explicit: bool,
     /// Set when the command's value is plain text for the terminal (`env resolve --format shell|env`).
     raw: Cell<bool>,
     /// Set when a subcommand receives a trailing `--json` switch (`up`, `attachment resolve`).
     force_json: Cell<bool>,
-    /// Per-invocation in-memory memoization caches (never persisted across CLI runs).
+    /// Per-invocation in-memory commit/hash verification cache (never persisted across CLI runs).
     policy_cache: RefCell<PolicyVerifyCache>,
-    profile_reports: RefCell<BTreeMap<(String, u32), Value>>,
-    validated_policies: RefCell<BTreeSet<(String, String)>>,
 }
 impl Cli {
     fn parse(input: Vec<String>) -> Result<Self> {
@@ -334,24 +363,27 @@ impl Cli {
                 }
             }
         }
-        let home = home.ok_or(WireError::ConfigUnavailable)?;
-        let home = match fs::symlink_metadata(&home) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(CoreError::PathEscapeRefused.into());
+        let home = if is_repo_validation(&args) {
+            PathBuf::new()
+        } else {
+            let home = home.ok_or(WireError::ConfigUnavailable)?;
+            match fs::symlink_metadata(&home) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(CoreError::PathEscapeRefused.into());
+                }
+                Ok(_) => fs::canonicalize(&home)?,
+                Err(_) => home,
             }
-            Ok(_) => fs::canonicalize(&home)?,
-            Err(_) => home,
         };
         Ok(Self {
             api: AgentApi::new(ConfigStore::new(ConfigPaths::new(home, config.clone()))),
             config_override: config,
             options,
             args,
+            format_explicit: seen.contains("--format"),
             raw: Cell::new(false),
             force_json: Cell::new(false),
             policy_cache: RefCell::new(PolicyVerifyCache::default()),
-            profile_reports: RefCell::new(BTreeMap::new()),
-            validated_policies: RefCell::new(BTreeSet::new()),
         })
     }
     fn manager(&self) -> ProfileManager {
@@ -408,9 +440,13 @@ impl Cli {
         Ok(None)
     }
     fn profile_report(&self, name: &str) -> Result<Value> {
+        let mask = self.mask()?;
+        self.profile_report_with_mask(name, mask)
+    }
+    fn profile_report_with_mask(&self, name: &str, mask: u32) -> Result<Value> {
         let manager = self.read_manager(name)?;
         if exists_no_links(&manager.home.join("profiles").join(name))? {
-            let report = shared(manager.profile_status_with_mask(name, self.mask()?))?;
+            let report = shared(manager.profile_status_with_mask(name, mask))?;
             Ok(
                 json!({"name":report.name,"lock_sha256":report.lock_sha256,"ok":clean(&report.homes),"homes":home_values(report.homes)}),
             )
@@ -420,7 +456,7 @@ impl Cli {
                 return Err(ShellError::from(CoreError::EvidenceUnavailable)
                     .with_detail(format!("profile '{name}' not found")));
             }
-            let homes = inspect_managed_homes(&root, self.mask()?).map_err(profile_error)?;
+            let homes = inspect_managed_homes(&root, mask).map_err(profile_error)?;
             Ok(json!({"name":name,"lock_sha256":null,"ok":clean(&homes),"homes":home_values(homes)}))
         }
     }
@@ -429,6 +465,13 @@ impl Cli {
     }
     fn selected(&self, explicit: Option<&str>) -> Result<Option<String>> {
         let loaded = self.api.store.load_effective()?;
+        self.selected_from(explicit, &loaded)
+    }
+    fn selected_from(
+        &self,
+        explicit: Option<&str>,
+        loaded: &haligward_shell::config_store::LoadedConfig,
+    ) -> Result<Option<String>> {
         let selected =
             explicit.or_else(|| text(loaded.effective.raw(), "/environments/current_profile"));
         match selected {
@@ -443,19 +486,28 @@ impl Cli {
         self.selected(explicit)?
             .ok_or_else(|| WireError::InvalidKnobValue.into())
     }
-    fn mask(&self) -> Result<u32> {
-        let loaded = self.api.store.load_effective()?;
-        Ok(CATALOG
+    fn current_from(
+        &self,
+        explicit: Option<&str>,
+        loaded: &haligward_shell::config_store::LoadedConfig,
+    ) -> Result<String> {
+        self.selected_from(explicit, loaded)?
+            .ok_or_else(|| WireError::InvalidKnobValue.into())
+    }
+    fn mask_from(effective: &haligward_wire::config::MachineConfig) -> u32 {
+        CATALOG
             .into_iter()
             .filter(|h| {
-                loaded
-                    .effective
+                effective
                     .raw()
                     .pointer(&format!("/runtimes/{}/enabled", h.canonical()))
                     .and_then(Value::as_bool)
                     == Some(true)
             })
-            .fold(0, |mask, h| mask | harness_bit(h)))
+            .fold(0, |mask, h| mask | harness_bit(h))
+    }
+    fn mask(&self) -> Result<u32> {
+        Ok(Self::mask_from(&self.api.store.load_effective()?.effective))
     }
     fn api_call(&self, op: &str, args: BTreeMap<String, String>) -> Result<Value> {
         let env_json = if op == "set_env" {
@@ -735,11 +787,10 @@ impl Cli {
             config_override: self.config_override.clone(),
             options: self.options,
             args: Vec::new(),
+            format_explicit: self.format_explicit,
             raw: Cell::new(false),
             force_json: Cell::new(false),
             policy_cache: RefCell::new(PolicyVerifyCache::default()),
-            profile_reports: RefCell::new(BTreeMap::new()),
-            validated_policies: RefCell::new(BTreeSet::new()),
         };
         let profile = match args.get("profile") {
             Some(p) => {
@@ -790,11 +841,18 @@ impl Cli {
             "seeded_dirs": report.seeded_dirs
         }))
     }
-    fn sync_profile_antigravity_seats(&self, profile: &str) -> Result<Vec<String>> {
-        if self.mask()? & harness_bit(Harness::Antigravity) == 0 {
-            return Ok(Vec::new());
+    fn sync_profile_antigravity_seats(
+        &self,
+        profile: &str,
+        loaded: &haligward_shell::config_store::LoadedConfig,
+    ) -> Result<Vec<String>> {
+        let mask = parse_harness_mask(Self::mask_from(&loaded.effective))?;
+        match harness_effect_allowed(mask, Harness::Antigravity) {
+            Ok(()) => {}
+            Err(CoreError::HarnessDisabled) => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
         }
-        let Ok(role_resolved) = self.resolve(profile, Harness::Antigravity) else {
+        let Ok(role_resolved) = self.resolve_with_loaded(profile, Harness::Antigravity, loaded) else {
             return Ok(Vec::new());
         };
         let Some(role_home) = text(&role_resolved, "/home").map(PathBuf::from) else {
@@ -851,31 +909,30 @@ impl Cli {
         let (flags, switches) = if action == "resolve" { ("profile harness format workspace", "") } else { ("profile", "check") };
         let args = Args::parse(tail, "", flags, switches)?;
         if action == "resolve" {
-            let mask = self.mask()?;
+            let loaded = self.api.store.load_effective()?;
+            let mask = parse_harness_mask(Self::mask_from(&loaded.effective))?;
             let harness = match args.get("harness") {
                 Some(h) => Harness::parse(h)?,
-                None => {
-                    let loaded = self.api.store.load_effective()?;
-                    loaded
-                        .effective
-                        .raw()
-                        .get("default_agents")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .filter_map(|name| Harness::parse(name).ok())
-                        .chain(CATALOG)
-                        .find(|h| harness_effect_allowed(mask, *h).is_ok())
-                        .ok_or(CoreError::HarnessDisabled)?
-                }
+                None => loaded
+                    .effective
+                    .raw()
+                    .get("default_agents")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter_map(|name| Harness::parse(name).ok())
+                    .chain(CATALOG)
+                    .find(|h| harness_effect_allowed(mask, *h).is_ok())
+                    .ok_or(CoreError::HarnessDisabled)?,
             };
             let lines = match args.get("format") {
                 None | Some("compact" | "json") => None,
                 Some(form @ ("shell" | "env")) => Some(form == "shell"),
                 Some(other) => return invalid_detail(format!("unknown env resolve format '{}'", sanitize_token(other))),
             };
-            let mut resolved = self.resolve(&self.current(args.get("profile"))?, harness)?;
+            let profile = self.current_from(args.get("profile"), &loaded)?;
+            let mut resolved = self.resolve_with_loaded(&profile, harness, &loaded)?;
             // `HW-ENV-010`: without `--workspace` resolve stays read-only.
             if let Some(raw) = args.get("workspace") {
                 let dry_run = self.options.dry_run;
@@ -899,7 +956,7 @@ impl Cli {
         }
         let loaded = self.api.store.load_effective()?;
         let raw = loaded.effective.raw();
-        let profile = self.selected(args.get("profile"))?;
+        let profile = self.selected_from(args.get("profile"), &loaded)?;
         let homes = match &profile {
             Some(name) => inspect_managed_homes(
                 &self
@@ -907,7 +964,7 @@ impl Cli {
                     .home
                     .join("environments")
                     .join(name),
-                self.mask()?,
+                Self::mask_from(&loaded.effective),
             )
             .map_err(profile_error)?,
             None => HomeMaterializeReport::default(),
@@ -916,11 +973,12 @@ impl Cli {
             haligward_core::Posture::Hardened => "hardened",
             haligward_core::Posture::Permissive => "permissive",
         };
-        let require_source_signers = matches!(loaded.posture(), haligward_core::Posture::Hardened)
-            || raw
-                .pointer("/environments/require_source_signers")
-                .and_then(Value::as_bool)
-                == Some(true);
+        let explicit_signers = raw.pointer("/environments/require_source_signers");
+        let require_source_signers = evaluate_require_signers(
+            loaded.posture(),
+            explicit_signers.is_some(),
+            explicit_signers.and_then(Value::as_bool).unwrap_or(false),
+        )?;
         Ok(json!({
             "ok": clean(&homes),
             "security_posture": posture,
@@ -931,51 +989,22 @@ impl Cli {
         }))
     }
     fn resolve(&self, profile: &str, harness: Harness) -> Result<Value> {
-        let mask = self.mask()?;
-        harness_effect_allowed(mask, harness)?;
-        ProfileId::parse(profile)?;
-        let report_key = (profile.to_owned(), mask);
-        let report = if let Some(cached) = self.profile_reports.borrow().get(&report_key) {
-            cached.clone()
-        } else {
-            let fresh = self.profile_report(profile)?;
-            self.profile_reports
-                .borrow_mut()
-                .insert(report_key, fresh.clone());
-            fresh
-        };
-        if !report
-            .get("homes")
-            .and_then(Value::as_array)
-            .is_some_and(|homes| {
-                homes.iter().any(|h| {
-                    text(h, "/harness") == Some(harness.canonical())
-                        && h.get("drift") == Some(&json!([]))
-                })
-            })
-        {
-            return Err(CoreError::EvidenceUnavailable.into());
-        }
-        let manager = self.read_manager(profile)?;
         let loaded = self.api.store.load_effective()?;
-        // `P0-4`/`P1-3`: an installed lock is re-admitted under the live policy before its home is
-        // handed out (revocations, hardened floor, allowlist and signer policy). Within a single
-        // CLI batch (`up --all`, `doctor --live`), memoize identical `(profile, config_sha256)`
-        // and `(repo, commit, policy)` checks strictly in memory.
-        if exists_no_links(&manager.home.join("profiles").join(profile).join("lock.json"))? {
-            let config_digest = json_ccj::sha256_hex(&loaded.effective.canonical()?);
-            let policy_key = (profile.to_owned(), config_digest);
-            if !self.validated_policies.borrow().contains(&policy_key) {
-                let mut cache = self.policy_cache.borrow_mut();
-                shared(manager.validate_installed_policy_cached(
-                    profile,
-                    &loaded.effective,
-                    &mut cache,
-                ))?;
-                drop(cache);
-                self.validated_policies.borrow_mut().insert(policy_key);
-            }
-        }
+        self.resolve_with_loaded(profile, harness, &loaded)
+    }
+    fn resolve_with_loaded(
+        &self,
+        profile: &str,
+        harness: Harness,
+        loaded: &haligward_shell::config_store::LoadedConfig,
+    ) -> Result<Value> {
+        let mask = Self::mask_from(&loaded.effective);
+        let parsed_mask = parse_harness_mask(mask)?;
+        harness_effect_allowed(parsed_mask, harness)?;
+        ProfileId::parse(profile)?;
+        let manager = self.read_manager(profile)?;
+        let mut cache = self.policy_cache.borrow_mut();
+        shared(manager.verify_resolve_home(profile, harness, mask, loaded, &mut cache))?;
         let home = manager.home.join("environments").join(profile).join(harness.canonical());
         // `HW-PARITY-007` + `HW-ATT-005`: built-in selector plus credential-store/isolation-gated
         // launch env (never forces file token storage when credential_store is `keychain`).
@@ -1048,6 +1077,22 @@ impl Cli {
         result
     }
     fn profile(&self, action: &str, tail: &[String]) -> Result<Value> {
+        if action == "validate-repo" {
+            if tail.iter().any(|arg| arg.starts_with('-') && !arg.starts_with("--")) {
+                return invalid_detail("unknown flag");
+            }
+            let args = Args::parse(tail, "directory", "", "json")?;
+            if args.has("json") && self.format_explicit {
+                return Err(WireError::DuplicateArgument.into());
+            }
+            self.force_json.set(args.has("json"));
+            let report = haligward_shell::repo_validate::validate_repo(Path::new(args.required("directory")?))?;
+            return if args.has("json") || matches!(self.options.format, OutputFormat::Json) {
+                Ok(serde_json::to_value(report)?)
+            } else {
+                Ok(json!({"ok": report.ok, "human_report": report.human_summary()}))
+            };
+        }
         let (positional, flags, switches) = match action {
             "install" => (
                 "source",
@@ -1080,7 +1125,9 @@ impl Cli {
             return self.profile_mcp(&args);
         }
         if action == "install" || action == "sync" {
-            let config = self.api.store.load_effective()?.effective;
+            let loaded = self.api.store.load_effective()?;
+            let config = loaded.effective.clone();
+            let enabled_mask = Self::mask_from(&loaded.effective);
             let ref_override = resolve_ref_override(&args)?;
             let (request, replace_gate) = if action == "install" {
                 if args.has("name") && args.has("as") {
@@ -1129,12 +1176,12 @@ impl Cli {
                         ref_spec: ref_override.unwrap_or_else(|| format!("{RANGE_PREFIX}latest")),
                         directory,
                         config,
-                        enabled_mask: self.mask()?,
+                        enabled_mask,
                     },
                     Some((allow_replace, confirmed)),
                 )
             } else {
-                let name = self.current(args.get("name"))?;
+                let name = self.current_from(args.get("name"), &loaded)?;
                 // Supports both Rust `metadata.json` and legacy Go `source.json` + `lock.json`.
                 let saved = self
                     .read_manager(&name)?
@@ -1165,7 +1212,7 @@ impl Cli {
                         ref_spec,
                         directory: saved.directory,
                         config,
-                        enabled_mask: self.mask()?,
+                        enabled_mask,
                     },
                     None,
                 )
@@ -1193,13 +1240,13 @@ impl Cli {
                 .unwrap_or_else(|| manager.clone());
             let report = match replace_gate {
                 Some((allow_replace, confirmed)) => target
-                    .install_profile_checked(request, allow_replace, confirmed)
+                    .install_profile_checked_effective(request, &loaded, allow_replace, confirmed)
                     .map_err(|e| match e {
                         ProfileError::ConfirmationRequired => ShellError::ConfirmationRequired
                             .with_detail("replacing existing profile requires --confirm"),
                         other => profile_error(other),
                     })?,
-                None => shared(target.install_profile(request))?,
+                None => shared(target.install_profile_effective(request, &loaded))?,
             };
             let mut out = json!({
                 "ok": true,
@@ -1224,7 +1271,7 @@ impl Cli {
                 }
             }
             if action == "sync" && !self.options.dry_run {
-                let synced_seats = self.sync_profile_antigravity_seats(&report.name)?;
+                let synced_seats = self.sync_profile_antigravity_seats(&report.name, &loaded)?;
                 if !synced_seats.is_empty()
                     && let Some(obj) = out.as_object_mut()
                 {
@@ -1300,9 +1347,9 @@ impl Cli {
             .map(|list| list.split(',').map(|h| Harness::parse(h.trim()).map_err(ShellError::from)).collect::<Result<Vec<_>>>())
             .transpose()?;
         let dry_run = self.options.dry_run || args.has("dry_run");
-        let config = self.api.store.load_effective()?.effective;
+        let loaded = self.api.store.load_effective()?;
         let manager = if action == McpAction::Status { self.read_manager(&name)? } else { self.manager() };
-        let report: McpBatchReport = shared(manager.profile_mcp(&name, action, harnesses.as_deref(), &config, dry_run))?;
+        let report: McpBatchReport = shared(manager.profile_mcp_effective(&name, action, harnesses.as_deref(), &loaded, dry_run))?;
         let rows: Vec<_> = report.rows.iter().map(|r| json!({"name":r.name,"environment":r.environment,"path":r.path,"state":r.state})).collect();
         Ok(json!({"dry_run":dry_run,"capability":report.capability,"profile":report.profile,"rows":rows,"published":report.published,"message":report.message}))
     }
@@ -1314,7 +1361,7 @@ impl Cli {
             "continue once no_save",
         )?;
         let harness = Harness::parse(args.required("harness")?)?;
-        harness_effect_allowed(self.mask()?, harness)?;
+        harness_effect_allowed(parse_harness_mask(self.mask()?)?, harness)?;
         if args.has("continue") && args.has("resume")
             || args
                 .get("effort")
@@ -1591,7 +1638,7 @@ impl Cli {
         let mut trusted = Vec::new();
         for spec in &mut specs {
             let harness = Harness::parse(&spec.harness)?;
-            harness_effect_allowed(self.mask()?, harness)?;
+            harness_effect_allowed(parse_harness_mask(self.mask()?)?, harness)?;
             if fresh {
                 spec.resume = Some("new".into());
             }
@@ -1807,7 +1854,7 @@ impl Cli {
         // Keep both diagnostics even when one provider is unavailable.
         let runtime = (|| {
             if let Some(h) = harness {
-                harness_effect_allowed(self.mask()?, h)?;
+                harness_effect_allowed(parse_harness_mask(self.mask()?)?, h)?;
             }
             self.runner().runtime_drift(harness, args.has("strict"))
         })();
@@ -1968,7 +2015,10 @@ impl Cli {
                     .filter_map(Value::as_str)
                     .filter_map(|name| Harness::parse(name).ok())
                     .chain(CATALOG)
-                    .filter(|h| harness_effect_allowed(mask, *h).is_ok())
+                    .filter(|h| {
+                        parse_harness_mask(mask)
+                            .is_ok_and(|parsed| harness_effect_allowed(parsed, *h).is_ok())
+                    })
                     .collect();
                 if let Some(ref p) = profile
                     && let Some(present) = candidates.iter().copied().find(|h| self.resolve(p, *h).is_ok())
@@ -2611,7 +2661,9 @@ fn preview_publication(home: &Path, scratch: &Path, name: &str, mask: u32) -> Re
         if !name.is_empty() {
             paths.insert(PathBuf::from("profiles").join(&name));
             for h in CATALOG {
-                if harness_effect_allowed(mask, h).is_ok() {
+                if parse_harness_mask(mask)
+                    .is_ok_and(|parsed| harness_effect_allowed(parsed, h).is_ok())
+                {
                     paths.insert(
                         PathBuf::from("environments")
                             .join(&name)
@@ -2782,6 +2834,8 @@ fn run() -> Result<u8> {
         .filter(|_| cli.raw.get() || matches!(format, OutputFormat::Compact))
     {
         output(&mut io::stdout().lock(), text)?;
+    } else if is_repo_validation(&cli.args) {
+        output(&mut io::stdout().lock(), serde_json::to_string(&value)?)?;
     } else {
         output(&mut io::stdout().lock(), cli.api.render(&value, format)?)?;
     }

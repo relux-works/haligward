@@ -3,7 +3,7 @@
 //! Parsing types declared commands and roots; it never refuses them and never grants execution.
 use crate::{
     Result, WireError,
-    config::{array, enumeration, member, object, shape, string},
+    config::{array, enumeration, member, object, shape, shape_open, string},
     context::{FileSelection, SkillFile},
     ident::{ProfileId, RepoRelPath, SourceId},
     json_ccj,
@@ -122,21 +122,16 @@ pub struct SkillRuntimeSpec {
 fn under(root: &RepoRelPath, path: &str) -> bool {
     path.strip_prefix(root.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
-/// Closed object at schema 2+; schema 1 keeps its open world (unknown keys dropped, known keys
+/// Closed object at schema 2+; schema 1 keeps its open world (unknown keys ignored, known keys
 /// typed). A field typed `x` is refused whenever present.
-fn banded(v: &Value, fields: &str, schema: u8) -> Result<Value> {
-    let mut obj = object(v)?.clone();
-    if schema == 1 {
-        obj.retain(|k, _| fields.split_whitespace().any(|f| f.split(':').next().is_some_and(|n| n.trim_end_matches('!') == k)));
-    }
-    let obj = Value::Object(obj);
-    shape(&obj, fields)?;
-    Ok(obj)
+fn banded<'a>(v: &'a Value, fields: &str, schema: u8) -> Result<&'a Value> {
+    if schema == 1 { shape_open(v, fields)?; } else { shape(v, fields)?; }
+    Ok(v)
 }
 /// Entries of an optional object whose keys are portable identifiers.
-fn entries(v: &Value, key: &str) -> Result<Vec<(String, Value)>> {
+fn entries<'a>(v: &'a Value, key: &str) -> Result<Vec<(String, &'a Value)>> {
     let map = v.get(key).filter(|m| !m.is_null()).map(object).transpose()?;
-    map.into_iter().flatten().map(|(k, v)| Ok((String::from(ProfileId::parse(k)?), v.clone()))).collect()
+    map.into_iter().flatten().map(|(k, v)| Ok((String::from(ProfileId::parse(k)?), v))).collect()
 }
 fn no_commands(v: &mut Value) {
     if let Some(c) = v.get_mut("commands").filter(|c| c.as_array().is_some_and(Vec::is_empty)) {
@@ -162,16 +157,23 @@ impl SkillRuntimeSpec {
         object(v)?;
         // A legacy empty `"commands": []` declares nothing, exactly like `{}`; a non-empty array
         // is still refused by the object grammar below.
-        let mut owned = v.clone();
-        no_commands(&mut owned);
-        if let Some(deps) = owned.get_mut("dependencies") {
-            no_commands(deps);
-        }
-        let v = &owned;
+        let needs_norm = v.get("commands").is_some_and(|c| c.as_array().is_some_and(Vec::is_empty))
+            || v.pointer("/dependencies/commands").is_some_and(|c| c.as_array().is_some_and(Vec::is_empty));
+        let normalized: std::borrow::Cow<'_, Value> = if needs_norm {
+            let mut owned = v.clone();
+            no_commands(&mut owned);
+            if let Some(deps) = owned.get_mut("dependencies") {
+                no_commands(deps);
+            }
+            std::borrow::Cow::Owned(owned)
+        } else {
+            std::borrow::Cow::Borrowed(v)
+        };
+        let v = normalized.as_ref();
         if source == ManifestSource::RuntimeJson {
             // `{commands: {name: path}}` script commands; a `.cmd` path also serves Windows.
             for (name, path) in entries(v, "commands")? {
-                let unix = RepoRelPath::parse(string(&path)?)?;
+                let unix = RepoRelPath::parse(string(path)?)?;
                 let windows = unix.as_str().ends_with(".cmd").then(|| unix.clone());
                 spec.withheld.push(unix.clone());
                 spec.commands.push(SkillCommandSpec { name, kind: SkillCommandKind::Script { unix: Some(unix), windows, policy: None } });
@@ -185,49 +187,59 @@ impl SkillRuntimeSpec {
         fields.extend(bands.into_iter().filter(|(min, _)| schema >= *min).map(|(_, more)| more));
         fields.push_str(if schema == 1 { " dependencies:x build_repositories:x" } else { "" });
         let top = banded(v, &fields, spec.schema)?;
-        let [include, exclude] = ["include", "exclude"].map(|k| top.get(k).cloned().unwrap_or(json!([])));
         ensure(top.get("files").is_none() || top.get("include").is_none() && top.get("exclude").is_none())?;
-        spec.files = serde_json::from_value(top.get("files").cloned().unwrap_or(json!({"include": include, "exclude": exclude})))?;
+        let str_list = |k| -> Result<Vec<String>> {
+            top.get(k).map(|a| array(a)?.iter().map(|s| Ok(string(s)?.to_owned())).collect()).transpose().map(Option::unwrap_or_default)
+        };
+        spec.files = match top.get("files") {
+            Some(f) => serde_json::from_value(f.clone())?,
+            None => FileSelection { include: str_list("include")?, exclude: str_list("exclude")? },
+        };
         spec.files.validate()?;
         spec.name = top.get("name").map(|n| string(n).and_then(ProfileId::parse)).transpose()?;
         spec.version = top.get("version").and_then(Value::as_str).map(str::to_owned);
-        spec.capabilities = top.get("capabilities").map(SkillCapabilities::parse).transpose()?;
-        let (runtime_roots, build_roots) = (roots(&top, "runtime_roots")?, roots(&top, "build_roots")?);
+        spec.capabilities = (schema >= 3).then(|| top.get("capabilities")).flatten().map(SkillCapabilities::parse).transpose()?;
+        let runtime_roots = if schema >= 2 { roots(top, "runtime_roots")? } else { Vec::new() };
+        let build_roots = if schema >= 6 { roots(top, "build_roots")? } else { Vec::new() };
         ensure(!build_roots.iter().any(|b| runtime_roots.iter().any(|r| under(b, r.as_str()) || under(r, b.as_str()))))?;
         let (mut used_roots, mut used_repos) = (BTreeSet::new(), BTreeSet::new());
-        for (name, entry) in entries(&top, "commands")? {
-            let kind = match member(&entry, "type")?.as_str() {
+        for (name, entry) in entries(top, "commands")? {
+            let kind = match member(entry, "type")?.as_str() {
                 Some("script") => {
                     let policy = if schema >= 8 { " execution_policy:s interpreter:s" } else { "" };
-                    let e = banded(&entry, &format!("type!:s unix_path:s? win_path:s?{policy}"), spec.schema)?;
+                    let e = banded(entry, &format!("type!:s unix_path:s? win_path:s?{policy}"), spec.schema)?;
                     let path = |k| e.get(k).and_then(Value::as_str).map(RepoRelPath::parse).transpose();
                     let (unix, windows) = (path("unix_path")?, path("win_path")?);
                     let inside = |p: &RepoRelPath| runtime_roots.is_empty() || runtime_roots.iter().any(|r| under(r, p.as_str()));
                     ensure((schema < 2 || unix.is_some() || windows.is_some()) && unix.iter().chain(&windows).all(inside))?;
                     spec.withheld.extend(unix.iter().chain(&windows).cloned());
-                    let policy = match (e.get("execution_policy"), e.get("interpreter")) {
-                        (None, None) => None,
-                        (Some(p), Some(i)) if p == "script-worker-v1" => Some(SkillInterpreter::parse(string(i)?)?),
-                        _ => return Err(WireError::InvalidKnobValue),
+                    let policy = if schema >= 8 {
+                        match (e.get("execution_policy"), e.get("interpreter")) {
+                            (None, None) => None,
+                            (Some(p), Some(i)) if p == "script-worker-v1" => Some(SkillInterpreter::parse(string(i)?)?),
+                            _ => return Err(WireError::InvalidKnobValue),
+                        }
+                    } else {
+                        None
                     };
                     SkillCommandKind::Script { unix, windows, policy }
                 }
                 Some("system") => {
-                    let e = banded(&entry, "type!:s command!:s hint:s?", spec.schema)?;
-                    let (binary, hint) = (string(member(&e, "command")?)?, e.get("hint").and_then(Value::as_str));
+                    let e = banded(entry, "type!:s command!:s hint:s?", spec.schema)?;
+                    let (binary, hint) = (string(member(e, "command")?)?, e.get("hint").and_then(Value::as_str));
                     ensure(!binary.is_empty() && (schema < 6 || ProfileId::parse(binary).is_ok() && hint != Some("")))?;
                     SkillCommandKind::System { binary: binary.into(), hint: hint.map(str::to_owned) }
                 }
                 Some("build") if schema >= 6 => {
-                    let driver = CompiledDriver::parse(string(member(&entry, "driver")?)?)?;
+                    let driver = CompiledDriver::parse(string(member(entry, "driver")?)?)?;
                     if driver == CompiledDriver::GoRepositoryV1 {
                         ensure(schema >= 7)?;
-                        shape(&entry, "type!:s driver!:s repository!:s target!:s")?;
-                        ProfileId::parse(string(member(&entry, "target")?)?)?;
-                        used_repos.insert(string(member(&entry, "repository")?)?.to_owned());
+                        shape(entry, "type!:s driver!:s repository!:s target!:s")?;
+                        ProfileId::parse(string(member(entry, "target")?)?)?;
+                        used_repos.insert(string(member(entry, "repository")?)?.to_owned());
                     } else {
-                        shape(&entry, if schema >= 8 { "type!:s driver!:s source_dir!:s modules:l" } else { "type!:s driver!:s source_dir!:s" })?;
-                        let dir = string(member(&entry, "source_dir")?)?;
+                        shape(entry, if schema >= 8 { "type!:s driver!:s source_dir!:s modules:l" } else { "type!:s driver!:s source_dir!:s" })?;
+                        let dir = string(member(entry, "source_dir")?)?;
                         RepoRelPath::parse(dir)?;
                         let owners: Vec<_> = build_roots.iter().filter(|r| under(r, dir)).collect();
                         let [owner] = owners.as_slice() else { return Err(WireError::InvalidKnobValue) };
@@ -239,7 +251,7 @@ impl SkillRuntimeSpec {
             };
             spec.commands.push(SkillCommandSpec { name, kind });
         }
-        let repos = entries(&top, "build_repositories")?;
+        let repos = if schema >= 7 { entries(top, "build_repositories")? } else { Vec::new() };
         for (_, repo) in &repos {
             shape(repo, "git!:s locked_commit!:o tag:s")?;
             SourceId::parse_network_uri(string(member(repo, "git")?)?)?;
@@ -248,31 +260,31 @@ impl SkillRuntimeSpec {
             ensure(object_id(hex) && member(commit, "object_format")? == if hex.len() == 40 { "sha1" } else { "sha256" })?;
         }
         ensure(build_roots.iter().all(|r| used_roots.contains(r)) && repos.iter().map(|(k, _)| k.clone()).collect::<BTreeSet<_>>() == used_repos)?;
-        if let Some(deps) = top.get("dependencies") {
+        if schema >= 2 && let Some(deps) = top.get("dependencies") {
             let banded_deps = if schema >= 5 { " skills:o mcp_servers:o" } else if schema >= 4 { " skills:o" } else { "" };
             shape(deps, &format!("commands:o{banded_deps}"))?;
             for (name, d) in entries(deps, "commands")? {
                 // A legacy `skill` dependency names another skill's command; it stays inert too.
                 let skill = d.get("type").is_some_and(|t| t == "skill");
-                shape(&d, if skill { "type!:s skill!:s command!:s hint:s?" } else { "type!:s command!:s hint:s?" })?;
-                enumeration(member(&d, "type")?, "system|skill")?;
-                let binary = string(member(&d, "command")?)?;
-                ensure(!binary.is_empty() && (!skill || ProfileId::parse(binary).is_ok() && ProfileId::parse(string(member(&d, "skill")?)?).is_ok()))?;
+                shape(d, if skill { "type!:s skill!:s command!:s hint:s?" } else { "type!:s command!:s hint:s?" })?;
+                enumeration(member(d, "type")?, "system|skill")?;
+                let binary = string(member(d, "command")?)?;
+                ensure(!binary.is_empty() && (!skill || ProfileId::parse(binary).is_ok() && ProfileId::parse(string(member(d, "skill")?)?).is_ok()))?;
                 let hint = d.get("hint").and_then(Value::as_str).map(str::to_owned);
                 spec.dependency_commands.push(SkillCommandSpec { name, kind: SkillCommandKind::System { binary: binary.into(), hint } });
             }
             for (_, s) in entries(deps, "skills")? {
-                shape(&s, if schema >= 9 { "git!:s ref!:o mode:s commands:l directory:s" } else { "git!:s ref!:o mode:s commands:l" })?;
-                let r = member(&s, "ref")?;
+                shape(s, if schema >= 9 { "git!:s ref!:o mode:s commands:l directory:s" } else { "git!:s ref!:o mode:s commands:l" })?;
+                let r = member(s, "ref")?;
                 enumeration(member(shape(r, "kind!:s value!:s").map(|_| r)?, "kind")?, "tag|revision")?;
                 let value = string(member(r, "value")?)?;
-                ensure(!string(member(&s, "git")?)?.is_empty() && !value.is_empty() && !value.contains(['^', '~', '>', '<', '*', ' ']))?;
-                SkillRequirement::parse(&s)?;
+                ensure(!string(member(s, "git")?)?.is_empty() && !value.is_empty() && !value.contains(['^', '~', '>', '<', '*', ' ']))?;
+                SkillRequirement::parse(s)?;
                 s.get("directory").and_then(Value::as_str).filter(|d| *d != ".").map(RepoRelPath::parse).transpose()?;
             }
             for (_, m) in entries(deps, "mcp_servers")? {
-                shape(&m, "hint!:s transport:s? required_in:s")?;
-                ensure(!string(member(&m, "hint")?)?.is_empty())?;
+                shape(m, "hint!:s transport:s? required_in:s")?;
+                ensure(!string(member(m, "hint")?)?.is_empty())?;
                 m.get("transport").filter(|t| !t.is_null()).map(|t| enumeration(t, "stdio|http")).transpose()?;
                 m.get("required_in").map(|r| enumeration(r, "any|all")).transpose()?;
             }
@@ -284,7 +296,7 @@ impl SkillRuntimeSpec {
     }
     /// Binds the declaration to the pinned tree: withheld roots are existing directories and,
     /// from schema 2, declared script paths are existing files.
-    pub fn bind(&self, tree: &BTreeMap<String, SkillFile>) -> Result<()> {
+    pub fn bind<B: std::borrow::Borrow<SkillFile>>(&self, tree: &BTreeMap<String, B>) -> Result<()> {
         let scripts: Vec<&RepoRelPath> = self.commands.iter().flat_map(|c| match &c.kind {
             SkillCommandKind::Script { unix, windows, .. } => unix.iter().chain(windows).collect(),
             _ => Vec::new(),
@@ -310,4 +322,128 @@ impl SkillRuntimeSpec {
         out.sort();
         out
     }
+}
+
+#[derive(Debug)]
+pub enum SkillDeclarationError {
+    Wire(WireError),
+    NameNotString(String),
+    NameMismatch,
+    AmbiguousManifests,
+}
+impl SkillDeclarationError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Wire(e) => e.code(),
+            Self::NameNotString(_) | Self::NameMismatch | Self::AmbiguousManifests => {
+                "invalid_skill_manifest"
+            }
+        }
+    }
+}
+impl From<WireError> for SkillDeclarationError {
+    fn from(value: WireError) -> Self {
+        Self::Wire(value)
+    }
+}
+
+/// Shared `HW-SKILL-001/004` pure skill declaration parser used by both installer and offline
+/// validator: parses every present manifest file (`agent-skill.json`, `csk-skill.json`,
+/// `agents/runtime.json`), refuses simultaneous `agent-skill.json` + `csk-skill.json`, rejects
+/// `dependencies.skills`, validates tree binding via `spec.bind`, and merges secondary withheld
+/// roots.
+/// Shared per-consumer skill name rule for both installer and offline validator: when the primary
+/// declaration carries a `name` field, it must be a string matching `expected_name`; when omitted,
+/// frontmatter `name` is not compared against the requirement key.
+pub fn check_declared_skill_name(
+    raw_name: Option<&Value>,
+    expected_name: &str,
+) -> std::result::Result<(), SkillDeclarationError> {
+    if let Some(declared) = raw_name {
+        let Some(declared_name) = declared.as_str() else {
+            return Err(SkillDeclarationError::NameNotString(expected_name.to_owned()));
+        };
+        if declared_name != expected_name {
+            return Err(SkillDeclarationError::NameMismatch);
+        }
+    }
+    Ok(())
+}
+
+pub fn parse_skill_declaration<B: std::borrow::Borrow<SkillFile>>(
+    files: &BTreeMap<String, B>,
+    expected_name: Option<&str>,
+) -> std::result::Result<(Value, SkillRuntimeSpec), SkillDeclarationError> {
+    parse_skill_declaration_inner(files, expected_name, None, true)
+        .map(|(raw, _, spec)| (raw.unwrap_or_else(|| json!({"schema_version": 1})), spec))
+}
+
+/// Zero-clone declaration parser for offline validation: returns only the optional primary raw
+/// `name` field and bound `SkillRuntimeSpec`, borrowing `preparsed_agent_skill` without cloning.
+pub fn parse_skill_spec_cached<B: std::borrow::Borrow<SkillFile>>(
+    files: &BTreeMap<String, B>,
+    preparsed_agent_skill: Option<&Value>,
+) -> std::result::Result<(Option<Result<String>>, SkillRuntimeSpec), SkillDeclarationError> {
+    parse_skill_declaration_inner(files, None, preparsed_agent_skill, false)
+        .map(|(_, primary_raw_name, spec)| (primary_raw_name, spec))
+}
+
+#[allow(clippy::type_complexity)]
+fn parse_skill_declaration_inner<B: std::borrow::Borrow<SkillFile>>(
+    files: &BTreeMap<String, B>,
+    expected_name: Option<&str>,
+    preparsed_agent_skill: Option<&Value>,
+    need_raw: bool,
+) -> std::result::Result<(Option<Value>, Option<Result<String>>, SkillRuntimeSpec), SkillDeclarationError> {
+    let sources = [
+        ManifestSource::AgentSkill,
+        ManifestSource::LegacyCsk,
+        ManifestSource::RuntimeJson,
+    ];
+    let mut raws: Vec<(ManifestSource, std::borrow::Cow<'_, Value>)> = Vec::new();
+    for source in sources {
+        if let Some(file) = files.get(source.id()) {
+            let parsed = if source == ManifestSource::AgentSkill {
+                match preparsed_agent_skill {
+                    Some(v) => std::borrow::Cow::Borrowed(v),
+                    None => std::borrow::Cow::Owned(json_ccj::parse(&file.borrow().bytes)?),
+                }
+            } else {
+                std::borrow::Cow::Owned(json_ccj::parse(&file.borrow().bytes)?)
+            };
+            raws.push((source, parsed));
+        }
+    }
+    let absent = expected_name
+        .map_or_else(|| json!({"schema_version": 1}), |n| json!({"schema_version": 1, "name": n}));
+    let (source, raw) = raws
+        .first()
+        .map_or((ManifestSource::Absent, &absent), |(s, r)| (*s, r.as_ref()));
+    if let Some(name) = expected_name {
+        check_declared_skill_name(raw.get("name"), name)?;
+    }
+    let primary_raw_name = (source != ManifestSource::Absent).then(|| {
+        raw.get("name").map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or(WireError::InvalidKnobValue)
+        })
+    }).flatten();
+    let mut spec = SkillRuntimeSpec::from_value(source, raw)?;
+    let mut extra = Vec::new();
+    for (extra_source, extra_raw) in raws.iter().skip(1) {
+        extra.push(SkillRuntimeSpec::from_value(*extra_source, extra_raw.as_ref())?);
+    }
+    if [ManifestSource::AgentSkill, ManifestSource::LegacyCsk]
+        .iter()
+        .all(|s| files.contains_key(s.id()))
+    {
+        return Err(SkillDeclarationError::AmbiguousManifests);
+    }
+    spec.bind(files)?;
+    spec.withheld
+        .extend(extra.into_iter().flat_map(|e| e.withheld));
+    spec.withheld.sort();
+    spec.withheld.dedup();
+    Ok((need_raw.then(|| raw.clone()), primary_raw_name, spec))
 }

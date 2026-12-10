@@ -3,11 +3,36 @@
 use crate::{
     homes_txn::validate_provider_timeout,
     types::{
-        CoreError, INERT_MODE_FORBIDDEN_MASK, MAX_SKILL_DESC_LEN, MAX_SKILL_NAME_LEN,
-        MAX_SKILL_OUTPUT_BYTES, ObservationKind, SKILL_SUPPORT_ALL_MASK, SkillCapabilitySet,
+        CoreError, FileDecision, INERT_MODE_FORBIDDEN_MASK, MAX_SKILL_DESC_LEN, MAX_SKILL_NAME_LEN,
+        MAX_SKILL_OUTPUT_BYTES, ObservationKind, SKILL_CAP_ALL_MASK, SKILL_SUPPORT_ALL_MASK,
         SkillExecRequest, SkillRuntimeMode,
     },
 };
+
+/// Validated capability bitmasks strictly within `SKILL_CAP_ALL_MASK` (`0x001F`).
+/// Private fields prevent constructing unvalidated bitmasks outside `haligward-core`.
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct SkillCapabilitySet {
+    declared: u32,
+    enforceable: u32,
+}
+
+/// Parses raw declared and enforceable capability bitmasks, refusing any bit
+/// outside `SKILL_CAP_ALL_MASK` (`0x001F`) with `SkillCapabilityDenied`.
+pub fn parse_skill_capability_set(
+    declared: u32,
+    enforceable: u32,
+) -> Result<SkillCapabilitySet, CoreError> {
+    if declared > SKILL_CAP_ALL_MASK || enforceable > SKILL_CAP_ALL_MASK {
+        Err(CoreError::SkillCapabilityDenied)
+    } else {
+        Ok(SkillCapabilitySet {
+            declared,
+            enforceable,
+        })
+    }
+}
 
 /// A skill manifest declaring build commands or a build driver gains no
 /// execution authority: it is refused as `unsupported_executable_skill`.
@@ -29,20 +54,21 @@ fn consumer_selects(consumer_included: bool, consumer_excluded: bool) -> bool {
     consumer_included && !consumer_excluded
 }
 
-fn decide_hard_excluded(is_required: bool) -> Result<bool, CoreError> {
+fn decide_hard_excluded(is_required: bool) -> Result<FileDecision, CoreError> {
     if is_required {
         Err(CoreError::HardExcludedSkillPath)
     } else {
-        Ok(false)
+        Ok(FileDecision::Exclude)
     }
 }
 
 /// Decides whether one skill file is materialized.
 ///
-/// A hard-excluded path is never admitted: it is skipped, or refused with
-/// `hard_excluded_skill_path` when the skill requires it. A required file that
-/// is not hard-excluded is always admitted, whatever the filters say. Any other
-/// file needs both the producer and the consumer filter to select it.
+/// A hard-excluded path is never admitted: it is skipped (`Exclude`), or
+/// refused with `hard_excluded_skill_path` when the skill requires it. A
+/// required file that is not hard-excluded is always admitted (`Include`),
+/// whatever the filters say. Any other file needs both the producer and the
+/// consumer filter to select it.
 pub fn decide_skill_file_admission(
     is_hard_excluded: bool,
     is_required: bool,
@@ -50,14 +76,17 @@ pub fn decide_skill_file_admission(
     producer_excluded: bool,
     consumer_included: bool,
     consumer_excluded: bool,
-) -> Result<bool, CoreError> {
+) -> Result<FileDecision, CoreError> {
     if is_hard_excluded {
         decide_hard_excluded(is_required)
     } else if is_required {
-        Ok(true)
+        Ok(FileDecision::Include)
+    } else if producer_selects(producer_included, producer_excluded)
+        && consumer_selects(consumer_included, consumer_excluded)
+    {
+        Ok(FileDecision::Include)
     } else {
-        Ok(producer_selects(producer_included, producer_excluded)
-            && consumer_selects(consumer_included, consumer_excluded))
+        Ok(FileDecision::Exclude)
     }
 }
 
@@ -187,6 +216,14 @@ fn check_isolated(isolated: bool) -> Result<(), CoreError> {
     }
 }
 
+fn check_cap_mask_valid(set: SkillCapabilitySet) -> Result<(), CoreError> {
+    if set.declared > SKILL_CAP_ALL_MASK || set.enforceable > SKILL_CAP_ALL_MASK {
+        Err(CoreError::SkillCapabilityDenied)
+    } else {
+        Ok(())
+    }
+}
+
 /// Evaluates capability enforcement and execution bounds (`SPEC-023` `HW-CORE-012`).
 pub fn evaluate_skill_capability(
     set: SkillCapabilitySet,
@@ -194,6 +231,7 @@ pub fn evaluate_skill_capability(
 ) -> Result<(), CoreError> {
     check_exec_bounds(req)?;
     check_isolated(req.isolated)?;
+    check_cap_mask_valid(set)?;
     check_caps(set)
 }
 

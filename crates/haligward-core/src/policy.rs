@@ -1,7 +1,9 @@
 //! System policy trust, hardened floor and provider hardening
 //! (`SPEC-022` `HW-KNOB-005`, `HW-KNOB-006`; defects `B10`, `B11`, `B12`).
 
-use crate::types::{CoreError, MAX_PROVIDER_RESPONSE_BYTES, ObservationKind, Posture};
+use crate::types::{
+    CoreError, MAX_PROVIDER_RESPONSE_BYTES, ObservationKind, Posture, SystemPolicyDecision,
+};
 
 /// Effective security posture after the system overlay.
 ///
@@ -28,20 +30,21 @@ pub fn effective_posture(
 
 /// Trust gate for the system policy file.
 ///
-/// Returns `Ok(true)` for a present, root-owned, non-group/world-writable file,
-/// `Ok(false)` only for a proven absence, and `Close(policy_path_untrusted)` for
-/// an unavailable observation or an untrusted file (`B10`).
+/// Returns `Ok(SystemPolicyDecision::Trusted)` for a present, root-owned,
+/// non-group/world-writable file, `Ok(SystemPolicyDecision::Absent)` only for a
+/// proven absence, and `Close(policy_path_untrusted)` for an unavailable
+/// observation or an untrusted file (`B10`).
 pub fn system_policy_gate(
     obs: ObservationKind,
     root_owned: bool,
     writable_by_others: bool,
-) -> Result<bool, CoreError> {
+) -> Result<SystemPolicyDecision, CoreError> {
     match obs {
-        ObservationKind::Absent => Ok(false),
+        ObservationKind::Absent => Ok(SystemPolicyDecision::Absent),
         ObservationKind::Unavailable => Err(CoreError::PolicyPathUntrusted),
         ObservationKind::Present => {
             check_policy_file_ownership(root_owned, writable_by_others)?;
-            Ok(true)
+            Ok(SystemPolicyDecision::Trusted)
         }
     }
 }

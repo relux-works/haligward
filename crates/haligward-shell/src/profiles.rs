@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use crate::{
     ShellError,
-    config_store::ConfigStore,
+    config_store::{ConfigStore, LoadedConfig},
     gitops, homes,
     mcp_native::{self, McpBatch, McpBatchReport, McpPolicy, McpRow, McpServerSpec},
     providers::ProviderRunner,
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -67,23 +67,14 @@ impl From<serde_json::Error> for ProfileError {
     }
 }
 
-// Descriptors are owned and closed here; all syscalls use nix's safe API.
-// Reopening our own descriptor through /dev/fd avoids from_raw_fd/unsafe.
-struct Descriptor(std::os::fd::RawFd);
-impl Drop for Descriptor {
-    fn drop(&mut self) {
-        let _ = nix::unistd::close(self.0);
-    }
-}
+// Descriptors are owned `OwnedFd`s (zero `unsafe`), opened via rustix safe wrappers.
+struct Descriptor(std::os::fd::OwnedFd);
 impl Descriptor {
-    fn file(&self, write: bool) -> Result<File, ProfileError> {
-        Ok(OpenOptions::new()
-            .read(true)
-            .write(write)
-            .open(format!("/dev/fd/{}", self.0))?)
+    fn raw(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(&self.0)
     }
     fn sync(&self) -> Result<(), ProfileError> {
-        nix::unistd::fsync(self.0)?;
+        nix::unistd::fsync(self.raw())?;
         Ok(())
     }
 }
@@ -92,32 +83,34 @@ impl From<nix::errno::Errno> for ProfileError {
         Self::Io(std::io::Error::from_raw_os_error(error as i32))
     }
 }
+impl From<rustix::io::Errno> for ProfileError {
+    fn from(error: rustix::io::Errno) -> Self {
+        Self::Io(std::io::Error::from(error))
+    }
+}
 #[cfg(target_os = "macos")]
-fn dir_open_flags() -> nix::fcntl::OFlag {
+fn dir_open_flags() -> rustix::fs::OFlags {
     // Open directories for search/traversal (O_SEARCH = O_EXEC | O_DIRECTORY) rather
     // than O_RDONLY so ancestor directories denied `file-read-data` by macOS Seatbelt
     // SBPL (e.g. shared seat roots) can still be safely traversed via openat/fstatat
     // without enabling `readdir` on forbidden ancestors.
-    nix::fcntl::OFlag::from_bits_retain(nix::libc::O_SEARCH)
-        | nix::fcntl::OFlag::O_DIRECTORY
-        | nix::fcntl::OFlag::O_CLOEXEC
+    rustix::fs::OFlags::from_bits_retain(nix::libc::O_SEARCH as _)
+        | rustix::fs::OFlags::DIRECTORY
+        | rustix::fs::OFlags::CLOEXEC
 }
 #[cfg(not(target_os = "macos"))]
-fn dir_open_flags() -> nix::fcntl::OFlag {
-    nix::fcntl::OFlag::O_RDONLY | nix::fcntl::OFlag::O_DIRECTORY | nix::fcntl::OFlag::O_CLOEXEC
+fn dir_open_flags() -> rustix::fs::OFlags {
+    rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::DIRECTORY | rustix::fs::OFlags::CLOEXEC
 }
 fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
-    use nix::{
-        fcntl::{OFlag, open, openat},
-        sys::stat::{Mode, fstat, fstatat, mkdirat},
-        unistd::Uid,
-    };
+    use nix::{sys::stat::{Mode, fstat, fstatat, mkdirat}, unistd::Uid};
+    use rustix::fs::{CWD, Mode as RMode, OFlags, openat};
     let absolute = if path.is_absolute() {
         path.to_owned()
     } else {
         std::env::current_dir()?.join(path)
     };
-    let mut dir = Descriptor(open(Path::new("/"), dir_open_flags(), Mode::empty())?);
+    let mut dir = Descriptor(openat(CWD, "/", dir_open_flags(), RMode::empty())?);
     let mut owned = false;
     for component in absolute.components() {
         let part = match component {
@@ -125,8 +118,8 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
             std::path::Component::Normal(part) => Path::new(part),
             _ => return Err(CoreError::PathEscapeRefused.into()),
         };
-        let mut flags = dir_open_flags() | OFlag::O_NOFOLLOW;
-        let entry = fstatat(Some(dir.0), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW);
+        let mut flags = dir_open_flags() | OFlags::NOFOLLOW;
+        let entry = fstatat(Some(dir.raw()), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW);
         match entry {
             // System-owned aliases such as /var and /tmp are trusted only above
             // the first operator-owned directory, never within a managed root.
@@ -135,13 +128,13 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
                     && meta.st_uid == 0
                     && meta.st_mode & nix::libc::S_IFMT == nix::libc::S_IFLNK =>
             {
-                flags.remove(OFlag::O_NOFOLLOW);
+                flags.remove(OFlags::NOFOLLOW);
             }
             Ok(meta) if meta.st_mode & nix::libc::S_IFMT == nix::libc::S_IFLNK => {
                 return Err(CoreError::PathEscapeRefused.into());
             }
             Err(nix::errno::Errno::ENOENT) if create => {
-                match mkdirat(Some(dir.0), part, Mode::from_bits_truncate(0o700)) {
+                match mkdirat(Some(dir.raw()), part, Mode::from_bits_truncate(0o700)) {
                     Ok(()) => dir.sync()?,
                     Err(nix::errno::Errno::EEXIST) => {}
                     Err(e) => return Err(e.into()),
@@ -150,18 +143,18 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
             Err(e) => return Err(e.into()),
             _ => {}
         }
-        let next = Descriptor(match openat(Some(dir.0), part, flags, Mode::empty()) {
+        let next = Descriptor(match openat(&dir.0, part, flags, RMode::empty()) {
             Ok(fd) => fd,
-            Err(nix::errno::Errno::ELOOP) => return Err(CoreError::PathEscapeRefused.into()),
-            Err(nix::errno::Errno::ENOTDIR)
-                if fstatat(Some(dir.0), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
+            Err(rustix::io::Errno::LOOP) => return Err(CoreError::PathEscapeRefused.into()),
+            Err(rustix::io::Errno::NOTDIR)
+                if fstatat(Some(dir.raw()), part, nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW)
                     .is_ok_and(|m| m.st_mode & nix::libc::S_IFMT == nix::libc::S_IFLNK) =>
             {
                 return Err(CoreError::PathEscapeRefused.into());
             }
             Err(e) => return Err(e.into()),
         });
-        let meta = fstat(next.0)?;
+        let meta = fstat(next.raw())?;
         if owned && meta.st_uid != Uid::effective().as_raw() {
             return Err(CoreError::PathEscapeRefused.into());
         }
@@ -172,10 +165,10 @@ fn directory(path: &Path, create: bool) -> Result<Descriptor, ProfileError> {
 }
 pub(crate) fn private_dir(path: &Path) -> Result<(), ProfileError> {
     let dir = directory(path, true)?;
-    if nix::sys::stat::fstat(dir.0)?.st_uid != nix::unistd::Uid::effective().as_raw() {
+    if nix::sys::stat::fstat(dir.raw())?.st_uid != nix::unistd::Uid::effective().as_raw() {
         return Err(CoreError::PathEscapeRefused.into());
     }
-    nix::sys::stat::fchmod(dir.0, nix::sys::stat::Mode::from_bits_truncate(0o700))?;
+    nix::sys::stat::fchmod(dir.raw(), nix::sys::stat::Mode::from_bits_truncate(0o700))?;
     Ok(())
 }
 pub(crate) fn sync_dir(path: &Path) -> Result<(), ProfileError> {
@@ -192,7 +185,7 @@ pub(crate) fn reject_symlinks(path: &Path) -> Result<(), ProfileError> {
     };
     let name = path.file_name().ok_or(ProfileError::Invalid("file name"))?;
     match nix::sys::stat::fstatat(
-        Some(dir.0),
+        Some(dir.raw()),
         Path::new(name),
         nix::fcntl::AtFlags::AT_SYMLINK_NOFOLLOW,
     ) {
@@ -207,43 +200,70 @@ pub(crate) fn reject_symlinks(path: &Path) -> Result<(), ProfileError> {
     }
 }
 pub(crate) fn open_regular(path: &Path, create: bool) -> Result<File, ProfileError> {
-    use nix::{
-        fcntl::{OFlag, openat},
-        sys::stat::{Mode, fstat},
-    };
+    use rustix::fs::{Mode, OFlags, openat};
     let parent = path.parent().ok_or(ProfileError::Invalid("file parent"))?;
     let dir = directory(parent, create)?;
-    let name = Path::new(path.file_name().ok_or(ProfileError::Invalid("file name"))?);
-    let flags = if create {
-        OFlag::O_RDWR | OFlag::O_CREAT
-    } else {
-        OFlag::O_RDONLY
-    };
+    let name = path.file_name().ok_or(ProfileError::Invalid("file name"))?;
+    let flags = if create { OFlags::RDWR | OFlags::CREATE } else { OFlags::RDONLY }
+        | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     let mut attempts = 0u8;
-    let raw = loop {
-        match openat(
-            Some(dir.0),
-            name,
-            flags | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK,
-            Mode::from_bits_truncate(0o600),
-        ) {
+    let fd = loop {
+        match openat(&dir.0, name, flags, Mode::RUSR | Mode::WUSR) {
             // Darwin/APFS can return spurious ENOENT when two threads race O_CREAT|O_NOFOLLOW.
-            Err(nix::errno::Errno::ENOENT) if create && attempts < 4 => {
+            Err(rustix::io::Errno::NOENT) if create && attempts < 4 => {
                 attempts += 1;
                 std::thread::yield_now();
             }
-            other => break other?,
+            other => break Descriptor(other?),
         }
     };
-    let fd = Descriptor(raw);
-    let meta = fstat(fd.0)?;
+    let meta = nix::sys::stat::fstat(fd.raw())?;
     if meta.st_mode & nix::libc::S_IFMT != nix::libc::S_IFREG
         || meta.st_uid != nix::unistd::Uid::effective().as_raw()
         || meta.st_nlink != 1
     {
         return Err(CoreError::PathEscapeRefused.into());
     }
-    fd.file(create)
+    Ok(File::from(fd.0))
+}
+enum ManagedRead {
+    Present(Vec<u8>, String),
+    Absent,
+    Untrusted,
+    Unavailable,
+}
+impl ManagedRead {
+    fn kind(&self) -> ObservationKind {
+        match self {
+            Self::Present(_, _) => ObservationKind::Present,
+            Self::Absent => ObservationKind::Absent,
+            Self::Untrusted | Self::Unavailable => ObservationKind::Unavailable,
+        }
+    }
+}
+fn read_managed_observation(path: &Path, limit: u64) -> ManagedRead {
+    use std::os::unix::fs::MetadataExt;
+    let file = match open_regular(path, false) {
+        Ok(file) => file,
+        Err(ProfileError::Io(ref err))
+            if err.kind() == std::io::ErrorKind::NotFound
+                || err.raw_os_error() == Some(nix::libc::ENOENT) =>
+        {
+            return ManagedRead::Absent;
+        }
+        Err(ProfileError::Core(CoreError::PathEscapeRefused)) => return ManagedRead::Untrusted,
+        Err(ProfileError::Io(ref err)) if err.raw_os_error() == Some(nix::libc::ELOOP) => {
+            return ManagedRead::Untrusted;
+        }
+        Err(_) => return ManagedRead::Unavailable,
+    };
+    let Ok(meta) = file.metadata() else { return ManagedRead::Unavailable; };
+    let mut bytes = Vec::new();
+    if file.take(limit.saturating_add(1)).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > limit {
+        return ManagedRead::Unavailable;
+    }
+    let id = format!("{}:{}:{}", sha256_hex(&bytes), meta.dev(), meta.ino());
+    ManagedRead::Present(bytes, id)
 }
 pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, ProfileError> {
     let mut bytes = Vec::new();
@@ -256,36 +276,30 @@ pub(crate) fn read_file(path: &Path) -> Result<Vec<u8>, ProfileError> {
     Ok(bytes)
 }
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ProfileError> {
-    use nix::{
-        fcntl::{OFlag, openat, renameat},
-        sys::stat::Mode,
-        unistd::{UnlinkatFlags, unlinkat},
-    };
+    use nix::{fcntl::renameat, unistd::{UnlinkatFlags, unlinkat}};
+    use rustix::fs::{Mode, OFlags, openat};
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().ok_or(ProfileError::Invalid("file parent"))?;
     let dir = directory(parent, true)?;
     let name = Path::new(path.file_name().ok_or(ProfileError::Invalid("file name"))?);
     reject_symlinks(path)?;
-    let temporary = format!(
-        ".write-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let fd = Descriptor(openat(
-        Some(dir.0),
+    let temporary = format!(".write-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut file = File::from(openat(
+        &dir.0,
         temporary.as_str(),
-        OFlag::O_RDWR | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW,
-        Mode::from_bits_truncate(0o600),
+        OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::RUSR | Mode::WUSR,
     )?);
     let result = (|| {
-        fd.file(true)?.write_all(bytes)?;
-        fd.sync()?;
-        renameat(Some(dir.0), temporary.as_str(), Some(dir.0), name)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        renameat(Some(dir.raw()), temporary.as_str(), Some(dir.raw()), name)?;
         dir.sync()
     })();
     if result.is_err() {
-        let _ = unlinkat(Some(dir.0), temporary.as_str(), UnlinkatFlags::NoRemoveDir);
+        let _ = unlinkat(Some(dir.raw()), temporary.as_str(), UnlinkatFlags::NoRemoveDir);
     }
     result
 }
@@ -299,39 +313,47 @@ pub(crate) fn durable_rename(source: &Path, target: &Path) -> Result<(), Profile
 fn rename_entry(source: &Path, target: &Path, link: bool) -> Result<(), ProfileError> {
     if link { rename_at(source, target) } else { durable_rename(source, target) }
 }
+fn remove_entry(path: &Path) -> Result<(), ProfileError> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_dir() => Ok(fs::remove_dir_all(path)?),
+        Ok(_) => Ok(fs::remove_file(path)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+/// Atomic kernel no-replace move (`renameatx_np(RENAME_EXCL)` on Apple, `renameat2(RENAME_NOREPLACE)`
+/// on Linux gnu/musl) for files, symlinks, and directories. Never follows final symlinks.
+fn rename_entry_noreplace(source: &Path, target: &Path, link: bool) -> Result<(), ProfileError> {
+    if !link { reject_symlinks(source)?; reject_symlinks(target)?; }
+    let from = directory(source.parent().ok_or(ProfileError::Invalid("rename parent"))?, false)?;
+    let to = directory(target.parent().ok_or(ProfileError::Invalid("rename parent"))?, true)?;
+    let src_name = source.file_name().ok_or(ProfileError::Invalid("rename name"))?;
+    let dst_name = target.file_name().ok_or(ProfileError::Invalid("rename name"))?;
+    match rustix::fs::renameat_with(&from.0, src_name, &to.0, dst_name, rustix::fs::RenameFlags::NOREPLACE) {
+        Ok(()) => { from.sync()?; to.sync() }
+        Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Err(CoreError::PublicationPreimageMismatch.into()),
+        Err(err) => Err(std::io::Error::from(err).into()),
+    }
+}
 /// Presence without following a final link (a dangling passthrough link is present).
 fn present(path: &Path, link: bool) -> Result<bool, ProfileError> {
     if link {
-        return Ok(fs::symlink_metadata(path).is_ok());
+        return match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        };
     }
     Ok(path.try_exists()?)
 }
 fn rename_at(source: &Path, target: &Path) -> Result<(), ProfileError> {
-    let from = directory(
-        source
-            .parent()
-            .ok_or(ProfileError::Invalid("rename parent"))?,
-        false,
-    )?;
-    let to = directory(
-        target
-            .parent()
-            .ok_or(ProfileError::Invalid("rename parent"))?,
-        true,
-    )?;
+    let from = directory(source.parent().ok_or(ProfileError::Invalid("rename parent"))?, false)?;
+    let to = directory(target.parent().ok_or(ProfileError::Invalid("rename parent"))?, true)?;
     nix::fcntl::renameat(
-        Some(from.0),
-        Path::new(
-            source
-                .file_name()
-                .ok_or(ProfileError::Invalid("rename name"))?,
-        ),
-        Some(to.0),
-        Path::new(
-            target
-                .file_name()
-                .ok_or(ProfileError::Invalid("rename name"))?,
-        ),
+        Some(from.raw()),
+        Path::new(source.file_name().ok_or(ProfileError::Invalid("rename name"))?),
+        Some(to.raw()),
+        Path::new(target.file_name().ok_or(ProfileError::Invalid("rename name"))?),
     )?;
     from.sync()?;
     to.sync()
@@ -452,6 +474,7 @@ struct Member {
 struct Closure<'a> {
     request: &'a InstallRequest,
     store: Option<&'a ConfigStore>,
+    loaded: Option<&'a LoadedConfig>,
     source: SourceId,
     commit: String,
     members: BTreeMap<String, Member>,
@@ -491,133 +514,33 @@ fn posture_value(raw: &Value, schema: u16) -> Result<Posture, ProfileError> {
         _ => Err(ProfileError::Invalid("unknown effective security posture")),
     }
 }
+fn unwrap_shell_error(error: ShellError) -> ProfileError {
+    match error {
+        ShellError::Core(core_err) => ProfileError::Core(core_err),
+        other => ProfileError::Shell(Box::new(other)),
+    }
+}
 /// Merge an already authenticated system policy. Filesystem callers must establish
 /// its ownership before calling this pure helper.
 pub fn merge_profile_config(
     user: &MachineConfig,
     system: Option<&haligward_wire::config::SystemConfig>,
 ) -> Result<MachineConfig, ProfileError> {
-    let floor = system
-        .map(|s| posture_value(s.raw(), s.0.schema_version()))
-        .transpose()?
-        .unwrap_or(Posture::Permissive);
-    let locked = system
-        .and_then(|s| s.raw().get("locked"))
-        .and_then(Value::as_array);
-    let posture = core::policy::effective_posture(
-        config_posture(user)?,
-        user.0.schema_version(),
-        system.is_some(),
-        floor,
-        locked.is_some_and(|keys| keys.iter().any(|k| k.as_str() == Some("security_posture"))),
-    );
-    fn merge(base: &mut Value, overlay: &Value) {
-        if let (Some(base), Some(overlay)) = (base.as_object_mut(), overlay.as_object()) {
-            for (key, value) in overlay {
-                if let Some(previous) = base.get_mut(key) {
-                    merge(previous, value);
-                } else {
-                    base.insert(key.clone(), value.clone());
-                }
-            }
-        } else {
-            *base = overlay.clone();
-        }
-    }
-    let mut raw = system.map(|s| s.raw().clone()).unwrap_or(json!({}));
-    if let Some(object) = raw.as_object_mut() {
-        object.remove("locked");
-    }
-    merge(&mut raw, user.raw());
-    // A system lock applies after the user overlay, including nested authority.
-    for key in locked.into_iter().flatten() {
-        let key = key.as_str().ok_or(ProfileError::Invalid("system lock"))?;
-        let segments: Vec<_> = key.split('.').collect();
-        let pointer = segments
-            .iter()
-            .map(|s| format!("/{}", s.replace('~', "~0").replace('/', "~1")))
-            .collect::<String>();
-        let value = system.and_then(|s| s.raw().pointer(&pointer)).cloned();
-        let mut target = &mut raw;
-        let (leaf, parents) = segments
-            .split_last()
-            .ok_or(ProfileError::Invalid("system lock"))?;
-        for segment in parents {
-            if !target.is_object() {
-                *target = json!({});
-            }
-            target = target
-                .as_object_mut()
-                .ok_or(ProfileError::Invalid("system lock parent"))?
-                .entry((*segment).to_owned())
-                .or_insert(json!({}));
-        }
-        let object = target
-            .as_object_mut()
-            .ok_or(ProfileError::Invalid("system lock object"))?;
-        if let Some(value) = value {
-            object.insert((*leaf).into(), value);
-        } else {
-            object.remove(*leaf);
-        }
-    }
-    let object = raw
-        .as_object_mut()
-        .ok_or(ProfileError::Invalid("effective config"))?;
-    object.insert(
-        "schema_version".into(),
-        json!(
-            user.0
-                .schema_version()
-                .max(system.map(|s| s.0.schema_version()).unwrap_or(1))
-        ),
-    );
-    object.insert(
-        "security_posture".into(),
-        json!(match posture {
-            Posture::Hardened => "hardened",
-            Posture::Permissive => "permissive",
-        }),
-    );
-    Ok(MachineConfig::parse(&json_ccj::canonical(&raw)?)?)
+    let empty = json!({});
+    let sys_raw = system.map_or(&empty, haligward_wire::config::SystemConfig::raw);
+    let locks: Vec<String> = sys_raw
+        .get("locked")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    crate::config_store::merged(user.raw(), sys_raw, &locks).map_err(unwrap_shell_error)
 }
 fn effective_profile_config(user: &MachineConfig) -> Result<MachineConfig, ProfileError> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    let path = Path::new(crate::config_store::SYSTEM_CONFIG_PATH);
-    let system = match OpenOptions::new()
-        .read(true)
-        .custom_flags((nix::fcntl::OFlag::O_NOFOLLOW | nix::fcntl::OFlag::O_NONBLOCK).bits())
-        .open(path)
-    {
-        Ok(file) => {
-            let meta = file.metadata()?;
-            core::policy::system_policy_gate(
-                core::ObservationKind::Present,
-                meta.is_file() && meta.uid() == 0,
-                meta.mode() & 0o022 != 0,
-            )?;
-            let mut bytes = Vec::new();
-            file.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-            if bytes.len() > 64 * 1024 * 1024 {
-                return Err(ProfileError::Invalid("system policy budget"));
-            }
-            Some(haligward_wire::config::SystemConfig::parse(&bytes)?)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(CoreError::PolicyPathUntrusted.into()),
-    };
-    let effective = merge_profile_config(user, system.as_ref())?;
-    core::policy::evaluate_system_path_override(
-        config_posture(&effective)?,
-        [
-            "HALIGWARD_SYSTEM_CONFIG",
-            "ARCHON_SYSTEM_CONFIG",
-            "CURATOR_SYSTEM_CONFIG",
-        ]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some()),
-    )?;
-    Ok(effective)
+    let sys = crate::config_store::load_default_system_policy(user.raw()).map_err(unwrap_shell_error)?;
+    crate::config_store::merged(user.raw(), &sys.raw, &sys.locks).map_err(unwrap_shell_error)
 }
 fn trust(
     config: &MachineConfig,
@@ -735,15 +658,15 @@ fn path_tree(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
 }
 /// One requirement selector: exact `revision`, `refs/tags/*` `tag`, or a SemVer `range`.
 fn declared_reference(declaration: &Value) -> Result<Option<String>, ProfileError> {
-    let text = |key| declaration.get(key).map(|v| v.as_str().ok_or(ProfileError::Invalid("ref")));
-    match (text("revision"), text("tag"), text("range")) {
-        (Some(revision), None, None) => Ok(Some(revision?.to_owned())),
-        (None, Some(tag), None) if tag.as_ref().is_ok_and(|t| t.starts_with("refs/tags/")) => Ok(Some(tag?.to_owned())),
-        (None, Some(_), None) => Err(ProfileError::Invalid("tag requires refs/tags/")),
-        (None, None, Some(range)) => Ok(Some(format!("{}{}", gitops::RANGE_PREFIX, range?))),
-        (None, None, None) => Ok(None),
-        _ => Err(ProfileError::Invalid("ambiguous revision and tag")),
-    }
+    context::parse_declared_selector(declaration)
+        .map(|(_, reference)| reference)
+        .map_err(|msg| {
+            if msg == "invalid semver range" {
+                refusal(CoreError::InvalidKnobValue, msg)
+            } else {
+                ProfileError::Invalid(msg)
+            }
+        })
 }
 /// One class character (Go `getEsc`): `\c`, or any character except an unescaped `-` or `]`.
 fn class_char(p: &[char]) -> Option<(char, &[char])> {
@@ -901,39 +824,47 @@ pub fn skill_declaration(
     files: &BTreeMap<String, SkillFile>,
     name: Option<&str>,
 ) -> Result<(Value, SkillRuntimeSpec), ProfileError> {
-    let sources = [ManifestSource::AgentSkill, ManifestSource::LegacyCsk, ManifestSource::RuntimeJson];
-    let present = sources.into_iter().filter_map(|s| files.get(s.id()).map(|f| (s, f)));
-    let raws = present.map(|(s, f)| Ok((s, json_ccj::parse(&f.bytes)?))).collect::<Result<Vec<_>, ProfileError>>()?;
-    let absent = name.map_or_else(|| json!({"schema_version": 1}), |n| json!({"schema_version": 1, "name": n}));
-    let (source, raw) = raws.first().map_or((ManifestSource::Absent, &absent), |(s, r)| (*s, r));
-    if let (Some(name), Some(declared)) = (name, raw.get("name")) {
-        let detail = || ProfileError::Detail(format!("field 'name' must be a string in skill '{name}' manifest"));
-        if declared.as_str().ok_or_else(detail)? != name {
-            return Err(ProfileError::Invalid("skill name mismatch"));
+    use haligward_wire::skill::{SkillDeclarationError, parse_skill_declaration};
+    parse_skill_declaration(files, name).map_err(|err| match err {
+        SkillDeclarationError::Wire(e) => ProfileError::Wire(e),
+        SkillDeclarationError::NameNotString(n) => {
+            ProfileError::Detail(format!("field 'name' must be a string in skill '{n}' manifest"))
         }
-    }
-    let mut spec = SkillRuntimeSpec::from_value(source, raw)?;
-    let extra = raws.iter().skip(1).map(|(s, r)| SkillRuntimeSpec::from_value(*s, r)).collect::<Result<Vec<_>, _>>()?;
-    if [ManifestSource::AgentSkill, ManifestSource::LegacyCsk].iter().all(|s| files.contains_key(s.id())) {
-        return Err(ProfileError::Invalid("agent-skill.json and csk-skill.json both declare the skill"));
-    }
-    spec.bind(files)?;
-    spec.withheld.extend(extra.into_iter().flat_map(|e| e.withheld));
-    spec.withheld.sort();
-    spec.withheld.dedup();
-    Ok((raw.clone(), spec))
+        SkillDeclarationError::NameMismatch => ProfileError::Invalid("skill name mismatch"),
+        SkillDeclarationError::AmbiguousManifests => {
+            ProfileError::Invalid("agent-skill.json and csk-skill.json both declare the skill")
+        }
+    })
 }
 const OPT_IN: &str = "skill requests runtime commands without an enabled providers.skill_runtime provider (SPEC-023)";
 /// `HW-SKILL-002`: a runtime consumer needs a live handshake with the opt-in provider (absent
 /// store, entry or `enabled: false` stays inert), and every requested command the advertised
 /// support bit of its mode; `System` commands stay inert.
-fn admit_runtime(store: Option<&ConfigStore>, spec: &SkillRuntimeSpec, req: &SkillRequirement) -> Result<(), ProfileError> {
-    let caps = match store.map(|s| ProviderRunner::new(s.clone()).skill_runtime_capabilities(None)) {
+fn admit_runtime(
+    store: Option<&ConfigStore>,
+    loaded: Option<&LoadedConfig>,
+    spec: &SkillRuntimeSpec,
+    req: &SkillRequirement,
+) -> Result<(), ProfileError> {
+    let caps = match store.map(|s| {
+        let runner = ProviderRunner::new(s.clone());
+        match loaded {
+            Some(cfg) => runner.skill_runtime_capabilities_loaded(None, cfg),
+            None => runner.skill_runtime_capabilities(None),
+        }
+    }) {
         Some(Ok(caps)) => caps,
         Some(Err(e)) if !matches!(e.core_error(), CoreError::UnsupportedExecutableSkill | CoreError::ProviderDisabled) => {
             return Err(shell(e));
         }
         _ => {
+            let has_commands = !spec.commands.is_empty();
+            let has_driver = spec
+                .commands
+                .iter()
+                .any(|c| matches!(c.kind, SkillCommandKind::Compiled { .. }));
+            core::check_skill_inert(has_commands, has_driver)
+                .map_err(|e| refusal(e, OPT_IN))?;
             let absent = core::evaluate_skill_admission(SkillRuntimeMode::ScriptV1, ObservationKind::Absent, 0, true);
             return absent.map_err(|e| refusal(e, OPT_IN));
         }
@@ -1149,7 +1080,7 @@ impl Closure<'_> {
             )));
         }
         if requirement.mode == SkillInstallMode::Runtime || !requirement.commands.is_empty() {
-            admit_runtime(self.store, &spec, &requirement)?;
+            admit_runtime(self.store, self.loaded, &spec, &requirement)?;
         }
         self.diags.extend(spec.command_diags(name, requirement.mode));
         let filter = SkillFilter {
@@ -1340,24 +1271,30 @@ impl Closure<'_> {
             weight.as_i64().filter(|w| range.contains(w)).ok_or_else(detail)
         };
         let manifest = &self.members.get(&format!("context:{root}")).ok_or(ProfileError::Invalid("root member"))?.manifest;
-        let mut root_map = BTreeMap::new();
+        let mut direct_map = BTreeMap::new();
         for declarations in manifest.get("requires").and_then(Value::as_object).into_iter().flat_map(|r| r.values()) {
             for (child, declaration) in declarations.as_object().into_iter().flatten() {
                 if let Some(weight) = declaration.get("weight") {
-                    root_map.insert(child.clone(), checked(format!("requires weight of '{child}'"), weight)?);
+                    direct_map.insert(child.clone(), checked(format!("requires weight of '{child}'"), weight)?);
                 }
             }
         }
-        let mut folded = BTreeSet::new();
-        for (name, weight) in self.weights.as_object().into_iter().flatten() {
-            if root_map.contains_key(name) || !folded.insert(name.to_lowercase()) {
-                return Err(diagnostic("weights_duplicate", format!("root weights name '{name}' more than once")));
+        let root_map = context::resolve_root_weights(
+            &direct_map,
+            self.weights.as_object(),
+            |name| self.members.values().any(|m| m.lock.name == name),
+        )
+        .map_err(|err| match err {
+            context::RootWeightError::Duplicate(name) => {
+                diagnostic("weights_duplicate", format!("root weights name '{name}' more than once"))
             }
-            if !self.members.values().any(|m| m.lock.name == *name) {
-                return Err(diagnostic("weight_unknown", format!("root weights name '{name}', which is not in the closure")));
+            context::RootWeightError::Unknown(name) => {
+                diagnostic("weight_unknown", format!("root weights name '{name}', which is not in the closure"))
             }
-            root_map.insert(name.clone(), checked(format!("weight of '{name}'"), weight)?);
-        }
+            context::RootWeightError::Invalid(name) => {
+                diagnostic("weight_invalid", format!("weight of '{name}' must be an integer in 0..=2147483647"))
+            }
+        })?;
         for (key, member) in &mut self.members {
             let mut edges = Vec::new();
             for (requirer, weight) in self.edge_weights.get(key).into_iter().flatten() {
@@ -1403,7 +1340,15 @@ impl ProfileManager {
             .map_err(|_| refusal(CoreError::ConfigPreimageChanged, "profile publication busy"))
     }
     pub fn install_profile(&self, req: InstallRequest) -> Result<InstallReport, ProfileError> {
-        self.install_profile_inner(req, None)
+        self.install_profile_inner(req, None, None)
+    }
+    pub fn install_profile_effective(
+        &self,
+        mut req: InstallRequest,
+        loaded: &LoadedConfig,
+    ) -> Result<InstallReport, ProfileError> {
+        req.config = loaded.effective.clone();
+        self.install_profile_inner(req, None, Some(loaded))
     }
     pub fn install_profile_checked(
         &self,
@@ -1411,16 +1356,29 @@ impl ProfileManager {
         allow_replace: bool,
         confirmed: bool,
     ) -> Result<InstallReport, ProfileError> {
-        self.install_profile_inner(req, Some((allow_replace, confirmed)))
+        self.install_profile_inner(req, Some((allow_replace, confirmed)), None)
+    }
+    pub fn install_profile_checked_effective(
+        &self,
+        mut req: InstallRequest,
+        loaded: &LoadedConfig,
+        allow_replace: bool,
+        confirmed: bool,
+    ) -> Result<InstallReport, ProfileError> {
+        req.config = loaded.effective.clone();
+        self.install_profile_inner(req, Some((allow_replace, confirmed)), Some(loaded))
     }
     fn install_profile_inner(
         &self,
         mut req: InstallRequest,
         replace_gate: Option<(bool, bool)>,
+        loaded: Option<&LoadedConfig>,
     ) -> Result<InstallReport, ProfileError> {
         let _guard = self.guard()?;
         self.recover()?;
-        req.config = effective_profile_config(&req.config)?;
+        if loaded.is_none() {
+            req.config = effective_profile_config(&req.config)?;
+        }
         let initial_state = if !req.name.is_empty() {
             let name = ProfileId::parse(&req.name)?;
             if let Some((allow_replace, confirmed)) = replace_gate {
@@ -1453,6 +1411,7 @@ impl ProfileManager {
         let mut closure = Closure {
             request: &req,
             store: self.store.as_ref(),
+            loaded,
             source: source.clone(),
             commit: commit.clone(),
             members: BTreeMap::new(),
@@ -1525,6 +1484,35 @@ impl ProfileManager {
                 "manifest_sha256": format!("sha256:{}",sha256_hex(&json_ccj::canonical(&m.manifest)?))}))
             })
             .collect::<Result<_, ProfileError>>()?;
+        let machine_startup_level = req
+            .config
+            .raw()
+            .pointer("/startup_verification/level")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .unwrap_or(0);
+        let mut startup_verification_level: Option<u8> = None;
+        for member in closure_members.values().filter(|m| m.lock.kind == "context") {
+            if let Some(level) = member
+                .manifest
+                .get("startup_verification")
+                .and_then(|v| v.get("level"))
+                .and_then(Value::as_u64)
+                .and_then(|n| u8::try_from(n).ok())
+            {
+                if machine_startup_level > 0 && level < machine_startup_level {
+                    return Err(refusal(
+                        CoreError::HardenedFloorViolation,
+                        format!(
+                            "context '{}' startup_verification level {} cannot weaken machine floor {}",
+                            member.lock.name, level, machine_startup_level
+                        ),
+                    ));
+                }
+                startup_verification_level =
+                    Some(startup_verification_level.map_or(level, |prev| prev.max(level)));
+            }
+        }
         let lock = ContextLock {
             schema_version: 6,
             hash_version: Some(2),
@@ -1536,12 +1524,7 @@ impl ProfileManager {
             skill_plan: None,
             skill_plan_sha256: None,
             skill_integrity: Some(integrity),
-            startup_verification_level: closure_members
-                .get(&format!("context:{root_pkg}"))
-                .and_then(|m| m.manifest.get("startup_verification"))
-                .and_then(|v| v.get("level"))
-                .and_then(Value::as_u64)
-                .map(|level| level as u8),
+            startup_verification_level,
         };
         let lock_bytes = lock.canonical()?;
         let hash = lock.hash()?;
@@ -1584,7 +1567,7 @@ impl ProfileManager {
             &skills,
             req.enabled_mask,
             (&credential_stores(&req.config, &req.name), &per_harness(&req.config, "isolation", &req.name)),
-            self.managed_specs(req.enabled_mask).as_ref(),
+            self.managed_specs(req.enabled_mask, &req.config, loaded)?.as_ref(),
         )?;
         let servers = closure_members
             .values()
@@ -1595,7 +1578,15 @@ impl ProfileManager {
         let (mcp, mcp_targets) = self.stage_mcp(&req.name, &req.config, req.enabled_mask, &servers, &stage)?;
         let mut planned = self.publication_targets(&req.name, req.enabled_mask, Some(&stage))?;
         for (path, source) in mcp_targets {
-            planned.insert(sha256_hex(path.as_bytes()), PublicationTarget { path, source: Some(source), link: false });
+            planned.insert(
+                sha256_hex(path.as_bytes()),
+                PublicationTarget {
+                    path,
+                    source: Some(source),
+                    link: false,
+                    staged_hash: None,
+                },
+            );
         }
         for (key, target) in planned {
             if !targets.contains_key(&key)
@@ -1641,7 +1632,7 @@ impl ProfileManager {
         let (lock, metadata) = self.load(&input.profile)?;
         let locked = lock.members.iter().find(|m| m.kind == "skill" && m.name == input.skill);
         let member = locked.ok_or(ProfileError::Invalid("skill is not in the installed profile lock"))?;
-        let config = effective_profile_config(&store.load_effective().map_err(shell)?.effective)?;
+        let config = store.load_effective().map_err(shell)?.effective;
         // `P0-4`: a revocation added after install stops execution: the granting consumers here,
         // the skill by selected and whole-tree hash once its locked tree is read.
         let raws = self.raw_sources(&input.profile, &lock, Some(&metadata))?;
@@ -1791,14 +1782,48 @@ impl ProfileManager {
         Ok(lock)
     }
     fn load(&self, name: &str) -> Result<(ContextLock, Metadata), ProfileError> {
-        let lock = self.load_lock(name)?;
-        let metadata: Metadata = json_ccj::decode(&read_file(
-            &self.home.join("profiles").join(name).join("metadata.json"),
-        )?)?;
+        let (lock, meta, _, _) = self.load_with_ids(name)?;
+        Ok((lock, meta))
+    }
+    fn load_with_ids(&self, name: &str) -> Result<(ContextLock, Metadata, String, String), ProfileError> {
+        ProfileId::parse(name)?;
+        let dir = self.home.join("profiles").join(name);
+        let lock_path = dir.join("lock.json");
+        let meta_path = dir.join("metadata.json");
+        reject_symlinks(&lock_path)?;
+        reject_symlinks(&meta_path)?;
+        let lock_read = read_managed_observation(&lock_path, 64 * 1024 * 1024);
+        let meta_read = read_managed_observation(&meta_path, 64 * 1024 * 1024);
+        let (lock_obs, meta_obs) = (lock_read.kind(), meta_read.kind());
+        let verdict = core::combine_verdict(
+            core::verdict_admit(),
+            core::require_two_observations(lock_obs, meta_obs),
+        );
+        if !core::verdict_permits_effect(verdict) {
+            if matches!(lock_read, ManagedRead::Untrusted) || matches!(meta_read, ManagedRead::Untrusted) {
+                return Err(CoreError::PathEscapeRefused.into());
+            }
+            return match core::verdict_kind(verdict) {
+                core::VerdictKind::Close
+                    if !matches!(lock_obs, ObservationKind::Unavailable)
+                        && !matches!(meta_obs, ObservationKind::Unavailable) =>
+                {
+                    Err(ProfileError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "profile metadata absent")))
+                }
+                core::VerdictKind::Close | core::VerdictKind::Admit => Err(CoreError::EvidenceUnavailable.into()),
+                core::VerdictKind::Refuse => Err(ProfileError::Invalid("profile evidence refused")),
+            };
+        }
+        let (ManagedRead::Present(lock_bytes, lock_id), ManagedRead::Present(meta_bytes, meta_id)) = (lock_read, meta_read) else {
+            return Err(CoreError::EvidenceUnavailable.into());
+        };
+        let lock = ContextLock::parse(&lock_bytes)?;
+        core::lock_schema_readable(lock.schema_version)?;
+        let metadata: Metadata = json_ccj::decode(&meta_bytes)?;
         if metadata.name != name || lock.hash()? != metadata.lock_sha256 {
             return Err(ProfileError::Invalid("profile integrity mismatch"));
         }
-        Ok((lock, metadata))
+        Ok((lock, metadata, lock_id, meta_id))
     }
     /// Read saved install inputs from Rust `metadata.json` or legacy Go `source.json` + `lock.json`.
     pub fn saved_install_inputs(&self, name: &str) -> Result<SavedInstallInputs, ProfileError> {
@@ -1919,7 +1944,7 @@ impl ProfileManager {
     fn render(&self, lock: &ContextLock, packages: &BTreeMap<String, ContextPackage>, mask: u32) -> Result<BTreeMap<String, Vec<u8>>, ProfileError> {
         let (hash, precedence) = (lock.hash()?, lock.precedence.clone().unwrap_or_default());
         let mut rendered = BTreeMap::new();
-        for h in enabled_harnesses(mask) {
+        for h in enabled_harnesses(mask)? {
             for (name, package) in packages {
                 for module in context::applicable_modules(package, "root", h) {
                     context::validate_module_bytes(&module.bytes).map_err(|_| {
@@ -1936,17 +1961,31 @@ impl ProfileManager {
     }
     /// Optional `providers.runtime_provider` `managed_spec` overrides, asked only when the role is
     /// configured; an absent, failing or mismatched provider leaves the built-in table in force.
-    fn managed_specs(&self, mask: u32) -> Option<BTreeMap<String, Value>> {
-        let store = self.store.as_ref()?;
-        store.load_effective().ok()?.effective.raw().pointer("/providers/runtime_provider")?;
+    fn managed_specs(
+        &self,
+        mask: u32,
+        effective: &MachineConfig,
+        loaded: Option<&LoadedConfig>,
+    ) -> Result<Option<BTreeMap<String, Value>>, ProfileError> {
+        let Some(store) = self.store.as_ref() else {
+            return Ok(None);
+        };
+        if effective.raw().pointer("/providers/runtime_provider").is_none() {
+            return Ok(None);
+        }
         let runner = ProviderRunner::new(store.clone());
-        let specs: BTreeMap<_, _> = enabled_harnesses(mask)
+        let specs: BTreeMap<_, _> = enabled_harnesses(mask)?
+            .into_iter()
             .filter_map(|h| {
                 let request = HomePlanRequest { harness: h.canonical().into(), op: "managed_spec".into(), scope: None, form: None, probe_output: None };
-                runner.runtime_home_plan(&request).ok().map(|plan| (h.canonical().to_owned(), plan.result))
+                let plan = match loaded {
+                    Some(cfg) => runner.runtime_home_plan_loaded(&request, cfg),
+                    None => runner.runtime_home_plan(&request),
+                };
+                plan.ok().map(|p| (h.canonical().to_owned(), p.result))
             })
             .collect();
-        (!specs.is_empty()).then_some(specs)
+        Ok((!specs.is_empty()).then_some(specs))
     }
     /// `HW-PARITY-005`: stdio `requires.mcp` servers planned against the live homes and ownership
     /// records and staged for the same journaled publication, so S4, the allowlist and foreign
@@ -1956,7 +1995,7 @@ impl ProfileManager {
         if servers.is_empty() {
             return Ok((Vec::new(), Vec::new()));
         }
-        let (harnesses, policy) = (enabled_harnesses(mask).collect::<Vec<_>>(), mcp_policy(config)?);
+        let (harnesses, policy) = (enabled_harnesses(mask)?, mcp_policy(config)?);
         let env_root = self.home.join("environments").join(name);
         let batch = McpBatch { manager_home: &self.home, env_root: &env_root, profile: name, harnesses: &harnesses, servers, policy: &policy, dry_run: false };
         let (report, staged) = mcp_native::stage_install_mcp_batch(&batch, &stage.join("environment"), &stage.join("mcp"))?;
@@ -1978,6 +2017,26 @@ impl ProfileManager {
         dry_run: bool,
     ) -> Result<McpBatchReport, ProfileError> {
         let config = effective_profile_config(config)?;
+        self.profile_mcp_inner(name, action, harnesses, &config, dry_run)
+    }
+    pub fn profile_mcp_effective(
+        &self,
+        name: &str,
+        action: McpAction,
+        harnesses: Option<&[Harness]>,
+        loaded: &LoadedConfig,
+        dry_run: bool,
+    ) -> Result<McpBatchReport, ProfileError> {
+        self.profile_mcp_inner(name, action, harnesses, &loaded.effective, dry_run)
+    }
+    fn profile_mcp_inner(
+        &self,
+        name: &str,
+        action: McpAction,
+        harnesses: Option<&[Harness]>,
+        config: &MachineConfig,
+        dry_run: bool,
+    ) -> Result<McpBatchReport, ProfileError> {
         let _guard = if action == McpAction::Status || dry_run { None } else { Some(self.guard()?) };
         if _guard.is_some() {
             self.recover()?;
@@ -1985,23 +2044,24 @@ impl ProfileManager {
         let (lock, metadata) = self.load(name)?;
         let selected = match harnesses {
             Some(list) => {
-                list.iter().try_for_each(|h| core::harness_effect_allowed(metadata.enabled_mask, *h))?;
+                let parsed = core::parse_harness_mask(metadata.enabled_mask)?;
+                list.iter().try_for_each(|h| core::harness_effect_allowed(parsed, *h))?;
                 list.to_vec()
             }
-            None => enabled_harnesses(metadata.enabled_mask).collect(),
+            None => enabled_harnesses(metadata.enabled_mask)?,
         };
         let raws = self.raw_sources(name, &lock, Some(&metadata))?;
         let (mut servers, mut unqualified) = (Vec::new(), Vec::new());
         for member in lock.members.iter().filter(|m| m.kind == "mcp") {
             let key = metadata.stores.get(&format!("mcp:{}", member.name)).ok_or(ProfileError::Invalid("mcp store missing"))?;
             let files = self.read_store(key)?;
-            check_member_revoked(&config, member, Some(&metadata), &raws, &[])?;
+            check_member_revoked(config, member, Some(&metadata), &raws, &[])?;
             let manifest = json_ccj::parse(files.get("agent-mcp.json").ok_or(ProfileError::Invalid("agent-mcp.json missing"))?)?;
             let server = mcp_native::server_from_manifest(&manifest, &member.source, &format!("sha256:{key}"))?;
             // As at install, only stdio servers reach the native writers (`P1-1`).
             if server.transport == "stdio" { servers.push(server) } else { unqualified.push(server) }
         }
-        let policy = mcp_policy(&config)?;
+        let policy = mcp_policy(config)?;
         let env_root = self.home.join("environments").join(name);
         let batch = McpBatch { manager_home: &self.home, env_root: &env_root, profile: name, harnesses: &selected, servers: &servers, policy: &policy, dry_run };
         let mut report = match action {
@@ -2057,20 +2117,121 @@ impl ProfileManager {
     }
     pub fn validate_installed_policy_cached(&self, profile: &str, config: &MachineConfig, cache: &mut PolicyVerifyCache) -> Result<(), ProfileError> {
         let config = effective_profile_config(config)?;
-        let lock = self.load_lock(profile)?;
-        let meta_path = self.home.join("profiles").join(profile).join("metadata.json");
-        reject_symlinks(&meta_path)?;
-        let metadata = if meta_path.try_exists()? { Some(self.load(profile)?.1) } else { None };
-        let raws = self.raw_sources(profile, &lock, metadata.as_ref())?;
+        self.validate_installed_policy_inner(profile, &config, cache)
+    }
+    pub fn validate_installed_policy_effective_cached(
+        &self,
+        profile: &str,
+        loaded: &LoadedConfig,
+        cache: &mut PolicyVerifyCache,
+    ) -> Result<(), ProfileError> {
+        self.validate_installed_policy_inner(profile, &loaded.effective, cache)
+    }
+    fn load_installed(&self, name: &str) -> Result<(ContextLock, Option<Metadata>), ProfileError> {
+        ProfileId::parse(name)?;
+        let meta = self.home.join("profiles").join(name).join("metadata.json");
+        reject_symlinks(&meta)?;
+        if meta.try_exists()? { let (l, m) = self.load(name)?; Ok((l, Some(m))) } else { Ok((self.load_lock(name)?, None)) }
+    }
+    fn observed_identity(path: &Path) -> Result<Option<String>, ProfileError> {
+        reject_symlinks(path)?;
+        match read_managed_observation(path, 64 * 1024 * 1024) {
+            ManagedRead::Present(_, id) => Ok(Some(id)),
+            ManagedRead::Absent => Ok(None),
+            ManagedRead::Untrusted => Err(CoreError::PathEscapeRefused.into()),
+            ManagedRead::Unavailable => Err(CoreError::EvidenceUnavailable.into()),
+        }
+    }
+    fn resolve_generation(&self, name: &str, harness: Harness) -> Result<String, ProfileError> {
+        let pub_json = self.home.join(".publication.json");
+        reject_symlinks(&pub_json)?;
+        if pub_json.try_exists()? { return Err(CoreError::EvidenceUnavailable.into()); }
+        let dir = self.home.join("profiles").join(name);
+        reject_symlinks(&dir)?;
+        let has_profile = dir.try_exists()?;
+        let (lock_id, meta_id) = if has_profile {
+            let l = Self::observed_identity(&dir.join("lock.json"))?.ok_or(CoreError::EvidenceUnavailable)?;
+            let m = Self::observed_identity(&dir.join("metadata.json"))?;
+            (Some(l), m)
+        } else {
+            (None, None)
+        };
+        let marker_path = self.home.join("environments").join(name).join(harness.canonical()).join(".agent-environment.json");
+        let marker_id = Self::observed_identity(&marker_path)?;
+        Ok(format!("{has_profile}:{lock_id:?}:{meta_id:?}:{marker_id:?}"))
+    }
+    /// Verify managed home drift and policy admission (installed OR marker-only) under one
+    /// read-side publication guard binding the exact parsed lock, metadata, and marker bytes.
+    pub fn verify_resolve_home(&self, profile: &str, harness: Harness, fallback_mask: u32, loaded: &LoadedConfig, cache: &mut PolicyVerifyCache) -> Result<(), ProfileError> {
+        ProfileId::parse(profile)?;
+        let pub_json = self.home.join(".publication.json");
+        reject_symlinks(&pub_json)?;
+        if pub_json.try_exists()? { return Err(CoreError::EvidenceUnavailable.into()); }
+        let dir = self.home.join("profiles").join(profile);
+        reject_symlinks(&dir)?;
+        let has_profile = dir.try_exists()?;
+        let (installed, lock_id, meta_id) = if has_profile {
+            let meta_path = dir.join("metadata.json");
+            reject_symlinks(&meta_path)?;
+            if meta_path.try_exists()? {
+                let (lock, metadata, l_id, m_id) = self.load_with_ids(profile)?;
+                (Some((lock, Some(metadata))), Some(l_id), Some(m_id))
+            } else {
+                let lock_path = dir.join("lock.json");
+                reject_symlinks(&lock_path)?;
+                let (lock_bytes, l_id) = match read_managed_observation(&lock_path, 64 * 1024 * 1024) {
+                    ManagedRead::Present(b, id) => (b, id),
+                    ManagedRead::Untrusted => return Err(CoreError::PathEscapeRefused.into()),
+                    ManagedRead::Absent | ManagedRead::Unavailable => return Err(CoreError::EvidenceUnavailable.into()),
+                };
+                let lock = ContextLock::parse(&lock_bytes)?;
+                core::lock_schema_readable(lock.schema_version)?;
+                (Some((lock, None)), Some(l_id), None)
+            }
+        } else {
+            let root = self.home.join("environments").join(profile);
+            reject_symlinks(&root)?;
+            if !root.try_exists()? { return Err(refusal(CoreError::EvidenceUnavailable, format!("profile '{profile}' not found"))); }
+            (None, None, None)
+        };
+        let marker_path = self.home.join("environments").join(profile).join(harness.canonical()).join(".agent-environment.json");
+        reject_symlinks(&marker_path)?;
+        let (marker_bytes, marker_id) = match read_managed_observation(&marker_path, 64 * 1024 * 1024) {
+            ManagedRead::Present(b, id) => (b, Some(id)),
+            ManagedRead::Untrusted => return Err(CoreError::PathEscapeRefused.into()),
+            ManagedRead::Absent | ManagedRead::Unavailable => return Err(CoreError::EvidenceUnavailable.into()),
+        };
+        let inspected_gen = format!("{has_profile}:{lock_id:?}:{meta_id:?}:{marker_id:?}");
+        let pinned_marker = Some((harness, marker_bytes.as_slice()));
+        if let Some((lock, metadata)) = installed {
+            let status = self.profile_status_from_loaded(profile, &lock, metadata.as_ref(), fallback_mask, pinned_marker)?;
+            if !status.homes.homes.iter().any(|h| h.harness == harness.canonical() && h.drift.is_empty()) { return Err(CoreError::EvidenceUnavailable.into()); }
+            self.validate_installed_policy_loaded(profile, &lock, metadata.as_ref(), &loaded.effective, cache)?;
+        } else {
+            let root = self.home.join("environments").join(profile);
+            let homes = homes::inspect_managed_homes_with_marker(&root, fallback_mask, pinned_marker)?;
+            if !homes.homes.iter().any(|h| h.harness == harness.canonical() && h.drift.is_empty()) { return Err(CoreError::EvidenceUnavailable.into()); }
+            let machine_level = loaded.effective.raw().pointer("/startup_verification/level").and_then(Value::as_u64).and_then(|n| u8::try_from(n).ok()).unwrap_or(0);
+            if machine_level > 0 { core::policy::evaluate_startup_verification(loaded.posture(), false, ObservationKind::Absent)?; }
+        }
+        if self.resolve_generation(profile, harness)? != inspected_gen { return Err(CoreError::EvidenceUnavailable.into()); }
+        Ok(())
+    }
+    fn validate_installed_policy_inner(&self, profile: &str, config: &MachineConfig, cache: &mut PolicyVerifyCache) -> Result<(), ProfileError> {
+        let (lock, metadata) = self.load_installed(profile)?;
+        self.validate_installed_policy_loaded(profile, &lock, metadata.as_ref(), config, cache)
+    }
+    fn validate_installed_policy_loaded(&self, profile: &str, lock: &ContextLock, metadata: Option<&Metadata>, config: &MachineConfig, cache: &mut PolicyVerifyCache) -> Result<(), ProfileError> {
+        let raws = self.raw_sources(profile, lock, metadata)?;
         let cached_repo = |member: &LockMember| -> Option<(SourceId, PathBuf, bool)> {
             let src = SourceId::parse(&member.source).ok()?;
-            let root_raw = metadata.as_ref().filter(|m| m.source_id == member.source).map(|m| m.source.as_str());
+            let root_raw = metadata.filter(|m| m.source_id == member.source).map(|m| m.source.as_str());
             let raw = root_raw.unwrap_or(member.source.as_str());
             let local = gitops::is_local_source(raw);
             let repo = if local { gitops::local_cache_dir(&self.home, raw).ok()? } else { gitops::repo_cache_dir(&self.home, &src) };
             repo.is_dir().then_some((src, repo, local))
         };
-        let need_skill_trees = has_non_source_revocations(&config);
+        let need_skill_trees = has_non_source_revocations(config);
         for member in &lock.members {
             let mut extra = Vec::new();
             if need_skill_trees && member.kind == "skill" && !member.commit.is_empty()
@@ -2083,44 +2244,82 @@ impl ProfileManager {
                 });
                 if let Some(whole) = whole { extra.push(whole.clone()); }
             }
-            check_member_revoked(&config, member, metadata.as_ref(), &raws, &extra)?;
+            check_member_revoked(config, member, metadata, &raws, &extra)?;
         }
-        let hardened = matches!(config_posture(&config)?, Posture::Hardened);
+        let hardened = matches!(config_posture(config)?, Posture::Hardened);
+        let mut all_members_verified = !lock.members.is_empty();
+        let mut evidence_unavailable = false;
         for member in &lock.members {
             let what = format!("installed {} package '{}'", member.kind, member.name);
             if !member.commit.is_empty() {
                 let detail = format!("{what} is no longer admitted by the effective source policy");
                 let src = SourceId::parse(&member.source)?;
-                let (posture, allowed, required, signers) = trust(&config, &src).map_err(|e| member_refusal(e, &detail))?;
-                if (matches!(posture, Posture::Hardened) || required || !signers.is_empty())
-                    && let Some((_, repo, local)) = cached_repo(member)
-                {
-                    let root_ref = metadata.as_ref().filter(|m| m.source_id == member.source).map(|m| m.ref_spec.as_str());
-                    let mut blobs: Vec<Vec<u8>> = signers.iter().map(|k| k.blob().to_vec()).collect();
-                    blobs.sort();
-                    let key = (fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone()), member.commit.clone(), root_ref.map(str::to_owned), u8::from(matches!(posture, Posture::Hardened)), allowed, required || local, blobs);
-                    let ok = *cache.verified_commits.entry(key).or_insert_with(|| {
-                        [Some(member.commit.as_str()), root_ref].into_iter().flatten().any(|r| {
-                            gitops::resolve_commit(&repo, r).is_ok_and(|res| {
-                                res.commit == member.commit && gitops::verify_git_object_trust(&repo, &res, posture, allowed, required || local, &signers).is_ok()
+                let (posture, allowed, required, signers) = trust(config, &src).map_err(|e| member_refusal(e, &detail))?;
+                if matches!(posture, Posture::Hardened) || required || !signers.is_empty() {
+                    if let Some((_, repo, local)) = cached_repo(member) {
+                        let root_ref = metadata.filter(|m| m.source_id == member.source).map(|m| m.ref_spec.as_str());
+                        let mut blobs: Vec<Vec<u8>> = signers.iter().map(|k| k.blob().to_vec()).collect();
+                        blobs.sort();
+                        let key = (fs::canonicalize(&repo).unwrap_or_else(|_| repo.clone()), member.commit.clone(), root_ref.map(str::to_owned), u8::from(matches!(posture, Posture::Hardened)), allowed, required || local, blobs);
+                        let ok = *cache.verified_commits.entry(key).or_insert_with(|| {
+                            [Some(member.commit.as_str()), root_ref].into_iter().flatten().any(|r| {
+                                gitops::resolve_commit(&repo, r).is_ok_and(|res| {
+                                    res.commit == member.commit && gitops::verify_git_object_trust(&repo, &res, posture, allowed, required || local, &signers).is_ok()
+                                })
                             })
-                        })
-                    });
-                    if !ok { return Err(refusal(CoreError::SignerNotAuthorized, detail)); }
+                        });
+                        if !ok { return Err(refusal(CoreError::SignerNotAuthorized, detail)); }
+                    } else {
+                        evidence_unavailable = true;
+                        all_members_verified = false;
+                    }
+                } else {
+                    all_members_verified = false;
                 }
                 continue;
             }
+            all_members_verified = false;
             if hardened {
                 let detail = format!("{what} is an unsigned path package; the hardened posture admits signed sources only");
                 return Err(refusal(CoreError::HardenedFloorViolation, detail));
             }
             // A Go-era lock without metadata records no identity; the reserved local id stands in.
             let legacy = format!("local.invalid/legacy/{}", member.name);
-            let id = SourceId::parse(metadata.as_ref().map_or(legacy.as_str(), |m| m.source_id.as_str()))?;
+            let id = SourceId::parse(metadata.map_or(legacy.as_str(), |m| m.source_id.as_str()))?;
             let detail = format!("{what} is an unsigned path package the effective source policy no longer admits");
-            if !path_admitted(&config, &id).map_err(|e| member_refusal(e, &detail))? {
+            if !path_admitted(config, &id).map_err(|e| member_refusal(e, &detail))? {
                 return Err(refusal(CoreError::SignerNotAuthorized, detail));
             }
+        }
+        let machine_level = config
+            .raw()
+            .pointer("/startup_verification/level")
+            .and_then(Value::as_u64)
+            .and_then(|n| u8::try_from(n).ok())
+            .unwrap_or(0);
+        let profile_level = lock.startup_verification_level;
+        if machine_level > 0 && profile_level.is_some_and(|pl| pl < machine_level) {
+            return Err(refusal(
+                CoreError::HardenedFloorViolation,
+                format!(
+                    "installed profile '{profile}' startup_verification level cannot weaken machine floor {machine_level}"
+                ),
+            ));
+        }
+        let startup_level = machine_level.max(profile_level.unwrap_or(0));
+        if startup_level > 0 {
+            let obs = if evidence_unavailable {
+                ObservationKind::Unavailable
+            } else if metadata.is_some() {
+                ObservationKind::Present
+            } else {
+                ObservationKind::Absent
+            };
+            core::policy::evaluate_startup_verification(
+                config_posture(config)?,
+                all_members_verified,
+                obs,
+            )?;
         }
         Ok(())
     }
@@ -2236,7 +2435,10 @@ impl ProfileManager {
     /// The document of the first enabled harness (`claude_code` when none is enabled).
     pub fn compose_profile(&self, name: &str) -> Result<Vec<u8>, ProfileError> {
         let (_, metadata) = self.load(name)?;
-        let harness = enabled_harnesses(metadata.enabled_mask).next().unwrap_or(Harness::ClaudeCode);
+        let harness = enabled_harnesses(metadata.enabled_mask)?
+            .into_iter()
+            .next()
+            .unwrap_or(Harness::ClaudeCode);
         self.compose_profile_for(name, harness)
     }
     /// Offline per-harness render from the verified store; empty when the root has no context.
@@ -2245,111 +2447,68 @@ impl ProfileManager {
         let packages = self.packages(&lock, &metadata)?;
         Ok(self.render(&lock, &packages, core::harness_bit(harness))?.remove(harness.canonical()).unwrap_or_default())
     }
-    pub fn profile_status(&self, name: &str) -> Result<ProfileStatus, ProfileError> {
-        let (lock, metadata) = self.load(name)?;
-        let expected_contexts = self.render(&lock, &self.packages(&lock, &metadata)?, metadata.enabled_mask)?;
-        let expected_skills: BTreeMap<_, _> = self
-            .skills(&lock, &metadata)?
-            .into_iter()
-            .flat_map(|(name, files)| {
-                files
-                    .into_iter()
-                    .map(move |(path, bytes)| (format!("{name}/{path}"), bytes))
-            })
-            .collect();
+    fn profile_status_from_loaded(
+        &self,
+        name: &str,
+        lock: &ContextLock,
+        metadata: Option<&Metadata>,
+        fallback_mask: u32,
+        pinned_marker: Option<(Harness, &[u8])>,
+    ) -> Result<ProfileStatus, ProfileError> {
+        let mask = metadata.map_or(fallback_mask, |m| m.enabled_mask);
+        let full = match metadata {
+            Some(m) => {
+                let expected_contexts = self.render(lock, &self.packages(lock, m)?, m.enabled_mask)?;
+                let expected_skills: BTreeMap<_, _> = self.skills(lock, m)?.into_iter()
+                    .flat_map(|(n, files)| files.into_iter().map(move |(p, b)| (format!("{n}/{p}"), b)))
+                    .collect();
+                Some((expected_contexts, expected_skills, core::parse_harness_mask(m.enabled_mask)?))
+            }
+            None => None,
+        };
         let env_root = self.home.join("environments").join(name);
-        let mut homes = homes::inspect_managed_homes(&env_root, metadata.enabled_mask)?;
+        let mut homes = homes::inspect_managed_homes_with_marker(&env_root, mask, pinned_marker)?;
         let lock_digest = sha256_hex(&lock.canonical()?);
         for inspection in &mut homes.homes {
             let h = core::Harness::parse(&inspection.harness)?;
-            core::harness_effect_allowed(metadata.enabled_mask, h)?;
             let home = env_root.join(&inspection.harness);
             let (context_path, skills_path) = homes::layout(h);
-            let context_matches = match (read_file(&home.join(context_path)), expected_contexts.get(&inspection.harness)) {
-                (Ok(bytes), Some(expected)) => &bytes == expected,
-                (Err(ProfileError::Io(e)), None) => e.kind() == std::io::ErrorKind::NotFound,
-                _ => false,
-            };
-            if !context_matches {
-                inspection
-                    .drift
-                    .push("root-context: differs from installed lock and store".into());
+            if let Some((expected_contexts, expected_skills, parsed_mask)) = &full {
+                core::harness_effect_allowed(*parsed_mask, h)?;
+                let context_matches = match (read_file(&home.join(context_path)), expected_contexts.get(&inspection.harness)) {
+                    (Ok(bytes), Some(expected)) => &bytes == expected,
+                    (Err(ProfileError::Io(e)), None) => e.kind() == std::io::ErrorKind::NotFound,
+                    _ => false,
+                };
+                if !context_matches { inspection.drift.push("root-context: differs from installed lock and store".into()); }
+                let skills_match = match homes::read_surface_tree(&home.join(skills_path)) {
+                    Ok(files) => &files == expected_skills,
+                    Err(ProfileError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound && expected_skills.is_empty() => true,
+                    Err(_) => false,
+                };
+                if !skills_match { inspection.drift.push("skills: differ from installed lock and store".into()); }
             }
-            let skills_match = match homes::read_surface_tree(&home.join(skills_path)) {
-                Ok(files) => files == expected_skills,
-                Err(ProfileError::Io(e))
-                    if e.kind() == std::io::ErrorKind::NotFound && expected_skills.is_empty() =>
-                {
-                    true
-                }
-                Err(_) => false,
+            homes::locked_mode_drift(lock, &home.join(skills_path), &mut inspection.drift);
+            let marker_parsed = match pinned_marker {
+                Some((ph, bytes)) if ph == h => context::EnvMarker::parse(bytes).map_err(Into::into),
+                _ => read_file(&home.join(".agent-environment.json")).and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into)),
             };
-            if !skills_match {
-                inspection
-                    .drift
-                    .push("skills: differ from installed lock and store".into());
-            }
-            homes::locked_mode_drift(&lock, &home.join(skills_path), &mut inspection.drift);
-            let marker = read_file(&home.join(".agent-environment.json"))
-                .and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into));
-            if marker.is_ok_and(|marker| {
-                marker
-                    .raw()
-                    .get("profile")
-                    .and_then(|v| v.get("lock_sha256"))
-                    .and_then(Value::as_str)
-                    != Some(lock_digest.as_str())
-            }) {
-                inspection
-                    .drift
-                    .push("marker: installed lock digest mismatch".into());
+            let marker_ok = marker_parsed.is_ok_and(|marker| {
+                marker.raw().get("profile").and_then(|v| v.get("lock_sha256")).and_then(Value::as_str) == Some(lock_digest.as_str())
+            });
+            if !marker_ok {
+                inspection.drift.push("marker: installed lock digest mismatch".into());
             }
         }
-        Ok(ProfileStatus {
-            name: name.into(),
-            lock_sha256: lock.hash()?,
-            homes,
-        })
+        Ok(ProfileStatus { name: name.into(), lock_sha256: lock.hash()?, homes })
     }
-    pub fn profile_status_with_mask(
-        &self,
-        name: &str,
-        fallback_mask: u32,
-    ) -> Result<ProfileStatus, ProfileError> {
-        ProfileId::parse(name)?;
-        let meta = self.home.join("profiles").join(name).join("metadata.json");
-        reject_symlinks(&meta)?;
-        if meta.try_exists()? {
-            return self.profile_status(name);
-        }
-        let lock = self.load_lock(name)?;
-        let env_root = self.home.join("environments").join(name);
-        let mut homes = homes::inspect_managed_homes(&env_root, fallback_mask)?;
-        let lock_digest = sha256_hex(&lock.canonical()?);
-        for inspection in &mut homes.homes {
-            let home = env_root.join(&inspection.harness);
-            let (_, skills_path) = homes::layout(core::Harness::parse(&inspection.harness)?);
-            homes::locked_mode_drift(&lock, &home.join(skills_path), &mut inspection.drift);
-            let marker = read_file(&home.join(".agent-environment.json"))
-                .and_then(|b| context::EnvMarker::parse(&b).map_err(Into::into));
-            if marker.is_ok_and(|marker| {
-                marker
-                    .raw()
-                    .get("profile")
-                    .and_then(|v| v.get("lock_sha256"))
-                    .and_then(Value::as_str)
-                    != Some(lock_digest.as_str())
-            }) {
-                inspection
-                    .drift
-                    .push("marker: installed lock digest mismatch".into());
-            }
-        }
-        Ok(ProfileStatus {
-            name: name.into(),
-            lock_sha256: lock.hash()?,
-            homes,
-        })
+    pub fn profile_status(&self, name: &str) -> Result<ProfileStatus, ProfileError> {
+        let (lock, metadata) = self.load(name)?;
+        self.profile_status_from_loaded(name, &lock, Some(&metadata), metadata.enabled_mask, None)
+    }
+    pub fn profile_status_with_mask(&self, name: &str, fallback_mask: u32) -> Result<ProfileStatus, ProfileError> {
+        let (lock, metadata) = self.load_installed(name)?;
+        self.profile_status_from_loaded(name, &lock, metadata.as_ref(), fallback_mask, None)
     }
     pub fn profile_graph(&self, name: &str) -> Result<Vec<u8>, ProfileError> {
         let (_, metadata) = self.load(name)?;
@@ -2443,7 +2602,11 @@ impl ProfileManager {
             }
         }
         let mut environments = Vec::new();
-        environments.extend(enabled_harnesses(enabled_mask).map(|h| h.canonical()));
+        environments.extend(
+            enabled_harnesses(enabled_mask)?
+                .into_iter()
+                .map(|h| h.canonical()),
+        );
         if environments.is_empty() {
             environments.push("none");
         }
@@ -2458,8 +2621,12 @@ impl ProfileManager {
         }))?)
     }
 }
-fn enabled_harnesses(mask: u32) -> impl Iterator<Item = Harness> {
-    homes::CATALOG.into_iter().filter(move |h| core::harness_effect_allowed(mask, *h).is_ok())
+fn enabled_harnesses(mask: u32) -> Result<Vec<Harness>, ProfileError> {
+    let parsed = core::parse_harness_mask(mask)?;
+    Ok(homes::CATALOG
+        .into_iter()
+        .filter(|h| core::harness_effect_allowed(parsed, *h).is_ok())
+        .collect())
 }
 fn mcp_policy(config: &MachineConfig) -> Result<McpPolicy, ProfileError> {
     let hardened = matches!(config_posture(config)?, Posture::Hardened);
@@ -2478,7 +2645,7 @@ fn admit_system_modules(
     let policy = TransitiveSystemPolicy::from_config(config.raw()).map_err(|_| invalid())?;
     let (precedence, waivers) = (lock.precedence.clone().unwrap_or_default(), context::system_module_waivers(config.raw()));
     let mut dropped = BTreeSet::new();
-    for h in enabled_harnesses(mask) {
+    for h in enabled_harnesses(mask)? {
         let check = |policy| context::check_system_modules_with_waivers(lock, &precedence, h, packages, policy, &waivers);
         match check(policy) {
             Ok(list) => dropped.extend(list.into_iter().map(|(m, p)| format!("context_system_module_dropped: {m} {p}"))),
@@ -2524,6 +2691,9 @@ struct PublicationTarget {
     /// A recorded credential passthrough path: its symlink is hashed and moved as itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     link: bool,
+    /// Content digest of the staged artifact for this target, used to prove recovery owns a write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    staged_hash: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2534,6 +2704,12 @@ struct Journal {
     preimages: BTreeMap<String, Option<String>>,
     #[serde(default)]
     targets: BTreeMap<String, PublicationTarget>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    track_touched: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    touched: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    atomic_noreplace: bool,
 }
 impl ProfileManager {
     /// Live managed surfaces and passthrough links (removed unless republished) plus, with a
@@ -2547,7 +2723,15 @@ impl ProfileManager {
         ProfileId::parse(name)?;
         let mut targets = BTreeMap::new();
         let mut add = |path: String, source: Option<String>, link: bool| {
-            targets.insert(sha256_hex(path.as_bytes()), PublicationTarget { path, source, link });
+            targets.insert(
+                sha256_hex(path.as_bytes()),
+                PublicationTarget {
+                    path,
+                    source,
+                    link,
+                    staged_hash: None,
+                },
+            );
         };
         for file in ["lock.json", "metadata.json"] {
             add(format!("profiles/{name}/{file}"), stage.map(|_| format!("profile/{file}")), false);
@@ -2568,8 +2752,9 @@ impl ProfileManager {
         } else {
             BTreeSet::new()
         };
+        let parsed_mask = core::parse_harness_mask(mask)?;
         for h in homes::CATALOG {
-            match core::harness_effect_allowed(mask, h) {
+            match core::harness_effect_allowed(parsed_mask, h) {
                 Ok(()) => {}
                 Err(CoreError::HarnessDisabled) => continue,
                 Err(e) => return Err(e.into()),
@@ -2604,22 +2789,30 @@ impl ProfileManager {
         Ok(targets)
     }
     fn preimage(path: &Path, link: bool) -> Result<Option<String>, ProfileError> {
-        if link && fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            use std::os::unix::ffi::OsStrExt;
+        if link {
             let parent = path.parent().ok_or(ProfileError::Invalid("link parent"))?;
-            directory(parent, false)?;
-            return Ok(Some(format!("link:{}", sha256_hex(fs::read_link(path)?.as_os_str().as_bytes()))));
+            reject_symlinks(parent)?;
+            if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+                use std::os::unix::ffi::OsStrExt;
+                directory(parent, false)?;
+                return Ok(Some(format!("link:{}", sha256_hex(fs::read_link(path)?.as_os_str().as_bytes()))));
+            }
         }
         reject_symlinks(path)?;
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let files = if path.is_dir() {
-            homes::read_surface_tree(path)?
-        } else {
-            BTreeMap::from([("file".into(), read_file(path)?)])
+        let meta = match fs::symlink_metadata(path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
         };
-        Ok(Some(tree_hash(&files, 2)?))
+        if meta.file_type().is_dir() {
+            let tree = homes::read_surface_tree_with_dirs(path)?;
+            let dir_digest = sha256_hex(tree.dirs.into_iter().collect::<Vec<_>>().join("\0").as_bytes());
+            Ok(Some(format!("dir:{}:{dir_digest}", tree_hash(&tree.files, 2)?)))
+        } else if meta.file_type().is_file() {
+            Ok(Some(format!("file:{}", sha256_hex(&read_file(path)?))))
+        } else {
+            Err(CoreError::PathEscapeRefused.into())
+        }
     }
     fn preimages(
         &self,
@@ -2634,7 +2827,7 @@ impl ProfileManager {
         &self,
         name: &str,
         mask: u32,
-        targets: BTreeMap<String, PublicationTarget>,
+        mut targets: BTreeMap<String, PublicationTarget>,
         preimages: BTreeMap<String, Option<String>>,
     ) -> Result<(), ProfileError> {
         let stage = self.home.join(".publication");
@@ -2651,34 +2844,75 @@ impl ProfileManager {
             sync_dir(path)
         }
         sync_tree(&stage)?;
+        for target in targets.values_mut() {
+            if let Some(source) = &target.source {
+                target.staged_hash = Self::preimage(&stage.join(source), target.link)?;
+            }
+        }
+        let parsed_mask = core::parse_harness_mask(mask)?;
         let staged = core::begin_staged_publication(true, preimages == self.preimages(&targets)?)?;
         let mut journal = Journal {
             name: name.into(),
-            enabled_mask: mask,
+            enabled_mask: core::harness_mask_bits(parsed_mask),
             committed: false,
             preimages,
             targets,
+            track_touched: true,
+            touched: BTreeSet::new(),
+            atomic_noreplace: true,
         };
         atomic_write(
             &self.home.join(".publication.json"),
             &json_ccj::canonical(&journal)?,
         )?;
         let result = (|| {
+            let mut all_targets_match = true;
             for (key, target) in &journal.targets {
                 let path = self.home.join(&target.path);
-                core::commit_staged_publication(
-                    staged,
-                    journal.preimages.get(key) == Some(&Self::preimage(&path, target.link)?),
-                )?;
-                if present(&path, target.link)? {
-                    rename_entry(&path, &stage.join("backup").join(key), target.link)?;
-                }
-                if let Some(source) = &target.source {
-                    rename_entry(&stage.join(source), &path, target.link)?;
+                if journal.preimages.get(key) != Some(&Self::preimage(&path, target.link)?) {
+                    all_targets_match = false;
+                    break;
                 }
             }
-            core::commit_staged_publication(staged, true)?;
-            journal.committed = true;
+            let phase = core::commit_staged_publication(staged, all_targets_match)?;
+            if phase != PublicationPhase::Committed {
+                return Err(CoreError::PublicationNotAdmitted.into());
+            }
+            let keys: Vec<String> = journal.targets.keys().cloned().collect();
+            for key in keys {
+                let (path_rel, source, link) = {
+                    let target = journal
+                        .targets
+                        .get(&key)
+                        .ok_or(ProfileError::Invalid("journal target"))?;
+                    (target.path.clone(), target.source.clone(), target.link)
+                };
+                let path = self.home.join(&path_rel);
+                let live_preimage = Self::preimage(&path, link)?;
+                core::commit_publication(
+                    PublicationPhase::Staged,
+                    journal.preimages.get(&key) == Some(&live_preimage),
+                )?;
+                if live_preimage.is_none() && source.is_none() {
+                    continue;
+                }
+                journal.touched.insert(key.clone());
+                atomic_write(
+                    &self.home.join(".publication.json"),
+                    &json_ccj::canonical(&journal)?,
+                )?;
+                if live_preimage.is_some() {
+                    let backup = stage.join("backup").join(&key);
+                    rename_entry(&path, &backup, link)?;
+                    if journal.preimages.get(&key) != Some(&Self::preimage(&backup, link)?) {
+                        return Err(CoreError::PublicationPreimageMismatch.into());
+                    }
+                }
+                if let Some(source) = source {
+                    rename_entry_noreplace(&stage.join(source), &path, link)?;
+                }
+            }
+            journal.committed = phase == PublicationPhase::Committed;
             atomic_write(
                 &self.home.join(".publication.json"),
                 &json_ccj::canonical(&journal)?,
@@ -2703,79 +2937,160 @@ impl ProfileManager {
             let mut journal: Journal = json_ccj::decode(&read_file(&path)?)?;
             ProfileId::parse(&journal.name)?;
             // Old journals recover only their recorded keys, never a new mask.
-            if journal.targets.is_empty() {
+            let synthesized_legacy = journal.targets.is_empty();
+            let targets = if synthesized_legacy {
+                let mut synth = BTreeMap::new();
                 for key in journal.preimages.keys() {
                     ProfileId::parse(key)?;
-                    let target = if key == "profile" {
-                        format!("profiles/{}", journal.name)
-                    } else {
-                        format!("environments/{}/{key}", journal.name)
-                    };
-                    journal.targets.insert(
-                        key.clone(),
-                        PublicationTarget {
-                            path: target,
-                            source: None,
-                            link: false,
-                        },
-                    );
+                    let target = if key == "profile" { format!("profiles/{}", journal.name) } else { format!("environments/{}/{key}", journal.name) };
+                    synth.insert(key.clone(), PublicationTarget { path: target, source: None, link: false, staged_hash: None });
                 }
-            }
+                synth
+            } else { journal.targets.clone() };
             let mut seen = BTreeSet::new();
-            for (key, target) in &journal.targets {
+            for (key, target) in &targets {
                 ProfileId::parse(key)?;
                 RepoRelPath::parse(&target.path)?;
-                let profile = format!("profiles/{}", journal.name);
-                let environment = format!("environments/{}/", journal.name);
-                if !(target.path == profile
-                    || target.path.starts_with(&format!("{profile}/"))
-                    || target.path.starts_with(&environment)
-                    || target.path.starts_with("mcp-native-v1/ownership/"))
+                let (profile, environment) = (format!("profiles/{}", journal.name), format!("environments/{}/", journal.name));
+                if !(target.path == profile || target.path.starts_with(&format!("{profile}/")) || target.path.starts_with(&environment) || target.path.starts_with("mcp-native-v1/ownership/"))
                     || !seen.insert(&target.path)
-                {
-                    return Err(ProfileError::Invalid("journal target path"));
-                }
-                if !journal.preimages.contains_key(key) {
-                    return Err(ProfileError::Invalid("journal preimage"));
-                }
+                { return Err(ProfileError::Invalid("journal target path")); }
+                if !journal.preimages.contains_key(key) { return Err(ProfileError::Invalid("journal preimage")); }
             }
-            let phase = core::recover_publication(if journal.committed {
-                PublicationPhase::Committed
-            } else {
-                PublicationPhase::Staged
-            });
+            let phase = core::recover_publication(if journal.committed { PublicationPhase::Committed } else { PublicationPhase::Staged });
             if matches!(phase, PublicationPhase::Recovered) {
                 private_dir(&stage.join("graveyard"))?;
-                for (key, target) in &journal.targets {
-                    let (backup, link) = (stage.join("backup").join(key), target.link);
-                    let target = self.home.join(&target.path);
-                    if !link {
-                        reject_symlinks(&backup)?;
-                        reject_symlinks(&target)?;
+                let trash = stage.join("trash");
+                remove_entry(&trash)?; private_dir(&trash)?;
+                let dir_layout_ok = |tree: &homes::SurfaceTree, era1_skills: Option<&str>| -> bool {
+                    let mut non_empty = BTreeSet::new();
+                    for f in tree.files.keys() {
+                        let mut cur = f.as_str();
+                        while let Some((p, _)) = cur.rsplit_once('/') { if !non_empty.insert(p) { break; } cur = p; }
                     }
-                    if present(&backup, link)? {
-                        if present(&target, link)? {
-                            rename_entry(&target, &stage.join("graveyard").join(key), link)?;
+                    !tree.files.is_empty()
+                        && !tree.dirs.iter().any(|d| !non_empty.contains(d.as_str()) && era1_skills != Some(d.as_str()))
+                        && era1_skills.is_none_or(|req| tree.dirs.contains(req))
+                };
+                let entry_matches_preimage = |entry: &Path, link: bool, exp: &str, allow_r8_staged: bool| -> bool {
+                    let Ok(meta) = fs::symlink_metadata(entry) else { return false; };
+                    if meta.file_type().is_symlink() { return link && Self::preimage(entry, true).ok().flatten().as_deref() == Some(exp); }
+                    if reject_symlinks(entry).is_err() { return false; }
+                    if meta.file_type().is_dir() {
+                        let Ok(tree) = homes::read_surface_tree_with_dirs(entry) else { return false; };
+                        let Ok(th) = tree_hash(&tree.files, 2) else { return false; };
+                        let dd = sha256_hex(tree.dirs.iter().map(String::as_str).collect::<Vec<_>>().join("\0").as_bytes());
+                        format!("dir:{th}:{dd}") == exp || (allow_r8_staged && dir_layout_ok(&tree, None) && format!("dir:{th}") == exp)
+                    } else if meta.file_type().is_file() {
+                        let Ok(bytes) = read_file(entry) else { return false; };
+                        format!("file:{}", sha256_hex(&bytes)) == exp
+                    } else { false }
+                };
+                let same_restored_backup = |backup: &Path, live: &Path, expected: Option<&str>, link: bool| -> bool {
+                    use std::os::unix::fs::MetadataExt;
+                    let (Ok(bm), Ok(lm), Some(exp)) = (fs::symlink_metadata(backup), fs::symlink_metadata(live), expected) else { return false; };
+                    if bm.file_type().is_dir() && lm.file_type().is_dir() {
+                        return fs::read_dir(backup).ok().is_some_and(|mut it| it.next().is_none()) && entry_matches_preimage(live, link, exp, false);
+                    }
+                    if bm.dev() != lm.dev() || bm.ino() != lm.ino() || bm.file_type().is_dir() || bm.file_type().is_symlink() != lm.file_type().is_symlink() { return false; }
+                    if lm.file_type().is_symlink() {
+                        return link && bm.nlink() == 2 && lm.nlink() == 2 && Self::preimage(live, true).ok().flatten().as_deref() == Some(exp);
+                    }
+                    if lm.nlink() != 2 || lm.uid() != nix::unistd::Uid::effective().as_raw() { return false; }
+                    let Ok(dir) = directory(live.parent().unwrap_or(Path::new("/")), false) else { return false; };
+                    let Some(name) = live.file_name() else { return false; };
+                    let Ok(fd) = rustix::fs::openat(&dir.0, name, rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK, rustix::fs::Mode::empty()) else { return false; };
+                    let Ok(meta) = nix::sys::stat::fstat(std::os::fd::AsRawFd::as_raw_fd(&fd)) else { return false; };
+                    if meta.st_mode & nix::libc::S_IFMT != nix::libc::S_IFREG || meta.st_uid != nix::unistd::Uid::effective().as_raw()
+                        || u64::from(meta.st_nlink) != 2 || u64::try_from(meta.st_dev).ok() != Some(bm.dev()) || meta.st_ino != bm.ino()
+                    { return false; }
+                    let mut bytes = Vec::new();
+                    if File::from(fd).take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > 64 * 1024 * 1024 { return false; }
+                    format!("file:{}", sha256_hex(&bytes)) == exp
+                };
+                for (key, target) in &targets {
+                    if journal.track_touched && !journal.touched.contains(key) { continue; }
+                    let era1_skills = if synthesized_legacy { match key.as_str() { "antigravity" => Some("config/skills"), "claude_code" | "codex_cli" | "kimi_code" => Some("skills"), _ => None } } else { None };
+                    let (backup, link) = (stage.join("backup").join(key), target.link);
+                    let (live, grave, trash_slot) = (self.home.join(&target.path), stage.join("graveyard").join(key), trash.join(key));
+                    let source_still_staged = target.source.as_ref().is_some_and(|src| present(&stage.join(src), link).unwrap_or(true));
+                    let owned = |isolated: &Path| -> bool {
+                        !source_still_staged && target.staged_hash.as_ref().is_some_and(|e| entry_matches_preimage(isolated, link, e, true))
+                    };
+                    let dispose = |src: &Path| -> Result<(), ProfileError> {
+                        remove_entry(&trash_slot)?; rename_at(src, &trash_slot)?; remove_entry(&trash_slot)
+                    };
+                    let mut verified_grave = false;
+                    if present(&grave, true)? {
+                        if owned(&grave) { verified_grave = true; } else if !journal.atomic_noreplace && fs::symlink_metadata(&grave)?.file_type().is_dir() {
+                            if present(&backup, link)? && !present(&live, true)?
+                                && journal.preimages.get(key).and_then(Option::as_deref).is_some_and(|exp| entry_matches_preimage(&backup, link, exp, false))
+                            { rename_entry_noreplace(&backup, &live, link)?; }
+                            return Err(CoreError::PublicationPreimageMismatch.into());
+                        } else {
+                            if !present(&live, true)? { rename_entry_noreplace(&grave, &live, true)?; }
+                            return Err(CoreError::PublicationPreimageMismatch.into());
                         }
-                        rename_entry(&backup, &target, link)?;
-                    } else if journal.preimages.get(key) == Some(&None) && present(&target, link)? {
-                        rename_entry(&target, &stage.join("graveyard").join(key), link)?;
+                    }
+                    if !link { reject_symlinks(&backup)?; reject_symlinks(&live)?; }
+                    let can_own = target.source.is_some() && !source_still_staged && target.staged_hash.is_some();
+                    let matches_recorded = |entry: &Path, exp: Option<&str>, is_backup: bool| -> Result<bool, ProfileError> {
+                        let Some(exp) = exp else { return Ok(false); };
+                        let meta = match fs::symlink_metadata(entry) { Ok(m) => m, Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false), Err(e) => return Err(e.into()) };
+                        if synthesized_legacy && !meta.file_type().is_dir() { return Ok(false); }
+                        if exp == "present" {
+                            if !is_backup || journal.atomic_noreplace { return Ok(false); }
+                            if synthesized_legacy { reject_symlinks(entry)?; return Ok(dir_layout_ok(&homes::read_surface_tree_with_dirs(entry)?, era1_skills)); }
+                            return Ok(!link && meta.file_type().is_file() && read_file(entry).is_ok());
+                        }
+                        Ok(entry_matches_preimage(entry, link, exp, false))
+                    };
+                    let expected = journal.preimages.get(key).and_then(Option::as_deref).map(str::to_owned);
+                    if present(&backup, link)? {
+                        if present(&live, link)? {
+                            if !journal.atomic_noreplace && same_restored_backup(&backup, &live, expected.as_deref(), link) {
+                                dispose(&backup)?; if verified_grave { dispose(&grave)?; } continue;
+                            }
+                            if verified_grave || !matches_recorded(&backup, expected.as_deref(), true)? || !can_own { return Err(CoreError::PublicationPreimageMismatch.into()); }
+                            rename_entry(&live, &grave, link)?;
+                            if !owned(&grave) { rename_entry_noreplace(&grave, &live, true)?; return Err(CoreError::PublicationPreimageMismatch.into()); }
+                            verified_grave = true;
+                        } else if !matches_recorded(&backup, expected.as_deref(), true)? { return Err(CoreError::PublicationPreimageMismatch.into()); }
+                        if expected.as_deref() == Some("present") {
+                            let Some(typed) = Self::preimage(&backup, false)? else { return Err(CoreError::PublicationPreimageMismatch.into()); };
+                            if (synthesized_legacy && !typed.starts_with("dir:")) || (!synthesized_legacy && !typed.starts_with("file:")) { return Err(CoreError::PublicationPreimageMismatch.into()); }
+                            journal.preimages.insert(key.clone(), Some(typed));
+                            atomic_write(&path, &json_ccj::canonical(&journal)?)?;
+                        }
+                        rename_entry_noreplace(&backup, &live, link)?;
+                        if verified_grave { dispose(&grave)?; }
+                    } else {
+                        if expected.is_some() && !matches_recorded(&live, expected.as_deref(), false)? { return Err(CoreError::PublicationPreimageMismatch.into()); }
+                        if verified_grave { dispose(&grave)?; }
+                        if journal.preimages.get(key) == Some(&None) && present(&live, link)? {
+                            if synthesized_legacy || (!journal.atomic_noreplace && target.source.is_some() && target.staged_hash.is_some() && source_still_staged) { return Err(CoreError::PublicationPreimageMismatch.into()); }
+                            if can_own {
+                                rename_entry(&live, &grave, link)?;
+                                if !owned(&grave) { rename_entry_noreplace(&grave, &live, true)?; return Err(CoreError::PublicationPreimageMismatch.into()); }
+                                dispose(&grave)?;
+                            }
+                        }
                     }
                 }
             }
-            fs::remove_file(&path)?;
-            sync_dir(&self.home)?;
+            fs::remove_file(&path)?; sync_dir(&self.home)?;
         }
-        if stage.try_exists()? {
-            fs::remove_dir_all(&stage)?;
-            sync_dir(&self.home)?;
-        }
+        if stage.try_exists()? { fs::remove_dir_all(&stage)?; sync_dir(&self.home)?; }
         Ok(())
     }
 }
 #[cfg(test)]
 mod tests {
-    use super::{CoreError, ProfileError, glob, glob_valid, read_file, reject_symlinks};
+    use super::{
+        BTreeMap, ContextLock, CoreError, LockMember, MachineConfig, Metadata, ProfileError,
+        ProfileManager, core, enabled_harnesses, glob, glob_valid, json, json_ccj, read_file,
+        reject_symlinks,
+    };
     use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
 
     #[test]
@@ -2878,5 +3193,842 @@ mod tests {
         for bad in ["[", "[]", "[]a]", "[a", "[a-", "[-a]", "a\\", "[^]"] {
             assert!(!glob_valid(&chars(bad)), "{bad}");
         }
+    }
+
+    #[test]
+    fn startup_verification_requires_real_evidence_and_enforces_machine_floor()
+    -> Result<(), ProfileError> {
+        let dir = tempfile::tempdir()?;
+        let manager = ProfileManager::new(dir.path().to_path_buf());
+        let pdir = dir.path().join("profiles").join("demo");
+        fs::create_dir_all(&pdir)?;
+        let store_manifest = br#"{"schema_version":2,"name":"demo","version":"1.0.0"}"#;
+        let store_key = super::tree_hash(
+            &BTreeMap::from([("agent-context.json".into(), store_manifest.to_vec())]),
+            2,
+        )?;
+        let store_hex = store_key.strip_prefix("sha256:").unwrap_or(&store_key);
+        let store_dir = dir.path().join("store").join(store_hex);
+        fs::create_dir_all(&store_dir)?;
+        fs::write(store_dir.join("agent-context.json"), store_manifest)?;
+        let member = LockMember {
+            kind: "context".into(),
+            name: "demo".into(),
+            version: "1.0.0".into(),
+            source: "github.com/example-org/profiles".into(),
+            commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            directory: "roles/demo".into(),
+            weight: 0,
+            required_by: Vec::new(),
+            state_sha256: String::new(),
+            overlay: false,
+        };
+        let write_lock = |startup_level: Option<u8>| -> Result<(), ProfileError> {
+            let lock = ContextLock {
+                schema_version: 6,
+                hash_version: Some(2),
+                root: "demo".into(),
+                precedence: Some(super::Precedence::default()),
+                members: vec![member.clone()],
+                codex_settings: Some(BTreeMap::new()),
+                codex_settings_contributions: Some(Vec::new()),
+                skill_plan: None,
+                skill_plan_sha256: None,
+                skill_integrity: Some(Vec::new()),
+                startup_verification_level: startup_level,
+            };
+            let lock_bytes = json_ccj::canonical(&lock)?;
+            let meta = Metadata {
+                name: "demo".into(),
+                source: "https://github.com/example-org/profiles.git".into(),
+                source_id: "github.com/example-org/profiles".into(),
+                ref_spec: "main".into(),
+                directory: "roles/demo".into(),
+                lock_sha256: lock.hash()?,
+                enabled_mask: 1,
+                stores: BTreeMap::from([("context:demo".into(), store_hex.to_owned())]),
+            };
+            fs::write(pdir.join("lock.json"), lock_bytes)?;
+            fs::write(pdir.join("metadata.json"), json_ccj::canonical(&meta)?)?;
+            Ok(())
+        };
+        let cfg_with_level = |level: u8| -> Result<MachineConfig, ProfileError> {
+            let raw = json!({
+                "schema_version": 11,
+                "skills_root": "/tmp/example",
+                "projects": {},
+                "security_posture": "hardened",
+                "allowed_sources": ["github.com/example-org/profiles"],
+                "environments": {
+                    "require_source_signers": true,
+                    "source_signers": {
+                        "github.com/example-org/profiles": [
+                            {
+                                "type": "ssh",
+                                "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+                            }
+                        ]
+                    }
+                },
+                "startup_verification": {"level": level}
+            });
+            Ok(MachineConfig::parse(&json_ccj::canonical(&raw)?)?)
+        };
+
+        // P1 #1: Missing cached repo means signature verification never ran; startup verification
+        // MUST close with EvidenceUnavailable instead of admitting from nonempty commit strings.
+        write_lock(Some(1))?;
+        let missing_cache = manager.validate_installed_policy("demo", &cfg_with_level(1)?);
+        assert!(
+            matches!(missing_cache, Err(ProfileError::Core(CoreError::EvidenceUnavailable))),
+            "expected EvidenceUnavailable, got {missing_cache:?}"
+        );
+
+        // P1 #2: A profile lock with startup_verification_level=0 MUST NOT weaken a positive
+        // machine startup_verification floor (level=2).
+        write_lock(Some(0))?;
+        let weakened = manager.validate_installed_policy("demo", &cfg_with_level(2)?);
+        assert!(
+            matches!(
+                weakened,
+                Err(ProfileError::Shell(ref err))
+                    if err.stable_code() == core::core_error_code(CoreError::HardenedFloorViolation)
+            ),
+            "expected HardenedFloorViolation, got {weakened:?}"
+        );
+
+        // P2: Invalid persisted harness mask (bit outside 0x0F) must fail closed, not fall back.
+        assert!(matches!(
+            enabled_harnesses(0x10),
+            Err(ProfileError::Core(CoreError::UnsupportedHarness))
+        ));
+
+        // P1 #5: Hardlinked metadata.json (st_nlink == 2) MUST be refused with PathEscapeRefused.
+        write_lock(Some(1))?;
+        let hardlink = dir.path().join("meta-hardlink");
+        fs::hard_link(pdir.join("metadata.json"), &hardlink)?;
+        let hardlinked = manager.validate_installed_policy("demo", &cfg_with_level(1)?);
+        assert!(
+            matches!(hardlinked, Err(ProfileError::Core(CoreError::PathEscapeRefused))),
+            "expected PathEscapeRefused for hardlinked metadata, got {hardlinked:?}"
+        );
+        fs::remove_file(&hardlink)?;
+
+        // P1 #4: Recovery with track_touched preserves concurrently-created live entries for
+        // untouched targets (both refusal before first rename and interruption between targets).
+        let live1 = dir.path().join("environments/demo/codex_cli/AGENTS.md");
+        let live2 = dir.path().join("environments/demo/codex_cli/settings.json");
+        fs::create_dir_all(live1.parent().ok_or(ProfileError::Invalid("parent"))?)?;
+        let stage = dir.path().join(".publication");
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::create_dir_all(stage.join("environment/codex_cli"))?;
+        fs::write(stage.join("environment/codex_cli/AGENTS.md"), b"staged-1")?;
+        fs::write(&live2, b"concurrent-live-2")?;
+        let k1 = super::sha256_hex(b"environments/demo/codex_cli/AGENTS.md");
+        let k2 = super::sha256_hex(b"environments/demo/codex_cli/settings.json");
+        let staged1_hash =
+            ProfileManager::preimage(&stage.join("environment/codex_cli/AGENTS.md"), false)?;
+        let codex_mask = core::harness_bit(core::Harness::CodexCli);
+        let write_journal = |touched: Vec<&str>, pre1: Option<&str>| -> Result<(), ProfileError> {
+            let j = json!({
+                "name": "demo", "enabled_mask": codex_mask, "committed": false,
+                "track_touched": true, "touched": touched, "atomic_noreplace": true,
+                "preimages": { &k1: pre1, &k2: null },
+                "targets": {
+                    &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": "environment/codex_cli/AGENTS.md", "staged_hash": staged1_hash},
+                    &k2: {"path": "environments/demo/codex_cli/settings.json", "source": "environment/codex_cli/settings.json"}
+                }
+            });
+            fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&j)?)?;
+            Ok(())
+        };
+        // Case A: refused before any rename -> untouched live2 survives recovery intact.
+        write_journal(vec![], None)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(&live2)?, b"concurrent-live-2");
+        // Case B: interrupted after installing target #1, before touching target #2 ->
+        // target #1 (written by this txn) is removed, while untouched live2 survives intact.
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::write(&live1, b"staged-1")?;
+        write_journal(vec![k1.as_str()], None)?;
+        manager.recover_publication()?;
+        assert!(!live1.exists());
+        assert_eq!(fs::read(&live2)?, b"concurrent-live-2");
+        // Case C: touched removal-only target (preimage: None, source: None) NEVER deletes a
+        // concurrently-created live entry.
+        fs::create_dir_all(stage.join("backup"))?;
+        let removal_only = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false,
+            "track_touched": true, "touched": [&k2], "atomic_noreplace": true,
+            "preimages": { &k2: null },
+            "targets": { &k2: {"path": "environments/demo/codex_cli/settings.json", "source": null} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&removal_only)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(&live2)?, b"concurrent-live-2");
+        // Case D (Round-10 P2 #1): Materialize the Codex stage via production `materialize_staged`
+        // (emitting seeded `config.toml`, `AGENTS.md`, and `.agent-environment.json`), enumerate via
+        // `publication_targets` + `preimages`, reconcile earlier targets (`lock.json`, `metadata.json`,
+        // `config.toml`), and refuse `PublicationPreimageMismatch` at `k1` preserving both
+        // `foreign-live-1` and `backup/k1` (`original-1`).
+        let (orig_lock, orig_meta) = (fs::read(pdir.join("lock.json"))?, fs::read(pdir.join("metadata.json"))?);
+        let demo_lock = manager.load_lock("demo")?;
+        let native_d = dir.path().join("native-d");
+        fs::create_dir_all(native_d.join(".codex"))?;
+        fs::write(native_d.join(".codex/config.toml"), b"model = \"gpt-5\"\n")?;
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::create_dir_all(stage.join("profile"))?;
+        fs::write(stage.join("profile/lock.json"), b"staged-lock")?;
+        fs::write(stage.join("profile/metadata.json"), b"staged-meta")?;
+        fs::write(&live1, b"original-1")?;
+        let orig1_preimage = ProfileManager::preimage(&live1, false)?;
+        let (empty_skills_d, empty_map_d) = (BTreeMap::new(), BTreeMap::new());
+        crate::homes::materialize_staged(
+            (&stage.join("environment"), &dir.path().join("environments/demo"), Some(&native_d)),
+            "demo", &demo_lock, &BTreeMap::from([("codex_cli".into(), b"staged-1".to_vec())]),
+            &empty_skills_d, codex_mask, (&empty_map_d, &empty_map_d), None,
+        )?;
+        let mut d_targets = manager.publication_targets("demo", codex_mask, Some(&stage))?;
+        let k_cfg = super::sha256_hex(b"environments/demo/codex_cli/config.toml");
+        let k_mrk = super::sha256_hex(b"environments/demo/codex_cli/.agent-environment.json");
+        assert!(d_targets.contains_key(&k_cfg) && d_targets.contains_key(&k_mrk));
+        let d_pre = manager.preimages(&d_targets)?;
+        for t in d_targets.values_mut() {
+            if let Some(src) = &t.source { t.staged_hash = ProfileManager::preimage(&stage.join(src), t.link)?; }
+        }
+        let mut d_touched = super::BTreeSet::new();
+        for (k, t) in &d_targets {
+            let p = dir.path().join(&t.path);
+            if p.exists() { fs::rename(&p, stage.join("backup").join(k))?; }
+            if let Some(src) = &t.source { fs::rename(stage.join(src), &p)?; }
+            d_touched.insert(k.clone());
+            if k == &k1 { fs::write(&live1, b"foreign-live-1")?; break; }
+        }
+        let d_journal = super::Journal {
+            name: "demo".into(), enabled_mask: codex_mask, committed: false, preimages: d_pre,
+            targets: d_targets, track_touched: true, touched: d_touched, atomic_noreplace: true,
+        };
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&d_journal)?)?;
+        let conflict = manager.recover_publication();
+        assert!(matches!(conflict, Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(pdir.join("lock.json"))?, orig_lock);
+        assert_eq!(fs::read(pdir.join("metadata.json"))?, orig_meta);
+        assert!(!dir.path().join("environments/demo/codex_cli/config.toml").exists());
+        assert!(!dir.path().join("environments/demo/codex_cli/.agent-environment.json").exists());
+        assert_eq!(fs::read(&live1)?, b"foreign-live-1");
+        assert_eq!(fs::read(stage.join("backup").join(&k1))?, b"original-1");
+        // Case E & F: Legacy upgrade journal format (omitting track_touched & staged_hash,
+        // using the exact legacy writer's `tree_hash({"file": bytes}, 2)` digest) preserves BOTH
+        // live and backup when ownership cannot be established (backup+live AND absent-preimage+live).
+        let legacy_preimage = super::tree_hash(&BTreeMap::from([("file".into(), b"original-1".to_vec())]), 2)?;
+        let legacy_backup = json!({
+            "name": "demo", "enabled_mask": 1, "committed": false,
+            "preimages": { &k1: legacy_preimage },
+            "targets": { &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": "environment/codex_cli/AGENTS.md"} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&legacy_backup)?)?;
+        let leg_err = manager.recover_publication();
+        assert!(matches!(leg_err, Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(&live1)?, b"foreign-live-1");
+        assert_eq!(fs::read(stage.join("backup").join(&k1))?, b"original-1");
+        fs::remove_file(stage.join("backup").join(&k1))?;
+        let legacy_absent = json!({
+            "name": "demo", "enabled_mask": 1, "committed": false,
+            "preimages": { &k2: null },
+            "targets": { &k2: {"path": "environments/demo/codex_cli/settings.json", "source": "environment/codex_cli/settings.json"} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&legacy_absent)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(&live2)?, b"concurrent-live-2");
+
+        // Case G (P1 #4b-4 & Round-7 P1 #4): Occupied unverified graveyard entry restores
+        // grave -> live when live is absent (for content mismatch, extra hardlink st_nlink > 1,
+        // AND final-component symlink!) and preserves both across retries when live is occupied.
+        fs::create_dir_all(stage.join("graveyard"))?;
+        fs::create_dir_all(stage.join("backup"))?;
+        let _ = fs::remove_file(&live1);
+        let grave1 = stage.join("graveyard").join(&k1);
+        fs::write(&grave1, b"unverified-grave-1")?;
+        write_journal(vec![k1.as_str()], None)?;
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert_eq!(fs::read(&live1)?, b"unverified-grave-1");
+        assert!(dir.path().join(".publication.json").exists());
+        // Extra hardlink on graveyard entry fails open_regular(nlink==1); must STILL restore -> live!
+        fs::remove_file(&live1)?;
+        fs::write(&grave1, b"staged-1")?;
+        let extra_link = dir.path().join("extra-hardlink");
+        fs::hard_link(&grave1, &extra_link)?;
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert_eq!(fs::read(&live1)?, b"staged-1");
+        assert!(!grave1.exists(), "hardlinked graveyard entry must be restored, not stranded");
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert_eq!(fs::read(&live1)?, b"staged-1");
+        assert!(!grave1.exists());
+        fs::remove_file(&extra_link)?;
+        // Final-component symlink in graveyard (link=false) must restore opaquely to live!
+        fs::remove_file(&live1)?;
+        symlink(&live2, &grave1)?;
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert!(fs::symlink_metadata(&live1)?.file_type().is_symlink());
+        assert!(fs::symlink_metadata(&grave1).is_err());
+        fs::remove_file(&live1)?;
+        // Retry with BOTH live1 and an unverified graveyard entry preserves both.
+        fs::write(&live1, b"staged-1")?;
+        fs::write(&grave1, b"still-unverified-grave")?;
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert_eq!(fs::read(&live1)?, b"staged-1");
+        assert_eq!(fs::read(&grave1)?, b"still-unverified-grave");
+        fs::remove_file(&grave1)?;
+        fs::remove_file(&live1)?;
+        fs::remove_file(dir.path().join(".publication.json"))?;
+
+        // Case G4 (Round-7 P1 #2): literal backslash filename `a\b` collides with `a/b` ->
+        // read_surface_tree refuses PathInvalidComponent so recovery never deletes edited dir!
+        let bs_dir = dir.path().join("bs-skill");
+        fs::create_dir_all(bs_dir.join("a"))?;
+        fs::write(bs_dir.join("a/b"), b"staged")?;
+        fs::write(bs_dir.join("a\\b"), b"operator-edit")?;
+        assert!(matches!(
+            crate::homes::read_surface_tree(&bs_dir),
+            Err(ProfileError::Core(CoreError::PathInvalidComponent))
+        ));
+
+        // Case L1 & L2 (Round-7 P1 #3): Old pre-atomic_noreplace journals retain ambiguous
+        // partial-staged absent-preimage states AND reconcile interrupted backup restorations.
+        fs::create_dir_all(stage.join("environment/codex_cli"))?;
+        fs::write(stage.join("environment/codex_cli/AGENTS.md"), b"partial")?;
+        fs::write(&live1, b"staged-1")?;
+        let old_ambig = json!({
+            "name": "demo", "enabled_mask": 1, "committed": false,
+            "track_touched": true, "touched": [&k1],
+            "preimages": { &k1: null },
+            "targets": { &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": "environment/codex_cli/AGENTS.md", "staged_hash": staged1_hash} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&old_ambig)?)?;
+        assert!(matches!(
+            manager.recover_publication(),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert!(dir.path().join(".publication.json").exists(), "ambiguous old journal must be retained");
+        fs::remove_file(&live1)?;
+        fs::remove_dir_all(&stage)?;
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::write(stage.join("backup").join(&k1), b"original-1")?;
+        fs::hard_link(stage.join("backup").join(&k1), &live1)?;
+        let old_restore = json!({
+            "name": "demo", "enabled_mask": 1, "committed": false,
+            "track_touched": true, "touched": [&k1],
+            "preimages": { &k1: orig1_preimage },
+            "targets": { &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": null} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&old_restore)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(&live1)?, b"original-1");
+        assert!(!dir.path().join(".publication.json").exists());
+        fs::remove_file(&live1)?;
+
+        // Case H & I (P1 #4a-2): Kernel-atomic rename_entry_noreplace (renameat_with NOREPLACE/EXCL)
+        // refuses existing regular files, empty directories, and non-empty directories without
+        // replacing them, atomically moves directories when target is absent, and moves
+        // symlink-to-directory as a symlink without following it.
+        let src_dir = dir.path().join("src-skill");
+        let dst_dir = dir.path().join("dst-skill");
+        let moved_dir = dir.path().join("moved-skill");
+        fs::create_dir_all(&src_dir)?;
+        fs::write(src_dir.join("SKILL.md"), b"skill")?;
+        fs::create_dir_all(&dst_dir)?;
+        assert!(matches!(
+            super::rename_entry_noreplace(&src_dir, &dst_dir, false),
+            Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))
+        ));
+        assert!(src_dir.join("SKILL.md").exists());
+        assert!(dst_dir.is_dir());
+        super::rename_entry_noreplace(&src_dir, &moved_dir, false)?;
+        assert!(!src_dir.exists());
+        assert_eq!(fs::read(moved_dir.join("SKILL.md"))?, b"skill");
+        let link_src = dir.path().join("link-to-dir-src");
+        let link_dst = dir.path().join("link-to-dir-dst");
+        symlink(&dst_dir, &link_src)?;
+        super::rename_entry_noreplace(&link_src, &link_dst, true)?;
+        assert!(fs::symlink_metadata(&link_dst)?.file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link_src).is_err());
+
+        // Case J (P1 #4b-5 & Round-8 P2 #3): Entry-type + subdir-aware preimage separates regular
+        // file from 1-file dir AND detects an added empty subdirectory.
+        let same_file = dir.path().join("same-file");
+        let same_dir = dir.path().join("same-dir");
+        fs::write(&same_file, b"identical")?;
+        fs::create_dir_all(&same_dir)?;
+        fs::write(same_dir.join("file"), b"identical")?;
+        let pf = ProfileManager::preimage(&same_file, false)?.ok_or(ProfileError::Invalid("pf"))?;
+        let pd = ProfileManager::preimage(&same_dir, false)?.ok_or(ProfileError::Invalid("pd"))?;
+        assert!(pf.starts_with("file:"));
+        assert!(pd.starts_with("dir:"));
+        assert_ne!(pf, pd);
+        fs::create_dir_all(same_dir.join("empty-sub"))?;
+        let pd2 = ProfileManager::preimage(&same_dir, false)?.ok_or(ProfileError::Invalid("pd2"))?;
+        assert_ne!(pd, pd2, "empty subdirectory must change directory ownership digest");
+
+        // Case L3 & L4 (Round-8 & Round-13 P1 #1 & #2): Unverified legacy grave dir AND completed
+        // legacy dir restore (empty residual backup + live) BOTH require exact two-digest `dir:{th}:{dd}`
+        // evidence for Era-2 directories (refusing ambiguous file-only digests under both link flags).
+        let skill_rel = "environments/demo/codex_cli/skills/demo-skill";
+        let ks = super::sha256_hex(skill_rel.as_bytes());
+        let skill_live = dir.path().join(skill_rel);
+        fs::create_dir_all(skill_live.parent().ok_or(ProfileError::Invalid("parent"))?)?;
+        let _ = fs::remove_dir_all(&skill_live);
+        fs::create_dir_all(stage.join("backup").join(&ks))?;
+        fs::write(stage.join("backup").join(&ks).join("SKILL.md"), b"orig-skill")?;
+        let orig_skill_pre = format!("dir:{}", super::tree_hash(&BTreeMap::from([("SKILL.md".into(), b"orig-skill".to_vec())]), 2)?);
+        let orig_skill_pre_v2 = ProfileManager::preimage(&stage.join("backup").join(&ks), false)?
+            .ok_or(ProfileError::Invalid("orig_skill_pre_v2"))?;
+        fs::create_dir_all(stage.join("graveyard").join(&ks))?;
+        fs::write(stage.join("graveyard").join(&ks).join("partial.txt"), b"partial")?;
+        for link_flag in [false, true] {
+            let ambig_grave_dir = json!({
+                "name": "demo", "enabled_mask": codex_mask, "committed": false,
+                "track_touched": true, "touched": [&ks], "preimages": { &ks: orig_skill_pre },
+                "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "link": link_flag, "staged_hash": "dir:sha256:0"} }
+            });
+            fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&ambig_grave_dir)?)?;
+            assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+            assert!(!skill_live.exists(), "file-only Era-2 backup under grave (link={link_flag}) must stay vacant");
+            assert!(stage.join("backup").join(&ks).join("SKILL.md").exists());
+            assert!(stage.join("graveyard").join(&ks).join("partial.txt").exists());
+            assert!(dir.path().join(".publication.json").exists());
+        }
+        // Two-digest positive control restores `backup` -> `live` while retaining `grave` & journal.
+        let leg_grave_dir = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false,
+            "track_touched": true, "touched": [&ks], "preimages": { &ks: orig_skill_pre_v2 },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": "dir:sha256:0"} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_grave_dir)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+        assert!(stage.join("graveyard").join(&ks).join("partial.txt").exists(), "legacy partial grave dir must stay isolated");
+        fs::remove_dir_all(&stage)?;
+        // Case L4: Empty residual backup + live refuses file-only Era-2 preimage under both link flags,
+        // and reconciles cleanly with two-digest directory-layout evidence!
+        fs::create_dir_all(stage.join("backup").join(&ks))?;
+        for link_flag in [false, true] {
+            let ambig_done = json!({
+                "name": "demo", "enabled_mask": codex_mask, "committed": false,
+                "track_touched": true, "touched": [&ks], "preimages": { &ks: orig_skill_pre },
+                "targets": { &ks: {"path": skill_rel, "source": null, "link": link_flag} }
+            });
+            fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&ambig_done)?)?;
+            assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+            assert!(stage.join("backup").join(&ks).is_dir());
+            assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+            assert!(dir.path().join(".publication.json").exists());
+        }
+        let leg_dir_done = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false,
+            "track_touched": true, "touched": [&ks], "preimages": { &ks: orig_skill_pre_v2 },
+            "targets": { &ks: {"path": skill_rel, "source": null} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_dir_done)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+        assert!(!dir.path().join(".publication.json").exists());
+
+        // Case L3b (Round-15 P1 #3): Untagged bare `sha256:...` (`tree_hash({"file": bytes}, 2)`)
+        // collides between a regular file and a 1-file dir containing `file`, so explicit targets
+        // MUST refuse untagged bare digests on BOTH `backup` (with or without grave) AND `live`,
+        // while tagged `file:<sha256>` restores cleanly (retaining unverified `grave` & journal).
+        fs::remove_dir_all(&skill_live)?;
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::write(stage.join("backup").join(&ks), b"orig-file")?;
+        let base_file_pre = super::tree_hash(&BTreeMap::from([("file".into(), b"orig-file".to_vec())]), 2)?;
+        let tagged_file_pre = format!("file:{}", super::sha256_hex(b"orig-file"));
+        // 1) Bare digest with regular file in `backup` & vacant `live` (no grave): MUST refuse!
+        let bare_bk_only = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "preimages": { &ks: base_file_pre },
+            "targets": { &ks: {"path": skill_rel, "source": null} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&bare_bk_only)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!skill_live.exists(), "bare digest must never restore ambiguous root type from backup");
+        assert_eq!(fs::read(stage.join("backup").join(&ks))?, b"orig-file");
+        assert!(dir.path().join(".publication.json").exists());
+        // 2) Bare digest with regular file at `live` & missing `backup`: MUST refuse!
+        fs::rename(stage.join("backup").join(&ks), &skill_live)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(&skill_live)?, b"orig-file");
+        assert!(dir.path().join(".publication.json").exists());
+        // 3) Under unverified `grave`: bare digest refuses, tagged `file:` positive control restores!
+        fs::rename(&skill_live, stage.join("backup").join(&ks))?;
+        fs::create_dir_all(stage.join("graveyard").join(&ks))?;
+        fs::write(stage.join("graveyard").join(&ks).join("partial.txt"), b"partial")?;
+        let leg_file_bare = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "preimages": { &ks: base_file_pre },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": "dir:sha256:0"} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_file_bare)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!skill_live.exists());
+        let leg_file_tagged = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "preimages": { &ks: tagged_file_pre },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": "dir:sha256:0"} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_file_tagged)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(&skill_live)?, b"orig-file");
+        assert!(stage.join("graveyard").join(&ks).join("partial.txt").exists());
+        assert!(dir.path().join(".publication.json").exists());
+        fs::remove_file(&skill_live)?;
+        fs::remove_dir_all(&stage)?;
+        // Case L5, L5b, L5c & L5d (Round-9..11 P1 #1 & #2): Partial legacy directory backups,
+        // empty residual Era-2 roots matching the empty file-tree digest, AND unreadable legacy
+        // backups (metadata/read error before moving verifiable staged `live`) MUST fail closed
+        // without restoring partial state or disposing `live`.
+        let empty_dir_th = super::tree_hash(&BTreeMap::new(), 2)?;
+        for link_flag in [false, true] {
+            fs::create_dir_all(stage.join("backup").join(&ks))?;
+            fs::write(stage.join("backup").join(&ks).join("partial.txt"), b"incomplete")?;
+            let leg_partial_bk = json!({
+                "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+                "touched": [&ks], "preimages": { &ks: orig_skill_pre },
+                "targets": { &ks: {"path": skill_rel, "source": null, "link": link_flag} }
+            });
+            fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_partial_bk)?)?;
+            assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+            assert!(!skill_live.exists(), "partial legacy backup (link={link_flag}) must never publish");
+            assert!(stage.join("backup").join(&ks).join("partial.txt").exists());
+            assert!(dir.path().join(".publication.json").exists());
+            fs::remove_dir_all(&stage)?;
+            // Empty residual Era-2 root AND nonempty Era-2 dir missing an empty child both share a
+            // file-only digest and MUST refuse under both link flags, preserving backup & journal!
+            let orig_bare_th = super::tree_hash(&BTreeMap::from([("SKILL.md".into(), b"orig-skill".to_vec())]), 2)?;
+            for (empty_files, ambig_pre) in [
+                (true, format!("dir:{empty_dir_th}")),
+                (true, empty_dir_th.clone()),
+                (false, orig_skill_pre.clone()),
+                (false, orig_bare_th),
+            ] {
+                fs::create_dir_all(stage.join("backup").join(&ks))?;
+                if !empty_files { fs::write(stage.join("backup").join(&ks).join("SKILL.md"), b"orig-skill")?; }
+                let leg_ambig_bk = json!({
+                    "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+                    "touched": [&ks], "preimages": { &ks: ambig_pre },
+                    "targets": { &ks: {"path": skill_rel, "source": null, "link": link_flag} }
+                });
+                fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_ambig_bk)?)?;
+                assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+                assert!(!skill_live.exists(), "ambiguous Era-2 backup must never publish");
+                assert!(stage.join("backup").join(&ks).is_dir());
+                assert!(dir.path().join(".publication.json").exists());
+                fs::remove_dir_all(&stage)?;
+            }
+        }
+        // Unreadable backup (both from `live` AND when verified staged copy is already in `grave`)
+        // preserves the verified staged bytes and journal until backup restoration succeeds!
+        let r8_staged_hash = format!("dir:{}", super::tree_hash(&BTreeMap::from([("SKILL.md".into(), b"r8-skill".to_vec())]), 2)?);
+        fs::create_dir_all(&skill_live)?;
+        fs::write(skill_live.join("SKILL.md"), b"r8-skill")?;
+        fs::create_dir_all(stage.join("backup").join(&ks))?;
+        fs::write(stage.join("backup").join(&ks).join("SKILL.md"), b"orig-skill")?;
+        let orig_skill_pre_v2 = ProfileManager::preimage(&stage.join("backup").join(&ks), false)?
+            .ok_or(ProfileError::Invalid("orig_skill_pre_v2"))?;
+        let leg_unreadable_j = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "preimages": { &ks: orig_skill_pre_v2 },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": r8_staged_hash} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_unreadable_j)?)?;
+        fs::set_permissions(stage.join("backup").join(&ks), fs::Permissions::from_mode(0o000))?;
+        let res_unreadable_dir = manager.recover_publication();
+        fs::set_permissions(stage.join("backup").join(&ks), fs::Permissions::from_mode(0o700))?;
+        assert!(matches!(res_unreadable_dir, Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"r8-skill");
+        fs::set_permissions(stage.join("backup"), fs::Permissions::from_mode(0o000))?;
+        let res_unreadable_parent = manager.recover_publication();
+        fs::set_permissions(stage.join("backup"), fs::Permissions::from_mode(0o700))?;
+        assert!(res_unreadable_parent.is_err());
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"r8-skill");
+        // Round-14 P1 #2: Missing backup slot while staged bytes are still at `live` (`grave` absent)
+        // MUST refuse and retain journal so returning the backup permits retry.
+        let saved_bk = dir.path().join("saved-bk-l5d");
+        fs::rename(stage.join("backup").join(&ks), &saved_bk)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        fs::rename(&saved_bk, stage.join("backup").join(&ks))?;
+        // Interruption point with verified staged copy already in `grave` & vacant `live`:
+        fs::create_dir_all(stage.join("graveyard"))?;
+        fs::rename(&skill_live, stage.join("graveyard").join(&ks))?;
+        fs::set_permissions(stage.join("backup"), fs::Permissions::from_mode(0o000))?;
+        let res_grave_unreadable = manager.recover_publication();
+        fs::set_permissions(stage.join("backup"), fs::Permissions::from_mode(0o700))?;
+        assert!(res_grave_unreadable.is_err());
+        assert_eq!(fs::read(stage.join("graveyard").join(&ks).join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        // Missing backup slot with recorded preimage MUST preserve `grave` & journal (vacant, mismatched,
+        // AND Round-8 atomic file-only dir digest where an empty child could be missing), AND wrong-type
+        // regular-file backup slot MUST refuse without publishing or disposing `grave`!
+        fs::rename(stage.join("backup").join(&ks), &saved_bk)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!skill_live.exists());
+        assert_eq!(fs::read(stage.join("graveyard").join(&ks).join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        // Round-14 P1 #3: Wrong-type regular file in backup slot vs directory preimage MUST refuse!
+        fs::write(stage.join("backup").join(&ks), b"wrong-type-file")?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!skill_live.exists());
+        assert_eq!(fs::read(stage.join("backup").join(&ks))?, b"wrong-type-file");
+        assert_eq!(fs::read(stage.join("graveyard").join(&ks).join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        fs::remove_file(stage.join("backup").join(&ks))?;
+        // Mismatched bytes at `live` with missing backup MUST preserve `grave` & journal.
+        fs::create_dir_all(&skill_live)?;
+        fs::write(skill_live.join("SKILL.md"), b"wrong-live")?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(stage.join("graveyard").join(&ks).join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        // Round-14 P1 #1: Round-8 atomic journal with file-only `dir:<th_only>` on missing-backup
+        // path MUST refuse even when `live/SKILL.md` matches, while exact two-digest control succeeds!
+        fs::write(skill_live.join("SKILL.md"), b"orig-skill")?;
+        let r8_missing_bk_fo = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "atomic_noreplace": true, "preimages": { &ks: orig_skill_pre },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": r8_staged_hash} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&r8_missing_bk_fo)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(stage.join("graveyard").join(&ks).join("SKILL.md"))?, b"r8-skill");
+        assert!(dir.path().join(".publication.json").exists());
+        let r8_missing_bk_v2 = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+            "touched": [&ks], "atomic_noreplace": true, "preimages": { &ks: orig_skill_pre_v2 },
+            "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "staged_hash": r8_staged_hash} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&r8_missing_bk_v2)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+        assert!(!dir.path().join(".publication.json").exists());
+        // Restore backup-return positive control as well:
+        fs::remove_dir_all(&skill_live)?;
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::create_dir_all(stage.join("graveyard").join(&ks))?;
+        fs::write(stage.join("graveyard").join(&ks).join("SKILL.md"), b"r8-skill")?;
+        fs::rename(&saved_bk, stage.join("backup").join(&ks))?;
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&leg_unreadable_j)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+        assert!(!dir.path().join(".publication.json").exists());
+        fs::remove_dir_all(&skill_live)?;
+        // Case L6 & L6b (Round-9..15): Round-8 (`atomic_noreplace: true`, `staged_hash: "dir:<th_only>"`)
+        // refuses ambiguous file-only `preimages` on `backup` (Round-15 P1 #2), while with exact
+        // two-digest `orig_skill_pre_v2` reconciles unchanged staged skills (both `link: false` &
+        // `link: true`) and refuses added empty subdirs.
+        let write_r8_case = |extra_empty_dir: bool, link_flag: bool, pre: &str| -> Result<(), ProfileError> {
+            let _ = fs::remove_dir_all(&skill_live);
+            let _ = fs::remove_dir_all(&stage);
+            fs::create_dir_all(&skill_live)?;
+            fs::write(skill_live.join("SKILL.md"), b"r8-skill")?;
+            if extra_empty_dir { fs::create_dir_all(skill_live.join("operator-empty"))?; }
+            fs::create_dir_all(stage.join("backup").join(&ks))?;
+            fs::write(stage.join("backup").join(&ks).join("SKILL.md"), b"orig-skill")?;
+            let r8_j = json!({
+                "name": "demo", "enabled_mask": codex_mask, "committed": false, "track_touched": true,
+                "touched": [&ks], "atomic_noreplace": true, "preimages": { &ks: pre },
+                "targets": { &ks: {"path": skill_rel, "source": "environment/codex_cli/skills/demo-skill", "link": link_flag, "staged_hash": r8_staged_hash} }
+            });
+            fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&r8_j)?)?;
+            Ok(())
+        };
+        write_r8_case(false, false, &orig_skill_pre)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"r8-skill");
+        assert!(stage.join("backup").join(&ks).join("SKILL.md").exists());
+        assert!(dir.path().join(".publication.json").exists());
+        for link_flag in [false, true] {
+            write_r8_case(true, link_flag, &orig_skill_pre_v2)?;
+            assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+            assert!(skill_live.join("operator-empty").is_dir());
+            write_r8_case(false, link_flag, &orig_skill_pre_v2)?;
+            manager.recover_publication()?;
+            assert_eq!(fs::read(skill_live.join("SKILL.md"))?, b"orig-skill");
+            assert!(!dir.path().join(".publication.json").exists());
+        }
+        // Round-15 P1 #1 & P2 #1: Explicit legacy `"present"` refuses unverified symlinks, AND
+        // durably upgrades accepted regular-file backups to `file:<sha256>` before rename so
+        // retry after a later target's refusal completes cleanly!
+        let _ = fs::remove_file(&live1);
+        fs::create_dir_all(stage.join("backup"))?;
+        symlink(&live2, stage.join("backup").join(&k1))?;
+        let pres_sym = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false,
+            "preimages": { &k1: "present" },
+            "targets": { &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": null, "link": true} }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&pres_sym)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(fs::symlink_metadata(&live1).is_err());
+        assert!(fs::symlink_metadata(stage.join("backup").join(&k1))?.file_type().is_symlink());
+        fs::remove_file(stage.join("backup").join(&k1))?;
+        // Multi-target explicit `"present"` retry: `k2` (`9305...`) restores & durably records `file:<sha>`
+        // before `k1` (`b67a...`) refuses; fixing `k1` then completes recovery cleanly!
+        let _ = fs::remove_file(&live2);
+        fs::write(stage.join("backup").join(&k2), b"pres-orig-2")?;
+        fs::write(&live1, b"blocking-live-1")?;
+        let pres_retry = json!({
+            "name": "demo", "enabled_mask": codex_mask, "committed": false,
+            "preimages": { &k2: "present", &k1: orig1_preimage },
+            "targets": {
+                &k2: {"path": "environments/demo/codex_cli/settings.json", "source": null},
+                &k1: {"path": "environments/demo/codex_cli/AGENTS.md", "source": null}
+            }
+        });
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&pres_retry)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert_eq!(fs::read(&live2)?, b"pres-orig-2");
+        assert!(!stage.join("backup").join(&k2).exists());
+        assert!(dir.path().join(".publication.json").exists());
+        fs::write(&live1, b"original-1")?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(&live2)?, b"pres-orig-2");
+        assert_eq!(fs::read(&live1)?, b"original-1");
+        assert!(!dir.path().join(".publication.json").exists());
+        fs::remove_file(&live1)?;
+        // Case L7 (Round-10..16): Synthesized Era-1 pre-targets journals:
+        // (1) bare file-only digests refuse (ambiguous missing empty child) while two-digest passes;
+        // (2) `"present"` is accepted ONLY on backup (never missing-backup `live`), requires each
+        //     harness's historical skills dir & directory root, and grants NO exception to `profile`;
+        // (3) interrupted first install (absent preimage already moved live) refuses & retains stage/journal!
+        let era1_home = dir.path().join("environments/era1/codex_cli");
+        let _ = fs::remove_dir_all(&era1_home);
+        let era1_bk = stage.join("backup/codex_cli");
+        fs::create_dir_all(era1_bk.join("skills"))?;
+        fs::write(era1_bk.join("AGENTS.md"), b"era1-root")?;
+        let era1_pre = super::tree_hash(&BTreeMap::from([("AGENTS.md".into(), b"era1-root".to_vec())]), 2)?;
+        let era1_pre_v2 = ProfileManager::preimage(&era1_bk, false)?.ok_or(ProfileError::Invalid("era1_pre_v2"))?;
+        // Round-16 P1 #3: Bare Era-1 file-only digest MUST refuse even when `skills/` is present!
+        let era1_bare_j = json!({"name": "era1", "enabled_mask": codex_mask, "committed": false, "preimages": {"codex_cli": era1_pre}});
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&era1_bare_j)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!era1_home.exists());
+        assert!(era1_bk.join("AGENTS.md").exists());
+        assert!(dir.path().join(".publication.json").exists());
+        // Exact two-digest positive control restores cleanly!
+        let era1_v2_j = json!({"name": "era1", "enabled_mask": codex_mask, "committed": false, "preimages": {"codex_cli": era1_pre_v2}});
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&era1_v2_j)?)?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(era1_home.join("AGENTS.md"))?, b"era1-root");
+        assert!(era1_home.join("skills").is_dir());
+        assert!(!dir.path().join(".publication.json").exists());
+        // Round-16 P1 #2: Missing Era-1 `"present"` backup MUST refuse unrelated/truncated live bytes!
+        let era1_prof = dir.path().join("profiles/era1");
+        let era1_prof_bk = stage.join("backup/profile");
+        let _ = fs::remove_dir_all(&era1_prof);
+        fs::create_dir_all(&era1_prof)?;
+        fs::write(era1_prof.join("lock.json"), b"{")?;
+        let era1_prof_pres_j = json!({"name": "era1", "enabled_mask": codex_mask, "committed": false, "preimages": {"profile": "present"}});
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&era1_prof_pres_j)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(dir.path().join(".publication.json").exists());
+        // Synthesized `profile` target MUST NOT get the empty `skills/` exception (`"present"`):
+        fs::remove_dir_all(&era1_prof)?;
+        fs::create_dir_all(era1_prof_bk.join("skills"))?;
+        fs::write(era1_prof_bk.join("lock.json"), b"{}")?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!era1_prof.exists());
+        fs::remove_dir(era1_prof_bk.join("skills"))?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(era1_prof.join("lock.json"))?, b"{}");
+        assert!(!dir.path().join(".publication.json").exists());
+        // Round-16 P1 #1: Interrupted Era-1 first install (absent preimage already live, staged profile
+        // remaining) MUST refuse & retain both journal and still-staged profile!
+        fs::create_dir_all(stage.join("profile"))?;
+        fs::write(stage.join("profile/lock.json"), b"staged-era1")?;
+        let era1_first_j = json!({"name": "era1", "enabled_mask": codex_mask, "committed": false, "preimages": {"codex_cli": null, "profile": null}});
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&era1_first_j)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(era1_home.join("AGENTS.md").exists());
+        assert_eq!(fs::read(stage.join("profile/lock.json"))?, b"staged-era1");
+        assert!(dir.path().join(".publication.json").exists());
+        fs::remove_dir_all(&stage)?;
+        fs::remove_file(dir.path().join(".publication.json"))?;
+        // Synthesized `"present"` on `codex_cli`: regular-file root AND missing `skills/` MUST refuse!
+        let _ = fs::remove_dir_all(&era1_home);
+        fs::create_dir_all(stage.join("backup"))?;
+        fs::write(&era1_bk, b"not-a-directory")?;
+        let era1_pres_j = json!({"name": "era1", "enabled_mask": codex_mask, "committed": false, "preimages": {"codex_cli": "present"}});
+        fs::write(dir.path().join(".publication.json"), json_ccj::canonical(&era1_pres_j)?)?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!era1_home.exists());
+        assert!(dir.path().join(".publication.json").exists());
+        fs::remove_file(&era1_bk)?;
+        fs::create_dir_all(&era1_bk)?;
+        fs::write(era1_bk.join("AGENTS.md"), b"era1-root")?;
+        assert!(matches!(manager.recover_publication(), Err(ProfileError::Core(CoreError::PublicationPreimageMismatch))));
+        assert!(!era1_home.exists());
+        fs::create_dir_all(era1_bk.join("skills"))?;
+        manager.recover_publication()?;
+        assert_eq!(fs::read(era1_home.join("AGENTS.md"))?, b"era1-root");
+        assert!(!dir.path().join(".publication.json").exists());
+
+        // Case K (P1 #2, Round-8 P1 #3 & P2 #4): Materialize a REAL writer-produced Antigravity
+        // home via `homes::materialize_managed_homes_per_harness`; verify `verify_resolve_home`
+        // succeeds without `.publication.json`, refuses `EvidenceUnavailable` when `.publication.json`
+        // is added as the ONLY change, and refuses when the target marker is absent.
+        let mut paths = crate::config_store::ConfigPaths::new(dir.path(), Some(dir.path().join("cfg.json")));
+        paths.system_config_path = dir.path().join("no-sys.json");
+        let loaded = crate::config_store::ConfigStore::new(paths).load_effective().map_err(super::shell)?;
+        let mut cache = super::PolicyVerifyCache::default();
+        let agy_mask = core::harness_bit(core::Harness::Antigravity);
+        let first_root = dir.path().join("environments/first");
+        let first_lock = ContextLock {
+            schema_version: 6, hash_version: Some(2), root: "first".into(),
+            precedence: Some(super::Precedence::default()),
+            members: vec![LockMember {
+                kind: "context".into(), name: "first".into(), source: String::new(),
+                directory: String::new(), version: "1.0.0".into(), commit: String::new(),
+                state_sha256: "0".repeat(64), weight: 0, required_by: Vec::new(), overlay: false,
+            }],
+            codex_settings: Some(BTreeMap::new()), codex_settings_contributions: Some(Vec::new()),
+            skill_plan: None, skill_plan_sha256: None, skill_integrity: Some(Vec::new()), startup_verification_level: None,
+        };
+        let contexts = BTreeMap::from([("antigravity".to_owned(), b"root context\n".to_vec())]);
+        let (empty_skills, empty_map) = (BTreeMap::new(), BTreeMap::new());
+        crate::homes::materialize_managed_homes_per_harness(
+            &first_root, dir.path(), "first", &first_lock, &contexts, &empty_skills, agy_mask, (&empty_map, &empty_map), None,
+        )?;
+        manager.verify_resolve_home("first", core::Harness::Antigravity, agy_mask, &loaded, &mut cache)?;
+        fs::write(dir.path().join(".publication.json"), b"{}")?;
+        assert!(matches!(
+            manager.verify_resolve_home("first", core::Harness::Antigravity, agy_mask, &loaded, &mut cache),
+            Err(ProfileError::Core(CoreError::EvidenceUnavailable))
+        ));
+        assert!(matches!(
+            manager.verify_resolve_home("demo", core::Harness::CodexCli, codex_mask, &loaded, &mut cache),
+            Err(ProfileError::Core(CoreError::EvidenceUnavailable))
+        ));
+        fs::remove_file(dir.path().join(".publication.json"))?;
+        fs::remove_file(first_root.join("antigravity/.agent-environment.json"))?;
+        assert!(matches!(
+            manager.verify_resolve_home("first", core::Harness::Antigravity, agy_mask, &loaded, &mut cache),
+            Err(ProfileError::Core(CoreError::EvidenceUnavailable))
+        ));
+        Ok(())
     }
 }

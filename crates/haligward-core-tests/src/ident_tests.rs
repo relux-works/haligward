@@ -114,31 +114,28 @@ fn canonical_length_boundaries() {
 #[test]
 fn confinement_step_boundaries() {
     assert_eq!(
-        path_confinement_step(0, false, true, false, false),
+        path_confinement_step(0, PathStepKind::DotDot),
         Err(CoreError::PathEscapeRefused)
     );
-    assert_eq!(path_confinement_step(1, false, true, false, false), Ok(0));
-    assert_eq!(path_confinement_step(0, false, false, true, false), Ok(0));
-    assert_eq!(path_confinement_step(0, false, false, false, false), Ok(1));
+    assert_eq!(path_confinement_step(1, PathStepKind::DotDot), Ok(0));
+    assert_eq!(path_confinement_step(0, PathStepKind::Dot), Ok(0));
+    assert_eq!(path_confinement_step(0, PathStepKind::Normal), Ok(1));
+    assert_eq!(path_confinement_step(63, PathStepKind::Normal), Ok(64));
     assert_eq!(
-        path_confinement_step(63, false, false, false, false),
-        Ok(64)
-    );
-    assert_eq!(
-        path_confinement_step(64, false, false, false, false),
+        path_confinement_step(64, PathStepKind::Normal),
         Err(CoreError::PathDepthExceeded)
     );
-    assert_eq!(path_confinement_step(64, false, true, false, false), Ok(63));
+    assert_eq!(path_confinement_step(64, PathStepKind::DotDot), Ok(63));
     assert_eq!(
-        path_confinement_step(65, false, true, false, false),
+        path_confinement_step(65, PathStepKind::DotDot),
         Err(CoreError::PathDepthExceeded)
     );
     assert_eq!(
-        path_confinement_step(3, true, false, false, false),
+        path_confinement_step(3, PathStepKind::Absolute),
         Err(CoreError::PathEscapeRefused)
     );
     assert_eq!(
-        path_confinement_step(3, false, false, false, true),
+        path_confinement_step(3, PathStepKind::ForbiddenByte),
         Err(CoreError::PathInvalidComponent)
     );
 }
@@ -195,14 +192,14 @@ fn any_comp() -> impl Strategy<Value = Comp> {
 fn core_walk(comps: &[Comp]) -> Result<u32, CoreError> {
     let mut depth = 0u32;
     for c in comps {
-        let (abs, dotdot, dot, bad) = match c {
-            Comp::Name => (false, false, false, false),
-            Comp::Dot => (false, false, true, false),
-            Comp::DotDot => (false, true, false, false),
-            Comp::Abs => (true, false, false, false),
-            Comp::Bad => (false, false, false, true),
+        let step = match c {
+            Comp::Name => PathStepKind::Normal,
+            Comp::Dot => PathStepKind::Dot,
+            Comp::DotDot => PathStepKind::DotDot,
+            Comp::Abs => PathStepKind::Absolute,
+            Comp::Bad => PathStepKind::ForbiddenByte,
         };
-        depth = path_confinement_step(depth, abs, dotdot, dot, bad)?;
+        depth = path_confinement_step(depth, step)?;
     }
     Ok(depth)
 }
@@ -256,31 +253,33 @@ proptest! {
     // Claim: an in-bound input depth always yields an in-bound output depth,
     // and the step changes the depth by at most one.
     #[test]
-    fn confinement_step_bounded(
-        depth in 0u32..=64,
-        abs in any::<bool>(),
-        dotdot in any::<bool>(),
-        dot in any::<bool>(),
-        bad in any::<bool>(),
-    ) {
-        if let Ok(d) = path_confinement_step(depth, abs, dotdot, dot, bad) {
+    fn confinement_step_bounded(depth in 0u32..=64, comp in any_comp()) {
+        let step = match comp {
+            Comp::Name => PathStepKind::Normal,
+            Comp::Dot => PathStepKind::Dot,
+            Comp::DotDot => PathStepKind::DotDot,
+            Comp::Abs => PathStepKind::Absolute,
+            Comp::Bad => PathStepKind::ForbiddenByte,
+        };
+        if let Ok(d) = path_confinement_step(depth, step) {
             prop_assert!(d <= MAX_PATH_DEPTH);
             prop_assert!(d.abs_diff(depth) <= 1);
-            prop_assert!(!abs && !bad);
+            prop_assert!(!matches!(step, PathStepKind::Absolute | PathStepKind::ForbiddenByte));
         }
     }
 
     // Claim: any input depth above the bound is refused for every component.
     #[test]
-    fn confinement_rejects_out_of_range_depth(
-        depth in 65u32..,
-        abs in any::<bool>(),
-        dotdot in any::<bool>(),
-        dot in any::<bool>(),
-        bad in any::<bool>(),
-    ) {
+    fn confinement_rejects_out_of_range_depth(depth in 65u32.., comp in any_comp()) {
+        let step = match comp {
+            Comp::Name => PathStepKind::Normal,
+            Comp::Dot => PathStepKind::Dot,
+            Comp::DotDot => PathStepKind::DotDot,
+            Comp::Abs => PathStepKind::Absolute,
+            Comp::Bad => PathStepKind::ForbiddenByte,
+        };
         prop_assert_eq!(
-            path_confinement_step(depth, abs, dotdot, dot, bad),
+            path_confinement_step(depth, step),
             Err(CoreError::PathDepthExceeded)
         );
     }

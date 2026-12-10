@@ -14,6 +14,7 @@ pub mod launch;
 pub mod mcp_native;
 pub mod profiles;
 pub mod providers;
+pub mod repo_validate;
 pub mod skill_runtime;
 
 pub use error::{Result, ShellError};

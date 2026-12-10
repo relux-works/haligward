@@ -72,14 +72,15 @@ pub struct Ceilings {
 }
 
 impl Ceilings {
-    /// Ceilings fixed by `HW-CORE-002` and amended for test suites by `SPEC-024` `HW-PARITY-008`.
+    /// Ceilings fixed by `HW-CORE-002` and amended by `SPEC-027` `HW-VREPO-008`
+    /// (superseding `SPEC-024` `HW-PARITY-008`).
     pub const SPEC: Self = Self {
-        total: 20_930,
+        total: 25_000,
         core: 7_490,
-        shell: 9_640,
-        lean: 3_800,
-        tests: 14_000,
-        grand_total: 34_930,
+        shell: 10_800,
+        lean: 5_200,
+        tests: 16_500,
+        grand_total: 41_500,
     };
 }
 
@@ -274,6 +275,10 @@ pub fn gate(root: &Path, ceilings: Ceilings) -> Vec<(String, Result<(), String>)
                 ceiling("owned production", m.production(), ceilings.total),
             ));
             checks.push((
+                "loc-tests".to_owned(),
+                ceiling("owned tests", m.tests, ceilings.tests),
+            ));
+            checks.push((
                 "loc-grand-total".to_owned(),
                 ceiling(
                     "owned production + tests",
@@ -288,6 +293,7 @@ pub fn gate(root: &Path, ceilings: Ceilings) -> Vec<(String, Result<(), String>)
                 "loc-shell",
                 "loc-lean",
                 "loc-total",
+                "loc-tests",
                 "loc-grand-total",
             ] {
                 checks.push((id.to_owned(), Err(format!("cannot measure: {e}"))));

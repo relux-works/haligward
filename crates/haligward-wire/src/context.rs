@@ -127,22 +127,21 @@ impl ContextLock {
         Ok(lock)
     }
     pub fn validate(&self) -> Result<()> {
-        if ![1, 2, 4, 5, 6].contains(&self.schema_version)
-            || (self.schema_version == 1 && self.hash_version.is_some())
+        haligward_core::homes_txn::lock_schema_readable(self.schema_version)?;
+        if (self.schema_version == 1 && self.hash_version.is_some())
             || (self.schema_version != 1 && self.hash_version != Some(2))
         {
             return Err(WireError::UnsupportedLockSchema);
         }
-        if self.members.len() > 256
-            || self
-                .members
+        let nodes = u32::try_from(self.members.len()).unwrap_or(u32::MAX);
+        let edges = u32::try_from(
+            self.members
                 .iter()
                 .map(|m| m.required_by.len())
-                .sum::<usize>()
-                > 1024
-        {
-            return Err(WireError::ClosureBudgetExceeded);
-        }
+                .sum::<usize>(),
+        )
+        .unwrap_or(u32::MAX);
+        haligward_core::resolve::check_closure_budget(nodes, edges)?;
         ProfileId::parse(&self.root)?;
         if !self
             .members
@@ -168,10 +167,13 @@ impl ContextLock {
                 {
                     return Err(WireError::InvalidKnobValue);
                 }
-                if let Some(old) = pins.insert(&m.source, &m.commit)
-                    && old != &m.commit
-                {
-                    return Err(WireError::SameRepoCommitMismatch);
+                if let Some(old) = pins.insert(&m.source, &m.commit) {
+                    haligward_core::resolve::admit_same_repo_edge(
+                        0,
+                        0,
+                        0,
+                        u64::from(old != &m.commit),
+                    )?;
                 }
             } else if !digest(&m.state_sha256)
                 || m.kind != "context"
@@ -378,9 +380,10 @@ pub fn emitted_order(
     winner: WinnerRule,
     placement: PlacementRule,
 ) -> Result<Vec<LockMember>> {
-    if members.len() > 256 || members.iter().map(|m| m.required_by.len()).sum::<usize>() > 1024 {
-        return Err(WireError::ClosureBudgetExceeded);
-    }
+    let nodes = u32::try_from(members.len()).unwrap_or(u32::MAX);
+    let edges = u32::try_from(members.iter().map(|m| m.required_by.len()).sum::<usize>())
+        .unwrap_or(u32::MAX);
+    haligward_core::resolve::check_closure_budget(nodes, edges)?;
     let mut map = BTreeMap::new();
     for m in members.iter().filter(|m| m.kind == "context") {
         if map.insert(m.name.clone(), m).is_some() {
@@ -422,19 +425,31 @@ pub fn emitted_order(
             }
         }
     }
-    if ordered.len() != map.len() {
-        return Err(WireError::ClosureCycleDetected);
-    }
-    let ascending = matches!(winner, WinnerRule::HigherWeight)
-        == matches!(placement, PlacementRule::WinnerLast);
-    ordered.sort_by(|a, b| {
-        if ascending {
-            a.weight.cmp(&b.weight)
-        } else {
-            b.weight.cmp(&a.weight)
+    haligward_core::resolve::check_cycle_detected(
+        u32::try_from(ordered.len()).unwrap_or(u32::MAX),
+        u32::try_from(map.len()).unwrap_or(u32::MAX),
+    )?;
+    let ascending = haligward_core::order::emitted_ascending(winner, placement);
+    let mut indexed: Vec<(u32, LockMember)> = ordered
+        .into_iter()
+        .enumerate()
+        .map(|(i, m)| (u32::try_from(i).unwrap_or(u32::MAX), m))
+        .collect();
+    indexed.sort_by(|(ta, a), (tb, b)| {
+        match haligward_core::order::compare_emitted_members(
+            a.weight, *ta, b.weight, *tb, winner, placement,
+        ) {
+            haligward_core::OrderCmp::Less => std::cmp::Ordering::Less,
+            haligward_core::OrderCmp::Equal => std::cmp::Ordering::Equal,
+            haligward_core::OrderCmp::Greater => std::cmp::Ordering::Greater,
         }
     });
-    Ok(ordered)
+    if !indexed.windows(2).all(|w| {
+        matches!(w, [(_, a), (_, b)] if a.weight == b.weight || (if ascending { a.weight < b.weight } else { a.weight > b.weight }))
+    }) {
+        return Err(WireError::InvalidKnobValue);
+    }
+    Ok(indexed.into_iter().map(|(_, m)| m).collect())
 }
 /// Exact Go Header bytes; callers append chapter/module parts with one LF.
 pub fn render_root_context_v2(
@@ -679,11 +694,8 @@ document!(SkillManifest, validate_skill);
 document!(EnvMarker, validate_marker);
 impl ContextManifest {
     pub fn validate_root(&self, is_root: bool) -> Result<()> {
-        if !is_root && self.0.get("weights").is_some() {
-            Err(WireError::NonRootWeightsForbidden)
-        } else {
-            Ok(())
-        }
+        haligward_core::resolve::check_non_root_weights(is_root, self.0.get("weights").is_some())?;
+        Ok(())
     }
 }
 fn validate_context(v: &Value) -> Result<()> {
@@ -821,8 +833,9 @@ fn validate_marker(v: &Value) -> Result<()> {
     )?;
     let version = member(v, "version")?
         .as_u64()
-        .filter(|n| matches!(n, 1..=4 | 7))
         .ok_or(WireError::UnsupportedMarkerSchema)?;
+    let version_u16 = u16::try_from(version).map_err(|_| WireError::UnsupportedMarkerSchema)?;
+    haligward_core::homes_txn::marker_schema_readable(version_u16)?;
     if version != 7 && (v.get("codex_settings").is_some() || v.get("credential_source").is_some()) {
         return Err(WireError::UnsupportedMarkerSchema);
     }
@@ -1081,9 +1094,20 @@ impl FileSelection {
         }
         Ok(())
     }
-    fn permits(&self, path: &str) -> bool {
-        ((self.include.is_empty() && "SKILL.md agents references .skill_triggers assets templates examples data scripts agent-skill.json csk-skill.json".split_whitespace().any(|root| path == root || path.strip_prefix(root).is_some_and(|p| p.starts_with('/')))) || self.include.iter().any(|p| glob_matches(p, path)))
-            && !self.exclude.iter().any(|p| glob_matches(p, path))
+    fn includes(&self, path: &str) -> bool {
+        (self.include.is_empty()
+            && "SKILL.md agents references .skill_triggers assets templates examples data scripts agent-skill.json csk-skill.json"
+                .split_whitespace()
+                .any(|root| {
+                    path == root
+                        || path
+                            .strip_prefix(root)
+                            .is_some_and(|p| p.starts_with('/'))
+                }))
+            || self.include.iter().any(|p| glob_matches(p, path))
+    }
+    fn excludes(&self, path: &str) -> bool {
+        self.exclude.iter().any(|p| glob_matches(p, path))
     }
 }
 #[derive(Debug, Clone, Default)]
@@ -1105,18 +1129,27 @@ pub struct SkillIssue {
     pub severity: &'static str,
     pub path: String,
 }
+const MAX_SKILL_ISSUES: usize = 512;
+
 impl SkillFilter {
     /// Two independent gates: consumer includes cannot resurrect producer exclusions.
     pub fn select(&self, files: &BTreeMap<String, SkillFile>) -> Result<Vec<String>> {
+        self.select_refs(files)
+    }
+    pub fn select_refs<B: std::borrow::Borrow<SkillFile>>(
+        &self,
+        files: &BTreeMap<String, B>,
+    ) -> Result<Vec<String>> {
         self.producer.validate()?;
         self.consumer.validate()?;
         let mut selected = Vec::new();
         if files.len() > 16384
-            || files.values().map(|f| f.bytes.len()).sum::<usize>() > 64 * 1024 * 1024
+            || files.values().map(|f| f.borrow().bytes.len()).sum::<usize>() > 64 * 1024 * 1024
         {
             return Err(WireError::SkillBoundsExceeded);
         }
         for (path, file) in files {
+            let file = file.borrow();
             RepoRelPath::parse(path)?;
             if file.symlink {
                 return Err(WireError::PathEscapeRefused);
@@ -1125,75 +1158,171 @@ impl SkillFilter {
             let withheld = self.withheld.iter().any(|w| {
                 path.strip_prefix(w.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             });
-            if !excluded
-                && !withheld
-                && (path == "SKILL.md"
-                    || self.producer.permits(path) && self.consumer.permits(path))
-            {
+            let hard_excluded = excluded || withheld;
+            let is_required = path == "SKILL.md";
+            let decision = haligward_core::skills::decide_skill_file_admission(
+                hard_excluded,
+                is_required,
+                self.producer.includes(path),
+                self.producer.excludes(path),
+                self.consumer.includes(path),
+                self.consumer.excludes(path),
+            )?;
+            if matches!(decision, haligward_core::FileDecision::Include) {
                 selected.push(path.clone());
             }
         }
-        if !selected.iter().any(|p| p == "SKILL.md") {
-            return Err(WireError::RequiredSkillFileMissing);
-        }
+        haligward_core::skills::check_required_file_present(
+            selected.iter().any(|p| p == "SKILL.md"),
+        )?;
         Ok(selected)
     }
     pub fn check(&self, files: &BTreeMap<String, SkillFile>) -> Result<Vec<SkillIssue>> {
-        let selected = self.select(files)?;
+        self.check_refs(files)
+    }
+    pub fn check_refs<B: std::borrow::Borrow<SkillFile>>(
+        &self,
+        files: &BTreeMap<String, B>,
+    ) -> Result<Vec<SkillIssue>> {
+        let selected = self.select_refs(files)?;
+        let selected_set: BTreeSet<&str> = selected.iter().map(String::as_str).collect();
         let mut issues = Vec::new();
+        let mut seen: BTreeSet<(&'static str, &'static str, String)> = BTreeSet::new();
+        let (mut error_count, mut warn_count) = (0usize, 0usize);
+        let (mut errors_truncated, mut warns_truncated) = (false, false);
         let secrets = regex::Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}").map_err(|_| WireError::InvalidKnobValue)?;
         let links = regex::Regex::new(r"\[[^\]]*\]\(([^)\s]+)\)")
             .map_err(|_| WireError::InvalidKnobValue)?;
         for path in &selected {
-            let file = files.get(path).ok_or(WireError::RequiredSkillFileMissing)?;
+            let file = files
+                .get(path)
+                .ok_or(WireError::RequiredSkillFileMissing)?
+                .borrow();
             let text = String::from_utf8_lossy(&file.bytes);
-            let mut issue = |code, severity| {
-                issues.push(SkillIssue {
-                    code,
-                    severity,
-                    path: path.clone(),
-                })
-            };
+            let mut found: Vec<(&'static str, &'static str)> = Vec::new();
             if path == "SKILL.md" {
                 if file.bytes.len() > 24576 {
-                    issue("skill.skill_md_size_exceeded", "error");
+                    found.push(("skill.skill_md_size_exceeded", "error"));
                 } else if file.bytes.len() > 8192 {
-                    issue("skill.skill_md_size_warning", "warn");
+                    found.push(("skill.skill_md_size_warning", "warn"));
                 }
-                for cap in links.captures_iter(&text) {
-                    if let Some(target) = cap.get(1) {
-                        let target = target.as_str().split('#').next().unwrap_or_default();
-                        if !target.is_empty()
-                            && !target.contains("://")
-                            && !target.starts_with("mailto:")
-                            && !selected
-                                .iter()
-                                .any(|s| s == target.trim_start_matches("./"))
-                        {
-                            issue("skill.broken_relative_reference", "warn");
+                if !warns_truncated {
+                    for cap in links.captures_iter(&text) {
+                        if let Some(target) = cap.get(1) {
+                            let target = target.as_str().split('#').next().unwrap_or_default();
+                            if !target.is_empty()
+                                && !target.contains("://")
+                                && !target.starts_with("mailto:")
+                                && !selected_set.contains(target.trim_start_matches("./"))
+                            {
+                                found.push(("skill.broken_relative_reference", "warn"));
+                                break;
+                            }
                         }
                     }
                 }
             }
-            if text.chars().any(|c| matches!(c,'\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}')) { issue("skill.hidden_unicode_injection","error"); }
-            if secrets.is_match(&text) {
-                issue("skill.secret_detected", "error");
+            if !errors_truncated
+                && text.chars().any(|c| matches!(c,'\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{e0000}'..='\u{e007f}'))
+            {
+                found.push(("skill.hidden_unicode_injection", "error"));
             }
-            if path.starts_with("scripts/") {
+            if !errors_truncated && secrets.is_match(&text) {
+                found.push(("skill.secret_detected", "error"));
+            }
+            if !warns_truncated && path.starts_with("scripts/") {
                 if !text.lines().next().is_some_and(|l| {
                     l.strip_prefix("#!")
                         .is_some_and(|p| p.trim().starts_with('/'))
                 }) {
-                    issue("skill.script_missing_shebang", "warn");
+                    found.push(("skill.script_missing_shebang", "warn"));
                 }
                 if !file.executable {
-                    issue("skill.script_not_executable", "warn");
+                    found.push(("skill.script_not_executable", "warn"));
                 }
             }
+            for (code, severity) in found {
+                let is_error = severity == "error";
+                if is_error && errors_truncated || !is_error && warns_truncated {
+                    continue;
+                }
+                if !seen.insert((code, severity, path.clone())) {
+                    continue;
+                }
+                if is_error {
+                    if error_count >= MAX_SKILL_ISSUES {
+                        errors_truncated = true;
+                        continue;
+                    }
+                    error_count += 1;
+                } else {
+                    if warn_count >= MAX_SKILL_ISSUES {
+                        warns_truncated = true;
+                        continue;
+                    }
+                    warn_count += 1;
+                }
+                issues.push(SkillIssue {
+                    code,
+                    severity,
+                    path: path.clone(),
+                });
+            }
+        }
+        if errors_truncated {
+            issues.push(SkillIssue {
+                code: "skill.errors_truncated",
+                severity: "error",
+                path: String::new(),
+            });
+        }
+        if warns_truncated {
+            issues.push(SkillIssue {
+                code: "skill.issues_truncated",
+                severity: "warn",
+                path: String::new(),
+            });
         }
         Ok(issues)
     }
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootWeightError {
+    Duplicate(String),
+    Unknown(String),
+    Invalid(String),
+}
+/// Shared two-pass root-weight resolver for both installer and offline validator: pass 1 checks
+/// exact duplicates against direct root edges and case-folded duplicates within `weights`; pass 2
+/// enforces closure membership and `0..=2147483647` integer bounds.
+pub fn resolve_root_weights<F>(
+    direct: &BTreeMap<String, i64>,
+    weights: Option<&serde_json::Map<String, Value>>,
+    in_closure: F,
+) -> std::result::Result<BTreeMap<String, i64>, RootWeightError>
+where
+    F: Fn(&str) -> bool,
+{
+    let mut resolved = direct.clone();
+    let mut folded = BTreeSet::new();
+    for (name, _) in weights.into_iter().flatten() {
+        if resolved.contains_key(name) || !folded.insert(name.to_lowercase()) {
+            return Err(RootWeightError::Duplicate(name.clone()));
+        }
+    }
+    for (name, value) in weights.into_iter().flatten() {
+        if !in_closure(name) {
+            return Err(RootWeightError::Unknown(name.clone()));
+        }
+        let weight = value
+            .as_i64()
+            .filter(|w| (0..=i64::from(i32::MAX)).contains(w))
+            .ok_or_else(|| RootWeightError::Invalid(name.clone()))?;
+        resolved.insert(name.clone(), weight);
+    }
+    Ok(resolved)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum QuickValidateExit {
@@ -1285,58 +1414,249 @@ fn parse_frontmatter_map(yaml: &str) -> Option<BTreeMap<String, Option<String>>>
     Some(map)
 }
 
+/// Validate `SKILL.md` per `codex-quick-validate-v1` and return its validated `name`.
+pub fn quick_validate_name(skill_md: &[u8]) -> Option<String> {
+    if skill_md.len() > 24576 {
+        return None;
+    }
+    let text = std::str::from_utf8(skill_md).ok()?;
+    let rest = text.strip_prefix("---\n")?;
+    let (yaml, tail) = rest.split_once("\n---")?;
+    if !tail.is_empty() && !tail.starts_with('\n') {
+        return None;
+    }
+    let map = parse_frontmatter_map(yaml)?;
+    for k in map.keys() {
+        if !["name", "description", "license", "allowed-tools", "metadata", "compatibility", "triggers", "version", "tools", "globs"].contains(&k.as_str()) {
+            return None;
+        }
+    }
+    let name = map.get("name")?.as_deref()?;
+    let desc = map.get("description")?.as_deref()?;
+    let name_len = u32::try_from(name.len()).ok()?;
+    let desc_len = u32::try_from(desc.chars().count()).ok()?;
+    haligward_core::skills::check_codex_skill_bounds(name_len, desc_len, name.contains('\0') || desc.contains('\0')).ok()?;
+    if name.starts_with('-')
+        || name.ends_with('-')
+        || name.contains("--")
+        || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || desc.contains(['<', '>'])
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
 /// codex-quick-validate-v1 frontmatter contract; no filesystem or execution.
 pub fn quick_validate(skill_md: &[u8]) -> QuickValidateExit {
-    fn valid(bytes: &[u8]) -> Option<()> {
-        if bytes.len() > 24576 {
-            return None;
+    if quick_validate_name(skill_md).is_some() { QuickValidateExit::Valid } else { QuickValidateExit::Invalid }
+}
+
+/// SemVer 2.0 precedence over `MAJOR.MINOR.PATCH[-pre]`; build metadata is never a candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemVer { pub core: [u64; 3], pub pre: Vec<PreId> }
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PreId { Num(u64), Alpha(String) }
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.core, self.pre.is_empty(), &self.pre).cmp(&(other.core, other.pre.is_empty(), &other.pre))
+    }
+}
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) }
+}
+/// One coerced comparator: `want` ordering (or equality when `inclusive`) against `version`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SemVerComparator { pub want: std::cmp::Ordering, pub inclusive: bool, pub version: SemVer }
+fn sv_num(part: &str) -> Option<u64> {
+    let ok = (part == "0" || !part.starts_with('0')) && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    ok.then(|| part.parse().ok())?
+}
+fn sv_pre(text: &str) -> Option<Vec<PreId>> {
+    text.split('.').map(|id| match id {
+        "" => None,
+        _ if id.bytes().all(|b| b.is_ascii_digit()) => sv_num(id).map(PreId::Num),
+        _ if id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => Some(PreId::Alpha(id.into())),
+        _ => None,
+    }).collect()
+}
+pub fn parse_semver(text: &str) -> Option<SemVer> {
+    let (core, pre) = match text.split_once('-') { Some((c, p)) => (c, sv_pre(p)?), None => (text, Vec::new()) };
+    let mut parts = core.split('.').map(sv_num);
+    let version = SemVer { core: [parts.next()??, parts.next()??, parts.next()??], pre };
+    parts.next().is_none().then_some(version)
+}
+fn sv_primitive(text: &str) -> Option<Vec<Option<SemVerComparator>>> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let op = ["<=", ">=", "<", ">", "=", "^", "~"].into_iter().find(|op| text.starts_with(op)).unwrap_or("");
+    let rest = text.strip_prefix(op)?;
+    let rest = rest.strip_prefix('v').unwrap_or(rest);
+    let (core, pre) = match rest.split_once('-') { Some((c, p)) => (c, sv_pre(p)?), None => (rest, Vec::new()) };
+    let (mut nums, mut wild) = (Vec::new(), false);
+    for (index, part) in core.split('.').enumerate() {
+        if index > 2 { return None; }
+        if matches!(part, "*" | "x" | "X") { wild = true; } else if wild { sv_num(part)?; } else { nums.push(sv_num(part)?); }
+    }
+    let at = |n: usize| nums.get(n).copied().unwrap_or(0);
+    if nums.is_empty() { return (!matches!(op, ">" | "<") && pre.is_empty()).then(|| vec![None]); }
+    if !pre.is_empty() && nums.len() != 3 { return None; }
+    let (major, minor, patch) = (at(0), at(1), at(2));
+    let (has_minor, has_patch) = (nums.len() > 1, nums.len() > 2);
+    let full = SemVer { core: [major, minor, patch], pre };
+    let stable = |core| SemVer { core, pre: Vec::new() };
+    let bound = |core| SemVer { core, pre: vec![PreId::Num(0)] };
+    let c = |want, inclusive, version| Some(SemVerComparator { want, inclusive, version });
+    let next_major = || Some([major.checked_add(1)?, 0, 0]);
+    let next_minor = || Some([major, minor.checked_add(1)?, 0]);
+    let next_wild = || if has_minor { next_minor() } else { next_major() };
+    Some(match op {
+        "" | "=" if has_patch => vec![c(Equal, true, full)],
+        "" | "=" => vec![c(Greater, true, full), c(Less, false, bound(next_wild()?))],
+        ">=" => vec![c(Greater, true, full)],
+        ">" if has_patch => vec![c(Greater, false, full)],
+        ">" => vec![c(Greater, true, stable(next_wild()?))],
+        "<" if has_patch => vec![c(Less, false, full)],
+        "<" => vec![c(Less, false, bound([major, if has_minor { minor } else { 0 }, 0]))],
+        "<=" if has_patch => vec![c(Less, true, full)],
+        "<=" => vec![c(Less, false, bound(next_wild()?))],
+        "^" => {
+            let upper = if major != 0 || !has_minor { next_major()? } else if minor != 0 || !has_patch { [0, minor.checked_add(1)?, 0] } else { [0, 0, patch.checked_add(1)?] };
+            vec![c(Greater, true, full), c(Less, false, bound(upper))]
         }
-        let text = std::str::from_utf8(bytes).ok()?;
-        let rest = text.strip_prefix("---\n")?;
-        let (yaml, tail) = rest.split_once("\n---")?;
-        if !tail.is_empty() && !tail.starts_with('\n') {
-            return None;
+        _ => vec![c(Greater, true, full), c(Less, false, bound(next_wild()?))],
+    })
+}
+/// `||`-joined sets of space- or comma-separated comparators; `latest` spells `*`.
+pub fn parse_semver_range(text: &str) -> Option<Vec<Vec<Option<SemVerComparator>>>> {
+    if text.is_empty() || text.trim() != text || text.contains(['\t', '\r', '\n']) { return None; }
+    if text == "latest" { return Some(vec![vec![None]]); }
+    text.split("||").map(|set| {
+        let sets = set.split([' ', ',']).filter(|p| !p.is_empty()).map(sv_primitive).collect::<Option<Vec<_>>>()?;
+        (!sets.is_empty()).then(|| sets.into_iter().flatten().collect())
+    }).collect()
+}
+pub fn semver_satisfies(range: &[Vec<Option<SemVerComparator>>], version: &SemVer) -> bool {
+    range.iter().any(|set| {
+        set.iter().flatten().all(|c| { let o = version.cmp(&c.version); o == c.want || c.inclusive && o == std::cmp::Ordering::Equal })
+            && (version.pre.is_empty() || set.iter().flatten().any(|c| !c.version.pre.is_empty() && c.version.core == version.core))
+    })
+}
+/// Offline `git-check-ref-format(1)` rules for fully qualified Git refs (`refs/tags/*`, `refs/heads/*`).
+pub fn is_valid_git_ref_format(refname: &str) -> bool {
+    if !refname.contains('/') || refname.starts_with('/') || refname.ends_with('/') || refname.ends_with('.')
+        || refname.contains("//") || refname.contains("..") || refname.contains("@{") || refname == "@"
+        || refname.bytes().any(|b| b < 0x20 || b == 0x7f || b" ~^:?*[\\".contains(&b))
+    {
+        return false;
+    }
+    refname.split('/').all(|seg| !seg.is_empty() && !seg.starts_with('.') && !seg.ends_with(".lock"))
+}
+/// Half-open canonical interval `[lo, hi)` (`hi == None` means unbounded above).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SemVerInterval<T>(pub T, pub Option<T>);
+/// Canonical denotational representation of a SemVer range: disjoint merged half-open intervals
+/// over stable `[u64; 3]` cores plus per-core disjoint merged half-open intervals over `Vec<PreId>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NormalizedSemVerRange {
+    pub stable: Vec<SemVerInterval<[u64; 3]>>,
+    pub prereleases: BTreeMap<[u64; 3], Vec<SemVerInterval<Vec<PreId>>>>,
+    pub latest_fallback: bool,
+}
+fn next_core(c: [u64; 3]) -> Option<[u64; 3]> {
+    if let Some(p) = c[2].checked_add(1) { Some([c[0], c[1], p]) }
+    else if let Some(m) = c[1].checked_add(1) { Some([c[0], m, 0]) }
+    else { c[0].checked_add(1).map(|maj| [maj, 0, 0]) }
+}
+fn next_pre(mut p: Vec<PreId>) -> Vec<PreId> { p.push(PreId::Num(0)); p }
+fn merge_half_open<T: Ord>(mut ivs: Vec<SemVerInterval<T>>) -> Vec<SemVerInterval<T>> {
+    ivs.retain(|SemVerInterval(lo, hi)| hi.as_ref().is_none_or(|b| lo < b));
+    ivs.sort();
+    let mut out: Vec<SemVerInterval<T>> = Vec::new();
+    for SemVerInterval(lo, hi) in ivs {
+        if let Some(SemVerInterval(_, phi)) = out.last_mut() && phi.as_ref().is_none_or(|a| a >= &lo) {
+            if phi.as_ref().is_some_and(|a| hi.as_ref().is_none_or(|b| b > a)) { *phi = hi; }
+            continue;
         }
-        let map = parse_frontmatter_map(yaml)?;
-        for k in map.keys() {
-            if ![
-                "name",
-                "description",
-                "license",
-                "allowed-tools",
-                "metadata",
-                "compatibility",
-                "triggers",
-                "version",
-                "tools",
-                "globs",
-            ]
-            .contains(&k.as_str())
-            {
-                return None;
+        out.push(SemVerInterval(lo, hi));
+    }
+    out
+}
+fn normalize_semver_range(range: &[Vec<Option<SemVerComparator>>], latest_fallback: bool) -> NormalizedSemVerRange {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let mut stable_ivs = Vec::new();
+    let mut pre_ivs: BTreeMap<[u64; 3], Vec<SemVerInterval<Vec<PreId>>>> = BTreeMap::new();
+    for set in range {
+        let (mut s_lo, mut s_hi, mut s_empty) = ([0, 0, 0], None, false);
+        let (mut lo_v, mut hi_v) = (None::<(SemVer, bool)>, None::<(SemVer, bool)>);
+        let mut raw_pre = BTreeSet::new();
+        let tight = |cur: &mut Option<(SemVer, bool)>, v: SemVer, inc: bool, is_lo: bool| {
+            if cur.as_ref().is_none_or(|(cv, ci)| if is_lo { v > *cv || (v == *cv && !inc && *ci) } else { v < *cv || (v == *cv && !inc && *ci) }) {
+                *cur = Some((v, inc));
+            }
+        };
+        for c in set.iter().flatten() {
+            if !c.version.pre.is_empty() { raw_pre.insert(c.version.core); }
+            match c.want {
+                Equal => { tight(&mut lo_v, c.version.clone(), true, true); tight(&mut hi_v, c.version.clone(), true, false); }
+                Greater => tight(&mut lo_v, c.version.clone(), c.inclusive, true),
+                Less => tight(&mut hi_v, c.version.clone(), c.inclusive, false),
             }
         }
-        let name = map.get("name")?.as_deref()?;
-        let desc = map.get("description")?.as_deref()?;
-        if name.is_empty()
-            || name.len() > 64
-            || name.starts_with('-')
-            || name.ends_with('-')
-            || name.contains("--")
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || desc.is_empty()
-            || desc.chars().count() > 1024
-            || desc.contains(['<', '>'])
-        {
-            return None;
+        if let Some((v, inc)) = &lo_v {
+            if !v.pre.is_empty() || *inc { s_lo = v.core; }
+            else if let Some(n) = next_core(v.core) { s_lo = n; } else { s_empty = true; }
         }
-        Some(())
+        if let Some((v, inc)) = &hi_v {
+            if !v.pre.is_empty() || !*inc { s_hi = Some(v.core); } else { s_hi = next_core(v.core); }
+        }
+        if !s_empty { stable_ivs.push(SemVerInterval(s_lo, s_hi)); }
+        for core in raw_pre {
+            let lo = match &lo_v {
+                None => Some(vec![PreId::Num(0)]),
+                Some((v, _)) if v.core < core => Some(vec![PreId::Num(0)]),
+                Some((v, inc)) if v.core == core && !v.pre.is_empty() => Some(if *inc { v.pre.clone() } else { next_pre(v.pre.clone()) }),
+                _ => None,
+            };
+            let hi = match &hi_v {
+                None => Some(None),
+                Some((v, _)) if v.core > core || (v.core == core && v.pre.is_empty()) => Some(None),
+                Some((v, inc)) if v.core == core => Some(Some(if *inc { next_pre(v.pre.clone()) } else { v.pre.clone() })),
+                _ => None,
+            };
+            if let (Some(l), Some(h)) = (lo, hi) { pre_ivs.entry(core).or_default().push(SemVerInterval(l, h)); }
+        }
     }
-    if valid(skill_md).is_some() {
-        QuickValidateExit::Valid
-    } else {
-        QuickValidateExit::Invalid
+    let prereleases = pre_ivs.into_iter().filter_map(|(c, ivs)| { let m = merge_half_open(ivs); (!m.is_empty()).then_some((c, m)) }).collect();
+    NormalizedSemVerRange { stable: merge_half_open(stable_ivs), prereleases, latest_fallback }
+}
+/// Normalized dependency selector shared by installer (`declared_reference`) and offline validator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclaredSelector {
+    Default,
+    Revision(String),
+    Tag(String),
+    Range(NormalizedSemVerRange),
+}
+pub fn parse_declared_selector(declaration: &Value) -> std::result::Result<(DeclaredSelector, Option<String>), &'static str> {
+    let text = |key| declaration.get(key).map(|v| v.as_str().ok_or("ref"));
+    match (text("revision"), text("tag"), text("range")) {
+        (Some(rev), None, None) => {
+            let rev = rev?;
+            if !crate::sshsig::object_id(rev) { return Err("invalid git object id"); }
+            Ok((DeclaredSelector::Revision(rev.to_owned()), Some(rev.to_owned())))
+        }
+        (None, Some(tag), None) => {
+            let tag = tag?;
+            if tag.strip_prefix("refs/tags/").is_none_or(str::is_empty) { return Err("tag requires refs/tags/"); }
+            if !is_valid_git_ref_format(tag) { return Err("invalid git ref format"); }
+            Ok((DeclaredSelector::Tag(tag.to_owned()), Some(tag.to_owned())))
+        }
+        (None, None, Some(range)) => {
+            let range = range?;
+            let comparators = parse_semver_range(range).ok_or("invalid semver range")?;
+            Ok((DeclaredSelector::Range(normalize_semver_range(&comparators, range == "latest")), Some(format!("range:{range}"))))
+        }
+        (None, None, None) => Ok((DeclaredSelector::Default, None)),
+        _ => Err("ambiguous revision and tag"),
     }
 }

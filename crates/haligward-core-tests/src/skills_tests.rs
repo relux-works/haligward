@@ -34,15 +34,15 @@ fn skill_file_admission_exhaustive() {
                             let expected = if hard && req {
                                 Err(CoreError::HardExcludedSkillPath)
                             } else if hard {
-                                Ok(false)
-                            } else if req {
-                                Ok(true)
+                                Ok(FileDecision::Exclude)
+                            } else if req || (pi && !pe && ci && !ce) {
+                                Ok(FileDecision::Include)
                             } else {
-                                Ok(pi && !pe && ci && !ce)
+                                Ok(FileDecision::Exclude)
                             };
                             assert_eq!(got, expected, "{hard} {req} {pi} {pe} {ci} {ce}");
                             if hard {
-                                assert_ne!(got, Ok(true));
+                                assert_ne!(got, Ok(FileDecision::Include));
                             }
                         }
                     }
@@ -115,22 +115,27 @@ fn skill_admission_matrix() {
 }
 
 // Claim (HW-CORE-012): with valid bounds and isolation, a capability set is admitted iff
-// each of the 5 bits is declared or enforceable (exhaustive over 6-bit declared x
-// enforceable, so a stray 0x20 never substitutes for a missing bit); a non-isolated
-// request is denied even with every bit declared.
+// both bitmasks stay within 0x1F (stray bits rejected at parse time) AND each of the 5 bits
+// is declared or enforceable; a non-isolated request is denied even with every bit declared.
 #[test]
 fn skill_capability_matrix() {
     let denied = Err(CoreError::SkillCapabilityDenied);
     for declared in 0..0x40 {
         for enforceable in 0..0x40 {
+            let parsed = caps(declared, enforceable);
+            if declared > SKILL_CAP_ALL_MASK || enforceable > SKILL_CAP_ALL_MASK {
+                assert_eq!(parsed, Err(CoreError::SkillCapabilityDenied), "{declared} {enforceable}");
+                continue;
+            }
             let mask = declared | enforceable;
             let covered = [0x01, 0x02, 0x04, 0x08, 0x10].iter().all(|b| mask & b != 0);
             let expected = if covered { Ok(()) } else { denied };
-            let got = evaluate_skill_capability(caps(declared, enforceable), req(30, 31, 1, true));
+            let got = parsed.and_then(|set| evaluate_skill_capability(set, req(30, 31, 1, true)));
             assert_eq!(got, expected, "{declared} {enforceable}");
         }
     }
-    let open = evaluate_skill_capability(caps(SKILL_CAP_ALL_MASK, 0), req(30, 31, 1, false));
+    let open = caps(SKILL_CAP_ALL_MASK, 0)
+        .and_then(|set| evaluate_skill_capability(set, req(30, 31, 1, false)));
     assert_eq!(open, denied);
 }
 
@@ -153,9 +158,11 @@ fn skill_exec_bounds_table() {
         (30, 31, max, Ok(())),
         (30, 31, max + 1, eb),
     ] {
-        let got = evaluate_skill_capability(caps(SKILL_CAP_ALL_MASK, 0), req(t, p, out, true));
+        let got = caps(SKILL_CAP_ALL_MASK, 0)
+            .and_then(|set| evaluate_skill_capability(set, req(t, p, out, true)));
         assert_eq!(got, expected, "{t} {p} {out}");
-        let bare = evaluate_skill_capability(caps(0, 0), req(t, p, out, false));
+        let bare = caps(0, 0)
+            .and_then(|set| evaluate_skill_capability(set, req(t, p, out, false)));
         assert!(expected.is_ok() || bare == expected, "{t} {p} {out}");
     }
     let budget = 6 * u64::from(MAX_SKILL_OUTPUT_BYTES) + 0x1000;

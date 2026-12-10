@@ -805,15 +805,15 @@ fn parity_ceilings(m: &loc::Measurement) -> Result<(), String> {
     }
 }
 
-// Proves (`HW-PARITY-008`): the ceilings are the amended ones (production <= 20,930, tests <=
-// 14,000, grand total <= 34,930), the real workspace is within all of them, Gate 4 is green and
-// the strip boundary reports zero hits.
+// Proves (`SPEC-027` `HW-VREPO-008`, superseding `HW-PARITY-008`): the ceilings are the amended
+// ones (production <= 25,000, tests <= 16,500, grand total <= 41,500), the real workspace is
+// within all of them, Gate 4 is green and the strip boundary reports zero hits.
 #[test]
 fn conf015_gate4_amended_ceilings_and_strip_boundary() -> TestResult {
     let c = loc::Ceilings::SPEC;
     assert_eq!(
         (c.total, c.tests, c.grand_total, c.core, c.shell, c.lean),
-        (20_930, 14_000, 34_930, 7_490, 9_640, 3_800)
+        (25_000, 16_500, 41_500, 7_490, 10_800, 5_200)
     );
     let ctx = ctx();
     let m = loc::measure(&ctx.workspace_root)?;
@@ -830,27 +830,27 @@ fn conf015_gate4_amended_ceilings_and_strip_boundary() -> TestResult {
 fn conf015_control_parity_ceilings_detect_overflow() {
     let at = loc::Measurement {
         core: 7_490,
-        shell: 9_640,
-        std_other: 0,
-        lean: 3_800,
-        tests: 14_000,
+        shell: 10_800,
+        std_other: 1_510,
+        lean: 5_200,
+        tests: 16_500,
         conformance: 0,
     };
-    assert_eq!(at.production(), 20_930);
-    assert_eq!(at.grand_total(), 34_930);
+    assert_eq!(at.production(), 25_000);
+    assert_eq!(at.grand_total(), 41_500);
     assert!(parity_ceilings(&at).is_ok());
     let cases = [
         (
             loc::Measurement {
-                tests: 14_001,
+                tests: 16_501,
                 ..at
             },
             "tests",
         ),
-        (loc::Measurement { std_other: 1, ..at }, "production"),
+        (loc::Measurement { std_other: 1_511, ..at }, "production"),
         (loc::Measurement { core: 7_491, ..at }, "core"),
-        (loc::Measurement { shell: 9_641, ..at }, "shell"),
-        (loc::Measurement { lean: 3_801, ..at }, "lean"),
+        (loc::Measurement { shell: 10_801, ..at }, "shell"),
+        (loc::Measurement { lean: 5_201, ..at }, "lean"),
     ];
     for (m, label) in cases {
         let result = parity_ceilings(&m);
@@ -860,7 +860,7 @@ fn conf015_control_parity_ceilings_detect_overflow() {
         );
     }
     let over_tests = loc::Measurement {
-        tests: 14_001,
+        tests: 16_501,
         ..at
     };
     assert!(parity_ceilings(&over_tests).is_err_and(|e| e.contains("grand_total")));

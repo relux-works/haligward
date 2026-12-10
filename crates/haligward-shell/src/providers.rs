@@ -1,9 +1,12 @@
 //! Closed provider registry. Executables are replaceable; policy decisions remain in core.
-use crate::{Result, ShellError, config_store::ConfigStore};
+use crate::{
+    Result, ShellError,
+    config_store::{ConfigStore, LoadedConfig},
+};
 use haligward_core::{
     CoreError, Harness, MAX_PROVIDER_RESPONSE_BYTES, ObservationKind, ProviderRole,
-    SkillCapabilitySet, SkillExecRequest, evaluate_skill_admission, evaluate_skill_capability,
-    homes_txn::validate_provider_timeout, policy,
+    SkillExecRequest, evaluate_skill_admission, evaluate_skill_capability,
+    homes_txn::validate_provider_timeout, parse_skill_capability_set, policy,
 };
 use haligward_wire::{
     WireError,
@@ -55,6 +58,14 @@ impl ProviderRunner {
             .store
             .load_effective()
             .map_err(|_| CoreError::ConfigUnavailable)?;
+        self.resolve_loaded(role, explicit, &loaded)
+    }
+    pub fn resolve_loaded(
+        &self,
+        role: ProviderRole,
+        explicit: Option<&str>,
+        loaded: &LoadedConfig,
+    ) -> Result<ProviderEntry> {
         let (env_key, default) = role_defaults(role);
         let env = std::env::var_os(env_key);
         policy::evaluate_provider_env_override(loaded.posture(), env.is_some())?;
@@ -154,12 +165,26 @@ impl ProviderRunner {
             .map_err(|_| WireError::ProviderInvalidResponse.into())
     }
     pub fn runtime_home_plan(&self, request: &HomePlanRequest) -> Result<HomePlanResult> {
+        let loaded = self
+            .store
+            .load_effective()
+            .map_err(|_| CoreError::ConfigUnavailable)?;
+        self.runtime_home_plan_loaded(request, &loaded)
+    }
+    pub fn runtime_home_plan_loaded(
+        &self,
+        request: &HomePlanRequest,
+        loaded: &LoadedConfig,
+    ) -> Result<HomePlanResult> {
         Harness::parse(&request.harness)?;
-        let value = self.invoke_role(
-            ProviderRole::RuntimeProvider,
+        let entry = self.resolve_loaded(ProviderRole::RuntimeProvider, None, loaded)?;
+        let value = json_ccj::parse(&execute(
+            &entry,
             &["home-plan".into()],
             &serde_json::to_vec(request)?,
-        )?;
+            false,
+        )?)
+        .map_err(|_| WireError::ProviderInvalidResponse)?;
         let result = HomePlanResult::parse(&json_ccj::canonical(&value)?)?;
         if Harness::parse(&result.harness)? != Harness::parse(&request.harness)?
             || result.op != request.op
@@ -191,6 +216,13 @@ impl ProviderRunner {
     }
     pub fn skill_runtime_capabilities(&self, explicit: Option<&str>) -> Result<SkillRuntimeCapabilities> {
         skill_capabilities(&self.resolve(ProviderRole::SkillRuntime, explicit)?)
+    }
+    pub fn skill_runtime_capabilities_loaded(
+        &self,
+        explicit: Option<&str>,
+        loaded: &LoadedConfig,
+    ) -> Result<SkillRuntimeCapabilities> {
+        skill_capabilities(&self.resolve_loaded(ProviderRole::SkillRuntime, explicit, loaded)?)
     }
     pub fn skill_runtime_check(
         &self,
@@ -249,7 +281,8 @@ impl ProviderRunner {
         let isolated = caps.attests.env_clear && caps.attests.cwd_confined && caps.attests.argv_only;
         let bounds =
             SkillExecRequest { timeout_seconds, provider_timeout_seconds, max_output_bytes, isolated };
-        evaluate_skill_capability(SkillCapabilitySet { declared, enforceable }, bounds)?;
+        let caps_set = parse_skill_capability_set(declared, enforceable)?;
+        evaluate_skill_capability(caps_set, bounds)?;
         let mut bound = req.clone();
         bound.interpreter_path = self.interpreter_pin(req)?;
         Ok((entry, bound))

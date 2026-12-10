@@ -26,16 +26,26 @@ fn harness_catalog_closed() {
 // effects; with all enabled, every harness is allowed (positive control).
 #[test]
 fn disabled_harness_zero_effect() {
-    for h in HARNESSES {
-        assert_eq!(
-            harness_effect_allowed(0, h),
-            Err(CoreError::HarnessDisabled)
-        );
-        assert_eq!(harness_effect_allowed(HARNESS_ALL_MASK, h), Ok(()));
-        assert_eq!(
-            harness_effect_allowed(HARNESS_ALL_MASK & !harness_bit(h), h),
-            Err(CoreError::HarnessDisabled)
-        );
+    let empty = parse_harness_mask(0);
+    assert!(empty.is_ok());
+    let all = parse_harness_mask(HARNESS_ALL_MASK);
+    assert!(all.is_ok());
+    if let (Ok(empty), Ok(all)) = (empty, all) {
+        assert_eq!(harness_mask_bits(empty), 0);
+        assert_eq!(harness_mask_bits(all), HARNESS_ALL_MASK);
+        for h in HARNESSES {
+            assert_eq!(
+                harness_effect_allowed(empty, h),
+                Err(CoreError::HarnessDisabled)
+            );
+            assert_eq!(harness_effect_allowed(all, h), Ok(()));
+            if let Ok(without) = parse_harness_mask(HARNESS_ALL_MASK & !harness_bit(h)) {
+                assert_eq!(
+                    harness_effect_allowed(without, h),
+                    Err(CoreError::HarnessDisabled)
+                );
+            }
+        }
     }
 }
 
@@ -141,19 +151,23 @@ proptest! {
     // harness bit is set; otherwise it is refused as harness_disabled.
     #[test]
     fn effect_allowed_iff_bit_set(mask in 0u32..=0xF, h in any_harness()) {
-        let r = harness_effect_allowed(mask, h);
-        if mask & harness_bit(h) != 0 {
-            prop_assert_eq!(r, Ok(()));
-        } else {
-            prop_assert_eq!(r, Err(CoreError::HarnessDisabled));
+        let parsed = parse_harness_mask(mask);
+        prop_assert!(parsed.is_ok());
+        if let Ok(parsed) = parsed {
+            prop_assert_eq!(harness_mask_bits(parsed), mask);
+            let r = harness_effect_allowed(parsed, h);
+            if mask & harness_bit(h) != 0 {
+                prop_assert_eq!(r, Ok(()));
+            } else {
+                prop_assert_eq!(r, Err(CoreError::HarnessDisabled));
+            }
         }
     }
 
-    // Claim: masks with bits outside the closed catalog are refused for every
-    // harness, even when the harness's own bit is set.
+    // Claim: masks with bits outside the closed catalog are refused at parse time.
     #[test]
-    fn out_of_catalog_mask_refused(mask in 0x10u32.., h in any_harness()) {
-        prop_assert_eq!(harness_effect_allowed(mask, h), Err(CoreError::UnsupportedHarness));
+    fn out_of_catalog_mask_refused(mask in 0x10u32..) {
+        prop_assert_eq!(parse_harness_mask(mask), Err(CoreError::UnsupportedHarness));
     }
 
     // Claim: across any begin/commit attempt followed by a crash and repeated

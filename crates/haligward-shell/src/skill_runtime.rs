@@ -5,7 +5,9 @@
 //! script stays in this runner's process group, which the host reaps even if this runner is
 //! stopped; run standalone, the script gets its own group, reaped on every return.
 use crate::{Result, ShellError, providers::{HOST_PGID_OWNED, run_bounded}};
-use haligward_core::{CoreError, SkillCapabilitySet, SkillExecRequest, evaluate_skill_capability};
+use haligward_core::{
+    CoreError, SkillExecRequest, evaluate_skill_capability, parse_skill_capability_set,
+};
 use haligward_wire::providers_wire::{RuntimeInterpreter, SKILL_RUNTIME_PROTOCOL, SkillMode};
 use haligward_wire::providers_wire::{SkillRuntimeExecRequest, SkillRuntimeExecResponse};
 use haligward_wire::{WireError, json_ccj};
@@ -90,7 +92,8 @@ fn prepare(req: &SkillRuntimeExecRequest) -> Result<(PathBuf, PathBuf, PathBuf)>
     let &SkillRuntimeExecRequest { timeout_seconds, max_output_bytes, .. } = req;
     let (provider_timeout_seconds, isolated) = (301, true);
     let bounds = SkillExecRequest { timeout_seconds, provider_timeout_seconds, max_output_bytes, isolated };
-    evaluate_skill_capability(SkillCapabilitySet { declared, enforceable }, bounds)?;
+    let caps_set = parse_skill_capability_set(declared, enforceable)?;
+    evaluate_skill_capability(caps_set, bounds)?;
     let interpreter = Path::new(&req.interpreter_path);
     if !interpreter.is_absolute()
         || fs::canonicalize(interpreter).ok().as_deref() != Some(interpreter)

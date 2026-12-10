@@ -77,9 +77,13 @@ fn parse_key_blob(blob: &[u8]) -> Result<PublicKey> {
     let mut r = Reader(blob);
     let name = std::str::from_utf8(r.string()?).map_err(|_| WireError::InvalidSshSig)?;
     let algorithm = SignerAlg::from_name(name);
-    if !matches!(algorithm, SignerAlg::SshEd25519 | SignerAlg::SkSshEd25519) {
-        return Err(WireError::SignerAlgUnsupported);
-    }
+    let core_alg = match &algorithm {
+        SignerAlg::SshEd25519 => haligward_core::SigAlg::SshEd25519,
+        SignerAlg::SkSshEd25519 => haligward_core::SigAlg::SkSshEd25519,
+        SignerAlg::ReservedPq(_) => haligward_core::SigAlg::ReservedPq,
+        SignerAlg::Unsupported(_) => haligward_core::SigAlg::Unknown,
+    };
+    haligward_core::sig::admit_sig_algorithm(haligward_core::Posture::Hardened, core_alg)?;
     let key = r.string()?.try_into().map_err(|_| WireError::InvalidSshSig)?;
     let application = if matches!(algorithm, SignerAlg::SkSshEd25519) { Some(r.string()?.to_vec()) } else { None };
     r.done()?;
@@ -96,9 +100,13 @@ pub fn parse_public_key(line: &str) -> Result<PublicKey> {
     }
     let mut fields = line.split_whitespace();
     let name = fields.next().ok_or(WireError::InvalidSshSig)?;
-    if !matches!(SignerAlg::from_name(name), SignerAlg::SshEd25519 | SignerAlg::SkSshEd25519) {
-        return Err(WireError::SignerAlgUnsupported);
-    }
+    let core_alg = match SignerAlg::from_name(name) {
+        SignerAlg::SshEd25519 => haligward_core::SigAlg::SshEd25519,
+        SignerAlg::SkSshEd25519 => haligward_core::SigAlg::SkSshEd25519,
+        SignerAlg::ReservedPq(_) => haligward_core::SigAlg::ReservedPq,
+        SignerAlg::Unsupported(_) => haligward_core::SigAlg::Unknown,
+    };
+    haligward_core::sig::admit_sig_algorithm(haligward_core::Posture::Hardened, core_alg)?;
     let blob = STANDARD.decode(fields.next().ok_or(WireError::InvalidSshSig)?).map_err(|_| WireError::InvalidSshSig)?;
     let key = parse_key_blob(&blob)?;
     if key.algorithm != SignerAlg::from_name(name) {
@@ -373,8 +381,10 @@ pub fn extract_git_tag_signed_payload_for_tag(
     Ok(signed)
 }
 pub fn verify_git_tag(object: &[u8], selected_commit: &str, trusted: &[PublicKey]) -> Result<()> {
-    let (signed, _) = extract_git_tag_signed_payload_and_target(object, selected_commit)?;
-    SshSig::parse_armor(&signed.signature)?.verify(&signed.payload, "git", trusted)
+    let (signed, target) = extract_git_tag_signed_payload_and_target(object, selected_commit)?;
+    SshSig::parse_armor(&signed.signature)?.verify(&signed.payload, "git", trusted)?;
+    haligward_core::sig::check_tag_commit_binding(true, true, target == selected_commit)?;
+    Ok(())
 }
 pub fn verify_git_commit(object: &[u8], trusted: &[PublicKey]) -> Result<()> {
     let signed = extract_git_commit_signed_payload(object)?;

@@ -45,12 +45,31 @@ pub fn is_supported_read_schema(schema: u16) -> bool {
         || schema == SCHEMA_V12
 }
 
-fn check_supported_schema(schema: u16) -> Result<(), CoreError> {
-    if is_supported_read_schema(schema) {
-        Ok(())
+/// Validated machine-config schema carrier in `{1, 2, 3, 5, 7, 11, 12}`.
+/// Private field enforces parsing via `parse_supported_config_schema`.
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct SupportedConfigSchema {
+    raw: u16,
+}
+
+/// Parses a raw machine-config schema version into a validated `SupportedConfigSchema`.
+pub fn parse_supported_config_schema(raw: u16) -> Result<SupportedConfigSchema, CoreError> {
+    if is_supported_read_schema(raw) {
+        Ok(SupportedConfigSchema { raw })
     } else {
         Err(CoreError::UnsupportedSchemaVersion)
     }
+}
+
+/// Extracts the validated numeric schema version from a `SupportedConfigSchema`.
+pub fn supported_config_schema_raw(schema: SupportedConfigSchema) -> u16 {
+    schema.raw
+}
+
+fn check_supported_schema(schema: u16) -> Result<(), CoreError> {
+    let _parsed = parse_supported_config_schema(schema)?;
+    Ok(())
 }
 
 fn schema_max(a: u16, b: u16) -> u16 {
@@ -97,7 +116,7 @@ fn check_not_locked(locked: bool) -> Result<(), CoreError> {
     }
 }
 
-/// Validates one knob edit and returns the promoted schema.
+/// Validates one knob edit and returns the validated promoted schema.
 ///
 /// `dry_run` is intentionally not consulted: a dry run executes exactly the
 /// same validation as an apply and only the durable write is skipped by the
@@ -107,7 +126,8 @@ pub fn validate_knob_edit(
     current_schema: u16,
     locked: bool,
     _dry_run: bool,
-) -> Result<u16, CoreError> {
+) -> Result<SupportedConfigSchema, CoreError> {
     check_not_locked(locked)?;
-    promote_schema_monotone(current_schema, kind)
+    let promoted = promote_schema_monotone(current_schema, kind)?;
+    Ok(SupportedConfigSchema { raw: promoted })
 }

@@ -5,9 +5,9 @@ use crate::{
     wire_cases,
 };
 use haligward_core::{
-    self as hc, CoreError, Harness, KnobKind, ObservationKind, Posture, ProfileSelKind,
-    PublicationPhase, SigAlg, SkillCapabilitySet, SkillExecRequest, SkillRuntimeMode, Verdict,
-    VerdictKind,
+    self as hc, CoreError, FileDecision, Harness, KnobKind, ObservationKind, Posture,
+    ProfileSelKind, PublicationPhase, SigAlg, SkillExecRequest, SkillRuntimeMode,
+    SourceTrustInput, SystemPolicyDecision, Verdict, VerdictKind,
 };
 use haligward_wire::{
     WireError, agentquery,
@@ -254,18 +254,18 @@ fn run(op: &str, args: &Value) -> Op {
             a.u32("advertised")?,
             a.bool("source_verified")?,
         )),
-        "skill_capability" => unit(hc::evaluate_skill_capability(
-            SkillCapabilitySet {
-                declared: a.u32("declared")?,
-                enforceable: a.u32("enforceable")?,
-            },
-            SkillExecRequest {
-                timeout_seconds: a.u32("timeout_seconds")?,
-                provider_timeout_seconds: a.u32("provider_timeout_seconds")?,
-                max_output_bytes: a.u32("max_output_bytes")?,
-                isolated: a.bool("isolated")?,
-            },
-        )),
+        "skill_capability" => {
+            let caps = hc::parse_skill_capability_set(a.u32("declared")?, a.u32("enforceable")?)?;
+            unit(hc::evaluate_skill_capability(
+                caps,
+                SkillExecRequest {
+                    timeout_seconds: a.u32("timeout_seconds")?,
+                    provider_timeout_seconds: a.u32("provider_timeout_seconds")?,
+                    max_output_bytes: a.u32("max_output_bytes")?,
+                    isolated: a.bool("isolated")?,
+                },
+            ))
+        }
         // The mode is octal text (`"0644"`, `"4755"`): JSON has no octal literal.
         "inert_file_mode" => unit(hc::check_inert_file_mode(
             u32::from_str_radix(a.str("octal")?, 8)
@@ -276,14 +276,17 @@ fn run(op: &str, args: &Value) -> Op {
         "skill_lock" => Ok(wire_cases::skill_lock(args)??),
         "skill_mode" => Ok(wire_cases::skill_mode(a.str("mode")?)??),
         "skill_advertised" => Ok(wire_cases::skill_advertised(args)??),
-        "skill_file_admission" => Ok(json!(hc::decide_skill_file_admission(
-            a.bool("hard_excluded")?,
-            a.bool("required")?,
-            a.bool("producer_included")?,
-            a.bool("producer_excluded")?,
-            a.bool("consumer_included")?,
-            a.bool("consumer_excluded")?,
-        )?)),
+        "skill_file_admission" => Ok(json!(matches!(
+            hc::decide_skill_file_admission(
+                a.bool("hard_excluded")?,
+                a.bool("required")?,
+                a.bool("producer_included")?,
+                a.bool("producer_excluded")?,
+                a.bool("consumer_included")?,
+                a.bool("consumer_excluded")?,
+            )?,
+            FileDecision::Include
+        ))),
         "codex_skill_bounds" => unit(hc::check_codex_skill_bounds(
             a.u32("name_len")?,
             a.u32("desc_len")?,
@@ -293,7 +296,8 @@ fn run(op: &str, args: &Value) -> Op {
         "harness_index" => Ok(json!(hc::harness_from_index(a.u32("index")?)?.canonical())),
         "harness_mask" => {
             let h = Harness::parse(a.str("harness")?)?;
-            unit(hc::harness_effect_allowed(a.u32("mask")?, h))
+            let mask = hc::parse_harness_mask(a.u32("mask")?)?;
+            unit(hc::harness_effect_allowed(mask, h))
         }
         "harness_catalog" => {
             let names: Vec<&str> = (0..4)
@@ -316,17 +320,17 @@ fn run(op: &str, args: &Value) -> Op {
             a.bool("verified")?,
             a.bool("matches")?,
         )),
-        "source_trust" => unit(hc::evaluate_source_trust(
-            posture(a.str("posture")?)?,
-            a.bool("source_allowed")?,
-            a.bool("require_signers")?,
-            a.bool("signer_configured")?,
-            a.bool("signer_in_allowlist")?,
-            sig_alg(a.str("alg")?)?,
-            a.bool("sig_verified")?,
-            a.bool("is_tag")?,
-            a.bool("tag_target_matches")?,
-        )),
+        "source_trust" => unit(hc::evaluate_source_trust(SourceTrustInput {
+            posture: posture(a.str("posture")?)?,
+            source_allowed: a.bool("source_allowed")?,
+            require_signers: a.bool("require_signers")?,
+            signer_configured: a.bool("signer_configured")?,
+            signer_in_allowlist: a.bool("signer_in_allowlist")?,
+            alg: sig_alg(a.str("alg")?)?,
+            sig_verified: a.bool("sig_verified")?,
+            is_tag: a.bool("is_tag")?,
+            tag_target_matches: a.bool("tag_target_matches")?,
+        })),
         "effective_posture" => Ok(json!(posture_name(hc::effective_posture(
             posture(a.str("user")?)?,
             a.u16("user_schema")?,
@@ -334,11 +338,14 @@ fn run(op: &str, args: &Value) -> Op {
             posture(a.str("system")?)?,
             a.bool("locked")?,
         )))),
-        "system_policy_gate" => Ok(json!(hc::system_policy_gate(
-            observation(a.str("obs")?)?,
-            a.bool("root_owned")?,
-            a.bool("writable_by_others")?,
-        )?)),
+        "system_policy_gate" => Ok(json!(matches!(
+            hc::system_policy_gate(
+                observation(a.str("obs")?)?,
+                a.bool("root_owned")?,
+                a.bool("writable_by_others")?,
+            )?,
+            SystemPolicyDecision::Trusted
+        ))),
         "system_path_override" => unit(hc::evaluate_system_path_override(
             posture(a.str("posture")?)?,
             a.bool("env_override")?,
@@ -398,7 +405,7 @@ fn run(op: &str, args: &Value) -> Op {
                     "dry-run and apply validation diverged".into(),
                 ));
             }
-            Ok(json!(apply?))
+            Ok(json!(hc::supported_config_schema_raw(apply?)))
         }
         "verdict_combine" => {
             let pick = |key: &str| -> Result<Verdict, String> {

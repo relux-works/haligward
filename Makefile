@@ -19,7 +19,7 @@ CAPTURE_WORKFLOW_PATH := $(CAPTURE_SOURCE_DIR)/.github/workflows/original-captur
 	gate-selftest ledger-check no-broad-suppression \
 	verify-spec-pin candidate-verify-ref candidate-record candidate-test \
 	capture-source capture-source-revision spec-sync \
-	rust-lint rust-test rust-prop rust-security rust-proof rust-verify
+	rust-lint rust-test rust-prop rust-security rust-proof rust-proof-tree rust-verify
 
 build:
 	$(GO) build -ldflags '$(LDFLAGS)' -o bin/haligward ./cmd/haligward
@@ -137,6 +137,8 @@ spec-sync:
 
 RUST_TEST ?= rust-test
 REMOTE ?= work-mac
+RUST_TEST_WORKER_SHA256 ?= a933bb3225dfb694dd06e7d9337d4e11ee9e685b470e13eb97a60680b6cebf25
+PROOF_REV ?= $(shell sed -n 's/.*"source_rev": *"\([0-9a-f]\{40,64\}\)".*/\1/p' lean/proof-attestation.json | head -n 1)
 
 rust-lint:
 	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent lint
@@ -153,4 +155,30 @@ rust-security:
 rust-proof:
 	$(RUST_TEST) --remote $(REMOTE) --ssh-forward-agent proof
 
-rust-verify: rust-lint rust-test rust-prop rust-security rust-proof
+rust-proof-tree:
+	@test -n "$(PROOF_REV)" || { echo 'missing source_rev in lean/proof-attestation.json'; exit 1; }
+	@git --no-replace-objects rev-parse --verify "$(PROOF_REV)^{commit}" >/dev/null
+	@git --no-replace-objects diff --exit-code --quiet "$(PROOF_REV)" HEAD -- . ':(exclude)lean/proof-attestation.json' || { \
+		echo "HEAD differs from attested PROOF_REV $(PROOF_REV); regenerate lean/proof-attestation.json"; \
+		exit 1; \
+	}
+	@git --no-replace-objects diff --cached --exit-code --quiet -- . ':(exclude)lean/proof-attestation.json' || { \
+		echo "staged changes outside lean/proof-attestation.json; commit source and regenerate lean/proof-attestation.json"; \
+		exit 1; \
+	}
+	@git --no-replace-objects diff --exit-code --quiet -- . ':(exclude)lean/proof-attestation.json' || { \
+		echo "unstaged changes outside lean/proof-attestation.json; commit source and regenerate lean/proof-attestation.json"; \
+		exit 1; \
+	}
+	@UNTRACKED=$$(git --no-replace-objects ls-files --others --exclude-standard -- . ':(exclude)lean/proof-attestation.json') && test -z "$$UNTRACKED" || { \
+		echo "untracked files outside lean/proof-attestation.json; commit source and regenerate lean/proof-attestation.json"; \
+		exit 1; \
+	}
+	@FLAGS=$$(git --no-replace-objects ls-files -v) && ! printf '%s\n' "$$FLAGS" | grep -q '^[a-zS]' || { \
+		echo "unchecked git index flags (assume-unchanged/skip-worktree) present; clear before proof offload"; \
+		exit 1; \
+	}
+	$(RUST_TEST) proof-tree --validate-attestation-stdin < lean/proof-attestation.json
+	$(RUST_TEST) --remote $(REMOTE) --worker-sha256 $(RUST_TEST_WORKER_SHA256) --rev $(PROOF_REV) proof-tree --strict-fspec --strict-shell-seam --compare-attestation lean/proof-attestation.json
+
+rust-verify: rust-lint rust-test rust-prop rust-security rust-proof-tree

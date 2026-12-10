@@ -1,7 +1,6 @@
 //! CCJ-1 uses bytewise lexicographic keys (the Go contract), not RFC 8785's
 //! UTF-16 ordering. Escaped controls are valid JSON; literal controls are not.
 use crate::{Result, WireError};
-use haligward_core::types::MAX_CCJ_SAFE_INT;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -47,10 +46,8 @@ fn append(value: &Value, out: &mut Vec<u8>, depth: usize) -> Result<()> {
     }
     match value {
         Value::Number(n) => {
-            let i = n
-                .as_i64()
-                .filter(|i| (-MAX_CCJ_SAFE_INT..=MAX_CCJ_SAFE_INT).contains(i))
-                .ok_or(WireError::CcjNumberOutOfBounds)?;
+            let i = n.as_i64().ok_or(WireError::CcjNumberOutOfBounds)?;
+            haligward_core::order::check_ccj_int_bounds(i)?;
             out.extend(i.to_string().bytes());
         }
         Value::Object(map) => {
@@ -215,9 +212,8 @@ impl Parser<'_> {
                         let number = text
                             .parse::<i64>()
                             .map_err(|_| WireError::CcjNumberOutOfBounds)?;
-                        if number.to_string() != text
-                            || !(-MAX_CCJ_SAFE_INT..=MAX_CCJ_SAFE_INT).contains(&number)
-                        {
+                        haligward_core::order::check_ccj_int_bounds(number)?;
+                        if number.to_string() != text {
                             return Err(WireError::CcjNumberOutOfBounds);
                         }
                         Ok(Value::from(number))

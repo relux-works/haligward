@@ -77,10 +77,18 @@ pub(crate) fn enumeration(v: &Value, values: &str) -> Result<()> {
 /// Compact closed-object schema: s string, b bool, n integer, a array,
 /// o object, l string array, ? nullable. A trailing ! requires the field.
 pub(crate) fn shape<'a>(v: &'a Value, schema: &str) -> Result<&'a Map<String, Value>> {
+    shape_opts(v, schema, false)
+}
+pub(crate) fn shape_open<'a>(v: &'a Value, schema: &str) -> Result<&'a Map<String, Value>> {
+    shape_opts(v, schema, true)
+}
+fn shape_opts<'a>(v: &'a Value, schema: &str, open: bool) -> Result<&'a Map<String, Value>> {
     let obj = object(v)?;
-    for key in obj.keys() {
-        if !schema.split_whitespace().any(|f| f.split_once(':').is_some_and(|(k, _)| k.trim_end_matches('!') == key)) {
-            return Err(WireError::UnknownField);
+    if !open {
+        for key in obj.keys() {
+            if !schema.split_whitespace().any(|f| f.split_once(':').is_some_and(|(k, _)| k.trim_end_matches('!') == key)) {
+                return Err(WireError::UnknownField);
+            }
         }
     }
     for field in schema.split_whitespace() {
@@ -405,8 +413,13 @@ fn validate_environments(v: &Value, schema: u64) -> Result<()> {
             "secret_material_waivers" => {
                 for v in array(value)? {
                     shape(v, "pin!:s file!:s span!:a reason!:s hash_version:n")?;
+                    let schema_u16 =
+                        u16::try_from(schema).map_err(|_| WireError::UnsupportedSchemaVersion)?;
+                    let has_hv = v.get("hash_version").is_some();
+                    haligward_core::knob::validate_waiver_hash_version(schema_u16, has_hv)
+                        .map_err(|_| WireError::UnsupportedSchemaVersion)?;
                     if let Some(h) = v.get("hash_version")
-                        && (schema < 3 || h.as_u64() != Some(2))
+                        && h.as_u64() != Some(2)
                     {
                         return Err(WireError::UnsupportedSchemaVersion);
                     }
@@ -436,10 +449,12 @@ fn validate_config(v: &Value, system: bool) -> Result<()> {
         v,
         "schema_version!:n skills_root:s default_agents:l preferred_locale:s? adapter_mode:s worktree_alias_pattern:s projects:o allowed_sources:l audit:o? security_posture:s audit_registries:a? disable_builtin_registries:b execution:o? build_ssh:o? build_https:o? script_interpreters:o? script_diagnostics_dir:s? environments:o extensions:o runtimes:o providers:o attachments:o startup_verification:o locked:l",
     )?;
-    let schema = member(v, "schema_version")?
+    let raw_schema = member(v, "schema_version")?
         .as_u64()
-        .filter(|n| [1, 2, 3, 5, 7, 11, 12].contains(n))
+        .and_then(|n| u16::try_from(n).ok())
         .ok_or(WireError::UnsupportedSchemaVersion)?;
+    let parsed_schema = haligward_core::knob::parse_supported_config_schema(raw_schema)?;
+    let schema = u64::from(haligward_core::knob::supported_config_schema_raw(parsed_schema));
     if !system {
         if string(member(v, "skills_root")?)?.is_empty() {
             return Err(WireError::InvalidKnobValue);

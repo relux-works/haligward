@@ -63,7 +63,7 @@ def homes_txn.harness_bit (h : types.Harness) : Result Std.U32 := do
   | types.Harness.KimiCode => ok types.HARNESS_KIMI_CODE_BIT
 
 /-- [haligward_core::types::CoreError]
-    Source: 'crates/haligward-core/src/types.rs', lines 191:0-242:1
+    Source: 'crates/haligward-core/src/types.rs', lines 222:0-273:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.CoreError where
@@ -126,13 +126,60 @@ def homes_txn.harness_from_index
   | 3#uscalar => ok (core.result.Result.Ok types.Harness.KimiCode)
   | _ => ok (core.result.Result.Err types.CoreError.UnsupportedHarness)
 
+/-- [haligward_core::homes_txn::HarnessMask]
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 38:0-40:1
+    Visibility: public -/
+structure homes_txn.HarnessMask where
+  bits : Std.U32
+
+/-- [haligward_core::homes_txn::{impl core::clone::Clone for haligward_core::homes_txn::HarnessMask}::clone]:
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 37:9-37:14
+    Visibility: public -/
+def homes_txn.HarnessMask.Insts.CoreCloneClone.clone
+  (self : homes_txn.HarnessMask) : Result homes_txn.HarnessMask := do
+  ok self
+
+/-- Trait implementation: [haligward_core::homes_txn::{impl core::clone::Clone for haligward_core::homes_txn::HarnessMask}]
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 37:9-37:14 -/
+@[reducible]
+def homes_txn.HarnessMask.Insts.CoreCloneClone : core.clone.Clone
+  homes_txn.HarnessMask := {
+  clone := homes_txn.HarnessMask.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::homes_txn::{impl core::marker::Copy for haligward_core::homes_txn::HarnessMask}]
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 37:16-37:20 -/
+@[reducible]
+def homes_txn.HarnessMask.Insts.CoreMarkerCopy : core.marker.Copy
+  homes_txn.HarnessMask := {
+  cloneInst := homes_txn.HarnessMask.Insts.CoreCloneClone
+}
+
 /-- [haligward_core::types::HARNESS_ALL_MASK]
     Source: 'crates/haligward-core/src/types.rs', lines 30:0-30:41
     Visibility: public -/
 @[global_simps, irreducible] def types.HARNESS_ALL_MASK : Std.U32 := 15#u32
 
+/-- [haligward_core::homes_txn::parse_harness_mask]:
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 43:0-49:1
+    Visibility: public -/
+def homes_txn.parse_harness_mask
+  (bits : Std.U32) :
+  Result (core.result.Result homes_txn.HarnessMask types.CoreError)
+  := do
+  if bits > types.HARNESS_ALL_MASK
+  then ok (core.result.Result.Err types.CoreError.UnsupportedHarness)
+  else ok (core.result.Result.Ok { bits })
+
+/-- [haligward_core::homes_txn::harness_mask_bits]:
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 52:0-54:1
+    Visibility: public -/
+def homes_txn.harness_mask_bits
+  (mask : homes_txn.HarnessMask) : Result Std.U32 := do
+  ok mask.bits
+
 /-- [haligward_core::homes_txn::check_mask_in_catalog]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 34:0-40:1 -/
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 56:0-62:1 -/
 def homes_txn.check_mask_in_catalog
   (enabled_mask : Std.U32) :
   Result (core.result.Result Unit types.CoreError)
@@ -142,18 +189,18 @@ def homes_txn.check_mask_in_catalog
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::homes_txn::harness_effect_allowed]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 45:0-52:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 67:0-74:1
     Visibility: public -/
 def homes_txn.harness_effect_allowed
-  (enabled_mask : Std.U32) (h : types.Harness) :
+  (mask : homes_txn.HarnessMask) (h : types.Harness) :
   Result (core.result.Result Unit types.CoreError)
   := do
-  let r ← homes_txn.check_mask_in_catalog enabled_mask
+  let r ← homes_txn.check_mask_in_catalog mask.bits
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
     let i ← homes_txn.harness_bit h
-    let i1 ← lift (enabled_mask &&& i)
+    let i1 ← lift (mask.bits &&& i)
     if i1 = 0#u32
     then ok (core.result.Result.Err types.CoreError.HarnessDisabled)
     else ok (core.result.Result.Ok ())
@@ -162,39 +209,14 @@ def homes_txn.harness_effect_allowed
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::homes_txn::StagedPublication]
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 59:0-62:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 80:0-83:1
     Visibility: public -/
 structure homes_txn.StagedPublication where
   admitted : Bool
   preimage_verified : Bool
 
-/-- [haligward_core::homes_txn::{impl core::clone::Clone for haligward_core::homes_txn::StagedPublication}::clone]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 58:9-58:14
-    Visibility: public -/
-def homes_txn.StagedPublication.Insts.CoreCloneClone.clone
-  (self : homes_txn.StagedPublication) :
-  Result homes_txn.StagedPublication
-  := do
-  ok self
-
-/-- Trait implementation: [haligward_core::homes_txn::{impl core::clone::Clone for haligward_core::homes_txn::StagedPublication}]
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 58:9-58:14 -/
-@[reducible]
-def homes_txn.StagedPublication.Insts.CoreCloneClone : core.clone.Clone
-  homes_txn.StagedPublication := {
-  clone := homes_txn.StagedPublication.Insts.CoreCloneClone.clone
-}
-
-/-- Trait implementation: [haligward_core::homes_txn::{impl core::marker::Copy for haligward_core::homes_txn::StagedPublication}]
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 58:16-58:20 -/
-@[reducible]
-def homes_txn.StagedPublication.Insts.CoreMarkerCopy : core.marker.Copy
-  homes_txn.StagedPublication := {
-  cloneInst := homes_txn.StagedPublication.Insts.CoreCloneClone
-}
-
 /-- [haligward_core::homes_txn::begin_staged_publication]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 66:0-80:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 87:0-101:1
     Visibility: public -/
 def homes_txn.begin_staged_publication
   (admitted : Bool) (preimage_matches : Bool) :
@@ -211,7 +233,7 @@ def homes_txn.begin_staged_publication
   else ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted)
 
 /-- [haligward_core::types::PublicationPhase]
-    Source: 'crates/haligward-core/src/types.rs', lines 182:0-187:1
+    Source: 'crates/haligward-core/src/types.rs', lines 213:0-218:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.PublicationPhase where
@@ -221,7 +243,7 @@ inductive types.PublicationPhase where
 | Recovered : types.PublicationPhase
 
 /-- [haligward_core::homes_txn::commit_staged_publication]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 83:0-94:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 104:0-115:1
     Visibility: public -/
 def homes_txn.commit_staged_publication
   (token : homes_txn.StagedPublication) (preimage_matches : Bool) :
@@ -240,7 +262,7 @@ def homes_txn.commit_staged_publication
   else ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted)
 
 /-- [haligward_core::homes_txn::begin_publication]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 98:0-104:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 119:0-125:1
     Visibility: public -/
 def homes_txn.begin_publication
   (admitted : Bool) (preimage_matches : Bool) :
@@ -256,7 +278,7 @@ def homes_txn.begin_publication
       types.PublicationPhase (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::homes_txn::commit_publication]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 109:0-126:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 130:0-147:1
     Visibility: public -/
 def homes_txn.commit_publication
   (phase : types.PublicationPhase) (preimage_matches : Bool) :
@@ -276,7 +298,7 @@ def homes_txn.commit_publication
     ok (core.result.Result.Err types.CoreError.PublicationNotAdmitted)
 
 /-- [haligward_core::homes_txn::recover_publication]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 131:0-138:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 152:0-159:1
     Visibility: public -/
 def homes_txn.recover_publication
   (phase : types.PublicationPhase) : Result types.PublicationPhase := do
@@ -312,7 +334,7 @@ def homes_txn.recover_publication
 @[global_simps, irreducible] def types.LOCK_SCHEMA_V1 : Std.U16 := 1#u16
 
 /-- [haligward_core::homes_txn::lock_schema_readable]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 141:0-152:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 162:0-173:1
     Visibility: public -/
 def homes_txn.lock_schema_readable
   (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
@@ -334,7 +356,7 @@ def homes_txn.lock_schema_readable
             ok (core.result.Result.Err types.CoreError.UnsupportedLockSchema)
 
 /-- [haligward_core::homes_txn::marker_schema_readable]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 156:0-161:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 177:0-182:1
     Visibility: public -/
 def homes_txn.marker_schema_readable
   (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
@@ -353,7 +375,7 @@ def homes_txn.marker_schema_readable
     | _ => ok (core.result.Result.Err types.CoreError.UnsupportedMarkerSchema)
 
 /-- [haligward_core::homes_txn::validate_provider_timeout]:
-    Source: 'crates/haligward-core/src/homes_txn.rs', lines 164:0-169:1
+    Source: 'crates/haligward-core/src/homes_txn.rs', lines 185:0-190:1
     Visibility: public -/
 def homes_txn.validate_provider_timeout
   (secs : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
@@ -522,16 +544,8 @@ def ident.prefix_match_boundary
          else ok false
   else ok false
 
-/-- [haligward_core::ident::check_not_absolute]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 40:0-46:1 -/
-def ident.check_not_absolute
-  (is_abs : Bool) : Result (core.result.Result Unit types.CoreError) := do
-  if is_abs
-  then ok (core.result.Result.Err types.CoreError.PathEscapeRefused)
-  else ok (core.result.Result.Ok ())
-
 /-- [haligward_core::ident::check_component_bytes]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 48:0-54:1 -/
+    Source: 'crates/haligward-core/src/ident.rs', lines 40:0-46:1 -/
 def ident.check_component_bytes
   (has_backslash_or_nul : Bool) :
   Result (core.result.Result Unit types.CoreError)
@@ -546,7 +560,7 @@ def ident.check_component_bytes
 @[global_simps, irreducible] def types.MAX_PATH_DEPTH : Std.U32 := 64#u32
 
 /-- [haligward_core::ident::check_depth_bound]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 56:0-62:1 -/
+    Source: 'crates/haligward-core/src/ident.rs', lines 48:0-54:1 -/
 def ident.check_depth_bound
   (depth : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
   if depth > types.MAX_PATH_DEPTH
@@ -554,7 +568,7 @@ def ident.check_depth_bound
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::ident::step_parent]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 64:0-70:1 -/
+    Source: 'crates/haligward-core/src/ident.rs', lines 56:0-62:1 -/
 def ident.step_parent
   (depth : Std.U32) : Result (core.result.Result Std.U32 types.CoreError) := do
   if depth = 0#u32
@@ -563,7 +577,7 @@ def ident.step_parent
        ok (core.result.Result.Ok i)
 
 /-- [haligward_core::ident::step_child]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 72:0-78:1 -/
+    Source: 'crates/haligward-core/src/ident.rs', lines 64:0-70:1 -/
 def ident.step_child
   (depth : Std.U32) : Result (core.result.Result Std.U32 types.CoreError) := do
   if depth >= types.MAX_PATH_DEPTH
@@ -571,44 +585,42 @@ def ident.step_child
   else let i ← depth + 1#u32
        ok (core.result.Result.Ok i)
 
+/-- [haligward_core::types::PathStepKind]
+    Source: 'crates/haligward-core/src/types.rs', lines 110:0-116:1
+    Visibility: public -/
+@[discriminant isize]
+inductive types.PathStepKind where
+| Normal : types.PathStepKind
+| Dot : types.PathStepKind
+| DotDot : types.PathStepKind
+| Absolute : types.PathStepKind
+| ForbiddenByte : types.PathStepKind
+
 /-- [haligward_core::ident::path_confinement_step]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 87:0-104:1
+    Source: 'crates/haligward-core/src/ident.rs', lines 79:0-88:1
     Visibility: public -/
 def ident.path_confinement_step
-  (depth : Std.U32) (is_abs : Bool) (is_dotdot : Bool) (is_dot : Bool)
-  (has_backslash_or_nul : Bool) :
+  (depth : Std.U32) (step : types.PathStepKind) :
   Result (core.result.Result Std.U32 types.CoreError)
   := do
   let r ← ident.check_depth_bound depth
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    let r1 ← ident.check_not_absolute is_abs
-    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-    match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue _ =>
-      let r2 ← ident.check_component_bytes has_backslash_or_nul
-      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-      match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        if is_dotdot
-        then ident.step_parent depth
-        else
-          if is_dot
-          then ok (core.result.Result.Ok depth)
-          else ident.step_child depth
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Std.U32 (core.convert.FromSame types.CoreError) residual
-    | core.ops.control_flow.ControlFlow.Break residual =>
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.U32 (core.convert.FromSame types.CoreError) residual
+    match step with
+    | types.PathStepKind.Normal => ident.step_child depth
+    | types.PathStepKind.Dot => ok (core.result.Result.Ok depth)
+    | types.PathStepKind.DotDot => ident.step_parent depth
+    | types.PathStepKind.Absolute =>
+      ok (core.result.Result.Err types.CoreError.PathEscapeRefused)
+    | types.PathStepKind.ForbiddenByte =>
+      ok (core.result.Result.Err types.CoreError.PathInvalidComponent)
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Std.U32 (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::ident::validate_repo_rel_component]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 108:0-122:1
+    Source: 'crates/haligward-core/src/ident.rs', lines 92:0-106:1
     Visibility: public -/
 def ident.validate_repo_rel_component
   (len : Std.U32) (is_dot : Bool) (is_dotdot : Bool)
@@ -633,7 +645,7 @@ def ident.validate_repo_rel_component
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::ident::validate_canonical_length]:
-    Source: 'crates/haligward-core/src/ident.rs', lines 125:0-130:1
+    Source: 'crates/haligward-core/src/ident.rs', lines 109:0-114:1
     Visibility: public -/
 def ident.validate_canonical_length
   (len : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
@@ -645,7 +657,7 @@ def ident.validate_canonical_length
   else ok (core.result.Result.Err types.CoreError.InvalidSourceIdentity)
 
 /-- [haligward_core::types::KnobKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 159:0-178:1
+    Source: 'crates/haligward-core/src/types.rs', lines 190:0-209:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.KnobKind where
@@ -750,24 +762,76 @@ def knob.is_supported_read_schema (schema : Std.U16) : Result Bool := do
             then ok true
             else ok (schema = types.SCHEMA_V12)
 
-/-- [haligward_core::knob::check_supported_schema]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 48:0-54:1 -/
-def knob.check_supported_schema
-  (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
-  let b ← knob.is_supported_read_schema schema
+/-- [haligward_core::knob::SupportedConfigSchema]
+    Source: 'crates/haligward-core/src/knob.rs', lines 52:0-54:1
+    Visibility: public -/
+structure knob.SupportedConfigSchema where
+  raw : Std.U16
+
+/-- [haligward_core::knob::{impl core::clone::Clone for haligward_core::knob::SupportedConfigSchema}::clone]:
+    Source: 'crates/haligward-core/src/knob.rs', lines 51:9-51:14
+    Visibility: public -/
+def knob.SupportedConfigSchema.Insts.CoreCloneClone.clone
+  (self : knob.SupportedConfigSchema) : Result knob.SupportedConfigSchema := do
+  ok self
+
+/-- Trait implementation: [haligward_core::knob::{impl core::clone::Clone for haligward_core::knob::SupportedConfigSchema}]
+    Source: 'crates/haligward-core/src/knob.rs', lines 51:9-51:14 -/
+@[reducible]
+def knob.SupportedConfigSchema.Insts.CoreCloneClone : core.clone.Clone
+  knob.SupportedConfigSchema := {
+  clone := knob.SupportedConfigSchema.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::knob::{impl core::marker::Copy for haligward_core::knob::SupportedConfigSchema}]
+    Source: 'crates/haligward-core/src/knob.rs', lines 51:16-51:20 -/
+@[reducible]
+def knob.SupportedConfigSchema.Insts.CoreMarkerCopy : core.marker.Copy
+  knob.SupportedConfigSchema := {
+  cloneInst := knob.SupportedConfigSchema.Insts.CoreCloneClone
+}
+
+/-- [haligward_core::knob::parse_supported_config_schema]:
+    Source: 'crates/haligward-core/src/knob.rs', lines 57:0-63:1
+    Visibility: public -/
+def knob.parse_supported_config_schema
+  (raw : Std.U16) :
+  Result (core.result.Result knob.SupportedConfigSchema types.CoreError)
+  := do
+  let b ← knob.is_supported_read_schema raw
   if b
-  then ok (core.result.Result.Ok ())
+  then ok (core.result.Result.Ok { raw })
   else ok (core.result.Result.Err types.CoreError.UnsupportedSchemaVersion)
 
+/-- [haligward_core::knob::supported_config_schema_raw]:
+    Source: 'crates/haligward-core/src/knob.rs', lines 66:0-68:1
+    Visibility: public -/
+def knob.supported_config_schema_raw
+  (schema : knob.SupportedConfigSchema) : Result Std.U16 := do
+  ok schema.raw
+
+/-- [haligward_core::knob::check_supported_schema]:
+    Source: 'crates/haligward-core/src/knob.rs', lines 70:0-73:1 -/
+def knob.check_supported_schema
+  (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
+  let r ← knob.parse_supported_config_schema schema
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    ok (core.result.Result.Ok ())
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame types.CoreError) residual
+
 /-- [haligward_core::knob::schema_max]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 56:0-58:1 -/
+    Source: 'crates/haligward-core/src/knob.rs', lines 75:0-77:1 -/
 def knob.schema_max (a : Std.U16) (b : Std.U16) : Result Std.U16 := do
   if a >= b
   then ok a
   else ok b
 
 /-- [haligward_core::knob::promote_schema_monotone]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 61:0-64:1
+    Source: 'crates/haligward-core/src/knob.rs', lines 80:0-83:1
     Visibility: public -/
 def knob.promote_schema_monotone
   (current : Std.U16) (kind : types.KnobKind) :
@@ -785,14 +849,14 @@ def knob.promote_schema_monotone
       Std.U16 (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::knob::validate_system_schema]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 68:0-70:1
+    Source: 'crates/haligward-core/src/knob.rs', lines 87:0-89:1
     Visibility: public -/
 def knob.validate_system_schema
   (schema : Std.U16) : Result (core.result.Result Unit types.CoreError) := do
   knob.check_supported_schema schema
 
 /-- [haligward_core::knob::validate_waiver_hash_version]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 74:0-81:1
+    Source: 'crates/haligward-core/src/knob.rs', lines 93:0-100:1
     Visibility: public -/
 def knob.validate_waiver_hash_version
   (schema : Std.U16) (has_hash_version : Bool) :
@@ -813,7 +877,7 @@ def knob.validate_waiver_hash_version
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::ProfileSelKind]
-    Source: 'crates/haligward-core/src/types.rs', lines 152:0-155:1
+    Source: 'crates/haligward-core/src/types.rs', lines 183:0-186:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.ProfileSelKind where
@@ -821,7 +885,7 @@ inductive types.ProfileSelKind where
 | Named : types.ProfileSelKind
 
 /-- [haligward_core::knob::check_not_locked]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 92:0-98:1 -/
+    Source: 'crates/haligward-core/src/knob.rs', lines 111:0-117:1 -/
 def knob.check_not_locked
   (locked : Bool) : Result (core.result.Result Unit types.CoreError) := do
   if locked
@@ -829,7 +893,7 @@ def knob.check_not_locked
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::knob::validate_isolation_profile_sel]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 85:0-90:1
+    Source: 'crates/haligward-core/src/knob.rs', lines 104:0-109:1
     Visibility: public -/
 def knob.validate_isolation_profile_sel
   (sel : types.ProfileSelKind) (locked : Bool) :
@@ -840,24 +904,33 @@ def knob.validate_isolation_profile_sel
   | types.ProfileSelKind.Named => ok (core.result.Result.Ok ())
 
 /-- [haligward_core::knob::validate_knob_edit]:
-    Source: 'crates/haligward-core/src/knob.rs', lines 105:0-113:1
+    Source: 'crates/haligward-core/src/knob.rs', lines 124:0-133:1
     Visibility: public -/
 def knob.validate_knob_edit
   (kind : types.KnobKind) (current_schema : Std.U16) (locked : Bool)
   (_dry_run : Bool) :
-  Result (core.result.Result Std.U16 types.CoreError)
+  Result (core.result.Result knob.SupportedConfigSchema types.CoreError)
   := do
   let r ← knob.check_not_locked locked
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    knob.promote_schema_monotone current_schema kind
+    let r1 ← knob.promote_schema_monotone current_schema kind
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      ok (core.result.Result.Ok { raw := val })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        knob.SupportedConfigSchema (core.convert.FromSame types.CoreError)
+        residual
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Std.U16 (core.convert.FromSame types.CoreError) residual
+      knob.SupportedConfigSchema (core.convert.FromSame types.CoreError)
+      residual
 
 /-- [haligward_core::types::PlacementRule]
-    Source: 'crates/haligward-core/src/types.rs', lines 137:0-140:1
+    Source: 'crates/haligward-core/src/types.rs', lines 168:0-171:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.PlacementRule where
@@ -865,7 +938,7 @@ inductive types.PlacementRule where
 | WinnerFirst : types.PlacementRule
 
 /-- [haligward_core::types::WinnerRule]
-    Source: 'crates/haligward-core/src/types.rs', lines 130:0-133:1
+    Source: 'crates/haligward-core/src/types.rs', lines 161:0-164:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.WinnerRule where
@@ -890,7 +963,7 @@ def order.emitted_ascending
     | types.PlacementRule.WinnerFirst => ok true
 
 /-- [haligward_core::types::OrderCmp]
-    Source: 'crates/haligward-core/src/types.rs', lines 144:0-148:1
+    Source: 'crates/haligward-core/src/types.rs', lines 175:0-179:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.OrderCmp where
@@ -967,7 +1040,7 @@ inductive types.Posture where
 | Hardened : types.Posture
 
 /-- [haligward_core::policy::effective_posture]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 13:0-27:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 15:0-29:1
     Visibility: public -/
 def policy.effective_posture
   (user : types.Posture) (_user_schema : Std.U16) (system_present : Bool)
@@ -995,6 +1068,14 @@ def policy.effective_posture
          else ok user
     else ok user
 
+/-- [haligward_core::types::SystemPolicyDecision]
+    Source: 'crates/haligward-core/src/types.rs', lines 103:0-106:1
+    Visibility: public -/
+@[discriminant isize]
+inductive types.SystemPolicyDecision where
+| Absent : types.SystemPolicyDecision
+| Trusted : types.SystemPolicyDecision
+
 /-- [haligward_core::types::ObservationKind]
     Source: 'crates/haligward-core/src/types.rs', lines 59:0-63:1
     Visibility: public -/
@@ -1005,7 +1086,7 @@ inductive types.ObservationKind where
 | Unavailable : types.ObservationKind
 
 /-- [haligward_core::policy::check_policy_file_ownership]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 49:0-58:1 -/
+    Source: 'crates/haligward-core/src/policy.rs', lines 52:0-61:1 -/
 def policy.check_policy_file_ownership
   (root_owned : Bool) (writable_by_others : Bool) :
   Result (core.result.Result Unit types.CoreError)
@@ -1018,12 +1099,12 @@ def policy.check_policy_file_ownership
   else ok (core.result.Result.Err types.CoreError.PolicyPathUntrusted)
 
 /-- [haligward_core::policy::system_policy_gate]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 34:0-47:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 37:0-50:1
     Visibility: public -/
 def policy.system_policy_gate
   (obs : types.ObservationKind) (root_owned : Bool) (writable_by_others : Bool)
   :
-  Result (core.result.Result Bool types.CoreError)
+  Result (core.result.Result types.SystemPolicyDecision types.CoreError)
   := do
   match obs with
   | types.ObservationKind.Present =>
@@ -1031,16 +1112,18 @@ def policy.system_policy_gate
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      ok (core.result.Result.Ok true)
+      ok (core.result.Result.Ok types.SystemPolicyDecision.Trusted)
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Bool (core.convert.FromSame types.CoreError) residual
-  | types.ObservationKind.Absent => ok (core.result.Result.Ok false)
+        types.SystemPolicyDecision (core.convert.FromSame types.CoreError)
+        residual
+  | types.ObservationKind.Absent =>
+    ok (core.result.Result.Ok types.SystemPolicyDecision.Absent)
   | types.ObservationKind.Unavailable =>
     ok (core.result.Result.Err types.CoreError.PolicyPathUntrusted)
 
 /-- [haligward_core::policy::evaluate_system_path_override]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 62:0-71:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 65:0-74:1
     Visibility: public -/
 def policy.evaluate_system_path_override
   (posture : types.Posture) (env_override_present : Bool) :
@@ -1058,7 +1141,7 @@ def policy.evaluate_system_path_override
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::policy::evaluate_locked_override]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 74:0-80:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 77:0-83:1
     Visibility: public -/
 def policy.evaluate_locked_override
   (locked : Bool) (same_as_system : Bool) :
@@ -1072,7 +1155,7 @@ def policy.evaluate_locked_override
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::policy::evaluate_require_signers]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 86:0-101:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 89:0-104:1
     Visibility: public -/
 def policy.evaluate_require_signers
   (posture : types.Posture) (explicit_present : Bool) (explicit_value : Bool) :
@@ -1092,7 +1175,7 @@ def policy.evaluate_require_signers
     else ok (core.result.Result.Ok true)
 
 /-- [haligward_core::policy::evaluate_provider_env_override]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 104:0-113:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 107:0-116:1
     Visibility: public -/
 def policy.evaluate_provider_env_override
   (posture : types.Posture) (env_override : Bool) :
@@ -1116,7 +1199,7 @@ def policy.evaluate_provider_env_override
 def types.MAX_PROVIDER_RESPONSE_BYTES : Std.U64 := 1048576#u64
 
 /-- [haligward_core::policy::evaluate_provider_response_cap]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 117:0-123:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 120:0-126:1
     Visibility: public -/
 def policy.evaluate_provider_response_cap
   (bytes : Std.U64) (truncated : Bool) :
@@ -1130,7 +1213,7 @@ def policy.evaluate_provider_response_cap
     else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::policy::check_startup_verified]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 149:0-155:1 -/
+    Source: 'crates/haligward-core/src/policy.rs', lines 152:0-158:1 -/
 def policy.check_startup_verified
   (verified : Bool) : Result (core.result.Result Unit types.CoreError) := do
   if verified
@@ -1138,7 +1221,7 @@ def policy.check_startup_verified
   else ok (core.result.Result.Err types.CoreError.StartupVerificationFailed)
 
 /-- [haligward_core::policy::check_startup_evidence_optional]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 142:0-147:1 -/
+    Source: 'crates/haligward-core/src/policy.rs', lines 145:0-150:1 -/
 def policy.check_startup_evidence_optional
   (posture : types.Posture) :
   Result (core.result.Result Unit types.CoreError)
@@ -1149,7 +1232,7 @@ def policy.check_startup_evidence_optional
     ok (core.result.Result.Err types.CoreError.EvidenceUnavailable)
 
 /-- [haligward_core::policy::evaluate_startup_verification]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 130:0-140:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 133:0-143:1
     Visibility: public -/
 def policy.evaluate_startup_verification
   (posture : types.Posture) (verified : Bool) (obs : types.ObservationKind) :
@@ -1163,7 +1246,7 @@ def policy.evaluate_startup_verification
     ok (core.result.Result.Err types.CoreError.EvidenceUnavailable)
 
 /-- [haligward_core::policy::evaluate_env_authority]:
-    Source: 'crates/haligward-core/src/policy.rs', lines 158:0-164:1
+    Source: 'crates/haligward-core/src/policy.rs', lines 161:0-167:1
     Visibility: public -/
 def policy.evaluate_env_authority
   (supported : Bool) : Result (core.result.Result Unit types.CoreError) := do
@@ -1257,7 +1340,7 @@ def resolve.admit_member_pin
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::SigAlg]
-    Source: 'crates/haligward-core/src/types.rs', lines 119:0-126:1
+    Source: 'crates/haligward-core/src/types.rs', lines 150:0-157:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.SigAlg where
@@ -1396,8 +1479,22 @@ def sig.check_signed_source
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Unit (core.convert.FromSame types.CoreError) residual
 
+/-- [haligward_core::types::SourceTrustInput]
+    Source: 'crates/haligward-core/src/types.rs', lines 127:0-137:1
+    Visibility: public -/
+structure types.SourceTrustInput where
+  posture : types.Posture
+  source_allowed : Bool
+  require_signers : Bool
+  signer_configured : Bool
+  signer_in_allowlist : Bool
+  alg : types.SigAlg
+  sig_verified : Bool
+  is_tag : Bool
+  tag_target_matches : Bool
+
 /-- [haligward_core::sig::check_unsigned_tag_target]:
-    Source: 'crates/haligward-core/src/sig.rs', lines 144:0-150:1 -/
+    Source: 'crates/haligward-core/src/sig.rs', lines 133:0-139:1 -/
 def sig.check_unsigned_tag_target
   (is_tag : Bool) (tag_target_matches : Bool) :
   Result (core.result.Result Unit types.CoreError)
@@ -1410,7 +1507,7 @@ def sig.check_unsigned_tag_target
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::sig::check_optional_sig_alg]:
-    Source: 'crates/haligward-core/src/sig.rs', lines 137:0-142:1 -/
+    Source: 'crates/haligward-core/src/sig.rs', lines 126:0-131:1 -/
 def sig.check_optional_sig_alg
   (posture : types.Posture) (alg : types.SigAlg) :
   Result (core.result.Result Unit types.CoreError)
@@ -1429,29 +1526,28 @@ def sig.check_optional_sig_alg
     sig.admit_sig_algorithm posture types.SigAlg.Unknown
 
 /-- [haligward_core::sig::evaluate_source_trust]:
-    Source: 'crates/haligward-core/src/sig.rs', lines 106:0-132:1
+    Source: 'crates/haligward-core/src/sig.rs', lines 105:0-121:1
     Visibility: public -/
 def sig.evaluate_source_trust
-  (posture : types.Posture) (source_allowed : Bool) (require_signers : Bool)
-  (signer_configured : Bool) (signer_in_allowlist : Bool) (alg : types.SigAlg)
-  (sig_verified : Bool) (is_tag : Bool) (tag_target_matches : Bool) :
+  (input : types.SourceTrustInput) :
   Result (core.result.Result Unit types.CoreError)
   := do
-  let r ← sig.check_source_allowed source_allowed
+  let r ← sig.check_source_allowed input.source_allowed
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue _ =>
-    let b ← sig.signers_required posture require_signers
+    let b ← sig.signers_required input.posture input.require_signers
     if b
     then
-      sig.check_signed_source posture signer_configured signer_in_allowlist alg
-        sig_verified is_tag tag_target_matches
+      sig.check_signed_source input.posture input.signer_configured
+        input.signer_in_allowlist input.alg input.sig_verified input.is_tag
+        input.tag_target_matches
     else
-      let r1 ← sig.check_optional_sig_alg posture alg
+      let r1 ← sig.check_optional_sig_alg input.posture input.alg
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue _ =>
-        sig.check_unsigned_tag_target is_tag tag_target_matches
+        sig.check_unsigned_tag_target input.is_tag input.tag_target_matches
       | core.ops.control_flow.ControlFlow.Break residual =>
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame types.CoreError) residual
@@ -1459,8 +1555,57 @@ def sig.evaluate_source_trust
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Unit (core.convert.FromSame types.CoreError) residual
 
+/-- [haligward_core::skills::SkillCapabilitySet]
+    Source: 'crates/haligward-core/src/skills.rs', lines 16:0-19:1
+    Visibility: public -/
+structure skills.SkillCapabilitySet where
+  declared : Std.U32
+  enforceable : Std.U32
+
+/-- [haligward_core::skills::{impl core::clone::Clone for haligward_core::skills::SkillCapabilitySet}::clone]:
+    Source: 'crates/haligward-core/src/skills.rs', lines 15:9-15:14
+    Visibility: public -/
+def skills.SkillCapabilitySet.Insts.CoreCloneClone.clone
+  (self : skills.SkillCapabilitySet) : Result skills.SkillCapabilitySet := do
+  ok self
+
+/-- Trait implementation: [haligward_core::skills::{impl core::clone::Clone for haligward_core::skills::SkillCapabilitySet}]
+    Source: 'crates/haligward-core/src/skills.rs', lines 15:9-15:14 -/
+@[reducible]
+def skills.SkillCapabilitySet.Insts.CoreCloneClone : core.clone.Clone
+  skills.SkillCapabilitySet := {
+  clone := skills.SkillCapabilitySet.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::skills::{impl core::marker::Copy for haligward_core::skills::SkillCapabilitySet}]
+    Source: 'crates/haligward-core/src/skills.rs', lines 15:16-15:20 -/
+@[reducible]
+def skills.SkillCapabilitySet.Insts.CoreMarkerCopy : core.marker.Copy
+  skills.SkillCapabilitySet := {
+  cloneInst := skills.SkillCapabilitySet.Insts.CoreCloneClone
+}
+
+/-- [haligward_core::types::SKILL_CAP_ALL_MASK]
+    Source: 'crates/haligward-core/src/types.rs', lines 44:0-44:43
+    Visibility: public -/
+@[global_simps, irreducible] def types.SKILL_CAP_ALL_MASK : Std.U32 := 31#u32
+
+/-- [haligward_core::skills::parse_skill_capability_set]:
+    Source: 'crates/haligward-core/src/skills.rs', lines 23:0-35:1
+    Visibility: public -/
+def skills.parse_skill_capability_set
+  (declared : Std.U32) (enforceable : Std.U32) :
+  Result (core.result.Result skills.SkillCapabilitySet types.CoreError)
+  := do
+  if declared > types.SKILL_CAP_ALL_MASK
+  then ok (core.result.Result.Err types.CoreError.SkillCapabilityDenied)
+  else
+    if enforceable > types.SKILL_CAP_ALL_MASK
+    then ok (core.result.Result.Err types.CoreError.SkillCapabilityDenied)
+    else ok (core.result.Result.Ok { declared, enforceable })
+
 /-- [haligward_core::skills::check_skill_inert]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 14:0-20:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 39:0-45:1
     Visibility: public -/
 def skills.check_skill_inert
   (has_commands : Bool) (has_build_driver : Bool) :
@@ -1474,7 +1619,7 @@ def skills.check_skill_inert
     else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::skills::producer_selects]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 22:0-24:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 47:0-49:1 -/
 def skills.producer_selects
   (producer_included : Bool) (producer_excluded : Bool) : Result Bool := do
   if producer_included
@@ -1482,45 +1627,57 @@ def skills.producer_selects
   else ok false
 
 /-- [haligward_core::skills::consumer_selects]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 28:0-30:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 53:0-55:1 -/
 def skills.consumer_selects
   (consumer_included : Bool) (consumer_excluded : Bool) : Result Bool := do
   if consumer_included
   then ok (¬ consumer_excluded)
   else ok false
 
+/-- [haligward_core::types::FileDecision]
+    Source: 'crates/haligward-core/src/types.rs', lines 120:0-123:1
+    Visibility: public -/
+@[discriminant isize]
+inductive types.FileDecision where
+| Include : types.FileDecision
+| Exclude : types.FileDecision
+
 /-- [haligward_core::skills::decide_hard_excluded]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 32:0-38:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 57:0-63:1 -/
 def skills.decide_hard_excluded
-  (is_required : Bool) : Result (core.result.Result Bool types.CoreError) := do
+  (is_required : Bool) :
+  Result (core.result.Result types.FileDecision types.CoreError)
+  := do
   if is_required
   then ok (core.result.Result.Err types.CoreError.HardExcludedSkillPath)
-  else ok (core.result.Result.Ok false)
+  else ok (core.result.Result.Ok types.FileDecision.Exclude)
 
 /-- [haligward_core::skills::decide_skill_file_admission]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 46:0-62:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 72:0-91:1
     Visibility: public -/
 def skills.decide_skill_file_admission
   (is_hard_excluded : Bool) (is_required : Bool) (producer_included : Bool)
   (producer_excluded : Bool) (consumer_included : Bool)
   (consumer_excluded : Bool) :
-  Result (core.result.Result Bool types.CoreError)
+  Result (core.result.Result types.FileDecision types.CoreError)
   := do
   if is_hard_excluded
   then skills.decide_hard_excluded is_required
   else
     if is_required
-    then ok (core.result.Result.Ok true)
+    then ok (core.result.Result.Ok types.FileDecision.Include)
     else
       let b ← skills.producer_selects producer_included producer_excluded
       if b
       then
         let b1 ← skills.consumer_selects consumer_included consumer_excluded
-        ok (core.result.Result.Ok b1)
-      else ok (core.result.Result.Ok false)
+        if b1
+        then ok (core.result.Result.Ok types.FileDecision.Include)
+        else ok (core.result.Result.Ok types.FileDecision.Exclude)
+      else ok (core.result.Result.Ok types.FileDecision.Exclude)
 
 /-- [haligward_core::skills::check_required_file_present]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 65:0-71:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 94:0-100:1
     Visibility: public -/
 def skills.check_required_file_present
   (present : Bool) : Result (core.result.Result Unit types.CoreError) := do
@@ -1529,7 +1686,7 @@ def skills.check_required_file_present
   else ok (core.result.Result.Err types.CoreError.RequiredSkillFileMissing)
 
 /-- [haligward_core::skills::check_skill_desc_len]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 95:0-100:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 124:0-129:1 -/
 def skills.check_skill_desc_len
   (desc_len : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
   if 1#u32 <= desc_len
@@ -1540,7 +1697,7 @@ def skills.check_skill_desc_len
   else ok (core.result.Result.Err types.CoreError.SkillBoundsExceeded)
 
 /-- [haligward_core::skills::check_skill_name_len]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 88:0-93:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 117:0-122:1 -/
 def skills.check_skill_name_len
   (name_len : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
   if 1#u32 <= name_len
@@ -1551,7 +1708,7 @@ def skills.check_skill_name_len
   else ok (core.result.Result.Err types.CoreError.SkillBoundsExceeded)
 
 /-- [haligward_core::skills::check_codex_skill_bounds]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 75:0-86:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 104:0-115:1
     Visibility: public -/
 def skills.check_codex_skill_bounds
   (name_len : Std.U32) (desc_len : Std.U32) (has_nul : Bool) :
@@ -1580,7 +1737,7 @@ inductive types.SkillRuntimeMode where
 | BuildCargoV1 : types.SkillRuntimeMode
 
 /-- [haligward_core::skills::support_bit]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 102:0-109:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 131:0-138:1 -/
 def skills.support_bit (mode : types.SkillRuntimeMode) : Result Std.U32 := do
   match mode with
   | types.SkillRuntimeMode.Inert => ok 0#u32
@@ -1589,7 +1746,7 @@ def skills.support_bit (mode : types.SkillRuntimeMode) : Result Std.U32 := do
   | types.SkillRuntimeMode.BuildCargoV1 => ok 4#u32
 
 /-- [haligward_core::skills::check_handshake]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 111:0-117:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 140:0-146:1 -/
 def skills.check_handshake
   (obs : types.ObservationKind) :
   Result (core.result.Result Unit types.CoreError)
@@ -1608,7 +1765,7 @@ def skills.check_handshake
 def types.SKILL_SUPPORT_ALL_MASK : Std.U32 := 7#u32
 
 /-- [haligward_core::skills::check_support]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 119:0-127:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 148:0-156:1 -/
 def skills.check_support
   (mode : types.SkillRuntimeMode) (advertised : Std.U32) :
   Result (core.result.Result Unit types.CoreError)
@@ -1623,7 +1780,7 @@ def skills.check_support
     else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::skills::check_exec_source]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 129:0-135:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 158:0-164:1 -/
 def skills.check_exec_source
   (verified : Bool) : Result (core.result.Result Unit types.CoreError) := do
   if verified
@@ -1631,7 +1788,7 @@ def skills.check_exec_source
   else ok (core.result.Result.Err types.CoreError.SignerNotAuthorized)
 
 /-- [haligward_core::skills::evaluate_skill_admission]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 138:0-152:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 167:0-181:1
     Visibility: public -/
 def skills.evaluate_skill_admission
   (mode : types.SkillRuntimeMode) (handshake : types.ObservationKind)
@@ -1692,17 +1849,10 @@ def skills.evaluate_skill_admission
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame types.CoreError) residual
 
-/-- [haligward_core::types::SkillCapabilitySet]
-    Source: 'crates/haligward-core/src/types.rs', lines 103:0-106:1
-    Visibility: public -/
-structure types.SkillCapabilitySet where
-  declared : Std.U32
-  enforceable : Std.U32
-
 /-- [haligward_core::skills::check_cap]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 154:0-160:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 183:0-189:1 -/
 def skills.check_cap
-  (set : types.SkillCapabilitySet) (bit : Std.U32) :
+  (set : skills.SkillCapabilitySet) (bit : Std.U32) :
   Result (core.result.Result Unit types.CoreError)
   := do
   let i ← lift (set.declared &&& bit)
@@ -1715,9 +1865,9 @@ def skills.check_cap
   else ok (core.result.Result.Ok ())
 
 /-- [haligward_core::skills::check_caps]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 162:0-168:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 191:0-197:1 -/
 def skills.check_caps
-  (set : types.SkillCapabilitySet) :
+  (set : skills.SkillCapabilitySet) :
   Result (core.result.Result Unit types.CoreError)
   := do
   let r ← skills.check_cap set 1#u32
@@ -1751,7 +1901,7 @@ def skills.check_caps
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::types::SkillExecRequest]
-    Source: 'crates/haligward-core/src/types.rs', lines 110:0-115:1
+    Source: 'crates/haligward-core/src/types.rs', lines 141:0-146:1
     Visibility: public -/
 structure types.SkillExecRequest where
   timeout_seconds : Std.U32
@@ -1766,7 +1916,7 @@ structure types.SkillExecRequest where
 def types.MAX_SKILL_OUTPUT_BYTES : Std.U32 := 131072#u32
 
 /-- [haligward_core::skills::check_exec_bounds]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 170:0-180:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 199:0-209:1 -/
 def skills.check_exec_bounds
   (req : types.SkillExecRequest) :
   Result (core.result.Result Unit types.CoreError)
@@ -1790,18 +1940,31 @@ def skills.check_exec_bounds
       Unit (core.convert.FromSame types.CoreError) residual
 
 /-- [haligward_core::skills::check_isolated]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 182:0-188:1 -/
+    Source: 'crates/haligward-core/src/skills.rs', lines 211:0-217:1 -/
 def skills.check_isolated
   (isolated : Bool) : Result (core.result.Result Unit types.CoreError) := do
   if isolated
   then ok (core.result.Result.Ok ())
   else ok (core.result.Result.Err types.CoreError.SkillCapabilityDenied)
 
+/-- [haligward_core::skills::check_cap_mask_valid]:
+    Source: 'crates/haligward-core/src/skills.rs', lines 219:0-225:1 -/
+def skills.check_cap_mask_valid
+  (set : skills.SkillCapabilitySet) :
+  Result (core.result.Result Unit types.CoreError)
+  := do
+  if set.declared > types.SKILL_CAP_ALL_MASK
+  then ok (core.result.Result.Err types.CoreError.SkillCapabilityDenied)
+  else
+    if set.enforceable > types.SKILL_CAP_ALL_MASK
+    then ok (core.result.Result.Err types.CoreError.SkillCapabilityDenied)
+    else ok (core.result.Result.Ok ())
+
 /-- [haligward_core::skills::evaluate_skill_capability]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 191:0-198:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 228:0-236:1
     Visibility: public -/
 def skills.evaluate_skill_capability
-  (set : types.SkillCapabilitySet) (req : types.SkillExecRequest) :
+  (set : skills.SkillCapabilitySet) (req : types.SkillExecRequest) :
   Result (core.result.Result Unit types.CoreError)
   := do
   let r ← skills.check_exec_bounds req
@@ -1811,7 +1974,14 @@ def skills.evaluate_skill_capability
     let r1 ← skills.check_isolated req.isolated
     let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
     match cf1 with
-    | core.ops.control_flow.ControlFlow.Continue _ => skills.check_caps set
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let r2 ← skills.check_cap_mask_valid set
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue _ => skills.check_caps set
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame types.CoreError) residual
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame types.CoreError) residual
@@ -1826,7 +1996,7 @@ def skills.evaluate_skill_capability
 def types.INERT_MODE_FORBIDDEN_MASK : Std.U32 := 3675#u32
 
 /-- [haligward_core::skills::check_inert_file_mode]:
-    Source: 'crates/haligward-core/src/skills.rs', lines 201:0-207:1
+    Source: 'crates/haligward-core/src/skills.rs', lines 239:0-245:1
     Visibility: public -/
 def skills.check_inert_file_mode
   (mode : Std.U32) : Result (core.result.Result Unit types.CoreError) := do
@@ -1898,11 +2068,6 @@ def types.MIN_CCJ_SAFE_INT : Std.I64 := (-9007199254740991)#i64
     Source: 'crates/haligward-core/src/types.rs', lines 42:0-42:41
     Visibility: public -/
 @[global_simps, irreducible] def types.MARKER_SCHEMA_V7 : Std.U16 := 7#u16
-
-/-- [haligward_core::types::SKILL_CAP_ALL_MASK]
-    Source: 'crates/haligward-core/src/types.rs', lines 44:0-44:43
-    Visibility: public -/
-@[global_simps, irreducible] def types.SKILL_CAP_ALL_MASK : Std.U32 := 31#u32
 
 /-- [haligward_core::types::VerdictKind]
     Source: 'crates/haligward-core/src/types.rs', lines 51:0-55:1
@@ -2059,38 +2224,107 @@ def types.SkillRuntimeMode.Insts.CoreMarkerCopy : core.marker.Copy
   cloneInst := types.SkillRuntimeMode.Insts.CoreCloneClone
 }
 
-/-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SkillCapabilitySet}::clone]:
+/-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SystemPolicyDecision}::clone]:
     Source: 'crates/haligward-core/src/types.rs', lines 102:9-102:14
     Visibility: public -/
-def types.SkillCapabilitySet.Insts.CoreCloneClone.clone
-  (self : types.SkillCapabilitySet) : Result types.SkillCapabilitySet := do
+def types.SystemPolicyDecision.Insts.CoreCloneClone.clone
+  (self : types.SystemPolicyDecision) : Result types.SystemPolicyDecision := do
   ok self
 
-/-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SkillCapabilitySet}]
+/-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SystemPolicyDecision}]
     Source: 'crates/haligward-core/src/types.rs', lines 102:9-102:14 -/
 @[reducible]
-def types.SkillCapabilitySet.Insts.CoreCloneClone : core.clone.Clone
-  types.SkillCapabilitySet := {
-  clone := types.SkillCapabilitySet.Insts.CoreCloneClone.clone
+def types.SystemPolicyDecision.Insts.CoreCloneClone : core.clone.Clone
+  types.SystemPolicyDecision := {
+  clone := types.SystemPolicyDecision.Insts.CoreCloneClone.clone
 }
 
-/-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SkillCapabilitySet}]
+/-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SystemPolicyDecision}]
     Source: 'crates/haligward-core/src/types.rs', lines 102:16-102:20 -/
 @[reducible]
-def types.SkillCapabilitySet.Insts.CoreMarkerCopy : core.marker.Copy
-  types.SkillCapabilitySet := {
-  cloneInst := types.SkillCapabilitySet.Insts.CoreCloneClone
+def types.SystemPolicyDecision.Insts.CoreMarkerCopy : core.marker.Copy
+  types.SystemPolicyDecision := {
+  cloneInst := types.SystemPolicyDecision.Insts.CoreCloneClone
+}
+
+/-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PathStepKind}::clone]:
+    Source: 'crates/haligward-core/src/types.rs', lines 109:9-109:14
+    Visibility: public -/
+def types.PathStepKind.Insts.CoreCloneClone.clone
+  (self : types.PathStepKind) : Result types.PathStepKind := do
+  ok self
+
+/-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PathStepKind}]
+    Source: 'crates/haligward-core/src/types.rs', lines 109:9-109:14 -/
+@[reducible]
+def types.PathStepKind.Insts.CoreCloneClone : core.clone.Clone
+  types.PathStepKind := {
+  clone := types.PathStepKind.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::PathStepKind}]
+    Source: 'crates/haligward-core/src/types.rs', lines 109:16-109:20 -/
+@[reducible]
+def types.PathStepKind.Insts.CoreMarkerCopy : core.marker.Copy
+  types.PathStepKind := {
+  cloneInst := types.PathStepKind.Insts.CoreCloneClone
+}
+
+/-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::FileDecision}::clone]:
+    Source: 'crates/haligward-core/src/types.rs', lines 119:9-119:14
+    Visibility: public -/
+def types.FileDecision.Insts.CoreCloneClone.clone
+  (self : types.FileDecision) : Result types.FileDecision := do
+  ok self
+
+/-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::FileDecision}]
+    Source: 'crates/haligward-core/src/types.rs', lines 119:9-119:14 -/
+@[reducible]
+def types.FileDecision.Insts.CoreCloneClone : core.clone.Clone
+  types.FileDecision := {
+  clone := types.FileDecision.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::FileDecision}]
+    Source: 'crates/haligward-core/src/types.rs', lines 119:16-119:20 -/
+@[reducible]
+def types.FileDecision.Insts.CoreMarkerCopy : core.marker.Copy
+  types.FileDecision := {
+  cloneInst := types.FileDecision.Insts.CoreCloneClone
+}
+
+/-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SourceTrustInput}::clone]:
+    Source: 'crates/haligward-core/src/types.rs', lines 126:9-126:14
+    Visibility: public -/
+def types.SourceTrustInput.Insts.CoreCloneClone.clone
+  (self : types.SourceTrustInput) : Result types.SourceTrustInput := do
+  ok self
+
+/-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SourceTrustInput}]
+    Source: 'crates/haligward-core/src/types.rs', lines 126:9-126:14 -/
+@[reducible]
+def types.SourceTrustInput.Insts.CoreCloneClone : core.clone.Clone
+  types.SourceTrustInput := {
+  clone := types.SourceTrustInput.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SourceTrustInput}]
+    Source: 'crates/haligward-core/src/types.rs', lines 126:16-126:20 -/
+@[reducible]
+def types.SourceTrustInput.Insts.CoreMarkerCopy : core.marker.Copy
+  types.SourceTrustInput := {
+  cloneInst := types.SourceTrustInput.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SkillExecRequest}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 109:9-109:14
+    Source: 'crates/haligward-core/src/types.rs', lines 140:9-140:14
     Visibility: public -/
 def types.SkillExecRequest.Insts.CoreCloneClone.clone
   (self : types.SkillExecRequest) : Result types.SkillExecRequest := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SkillExecRequest}]
-    Source: 'crates/haligward-core/src/types.rs', lines 109:9-109:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 140:9-140:14 -/
 @[reducible]
 def types.SkillExecRequest.Insts.CoreCloneClone : core.clone.Clone
   types.SkillExecRequest := {
@@ -2098,7 +2332,7 @@ def types.SkillExecRequest.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SkillExecRequest}]
-    Source: 'crates/haligward-core/src/types.rs', lines 109:16-109:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 140:16-140:20 -/
 @[reducible]
 def types.SkillExecRequest.Insts.CoreMarkerCopy : core.marker.Copy
   types.SkillExecRequest := {
@@ -2106,35 +2340,35 @@ def types.SkillExecRequest.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SigAlg}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 118:9-118:14
+    Source: 'crates/haligward-core/src/types.rs', lines 149:9-149:14
     Visibility: public -/
 def types.SigAlg.Insts.CoreCloneClone.clone
   (self : types.SigAlg) : Result types.SigAlg := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::SigAlg}]
-    Source: 'crates/haligward-core/src/types.rs', lines 118:9-118:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 149:9-149:14 -/
 @[reducible]
 def types.SigAlg.Insts.CoreCloneClone : core.clone.Clone types.SigAlg := {
   clone := types.SigAlg.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::SigAlg}]
-    Source: 'crates/haligward-core/src/types.rs', lines 118:16-118:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 149:16-149:20 -/
 @[reducible]
 def types.SigAlg.Insts.CoreMarkerCopy : core.marker.Copy types.SigAlg := {
   cloneInst := types.SigAlg.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::WinnerRule}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 129:9-129:14
+    Source: 'crates/haligward-core/src/types.rs', lines 160:9-160:14
     Visibility: public -/
 def types.WinnerRule.Insts.CoreCloneClone.clone
   (self : types.WinnerRule) : Result types.WinnerRule := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::WinnerRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 129:9-129:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 160:9-160:14 -/
 @[reducible]
 def types.WinnerRule.Insts.CoreCloneClone : core.clone.Clone types.WinnerRule
   := {
@@ -2142,7 +2376,7 @@ def types.WinnerRule.Insts.CoreCloneClone : core.clone.Clone types.WinnerRule
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::WinnerRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 129:16-129:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 160:16-160:20 -/
 @[reducible]
 def types.WinnerRule.Insts.CoreMarkerCopy : core.marker.Copy types.WinnerRule
   := {
@@ -2150,14 +2384,14 @@ def types.WinnerRule.Insts.CoreMarkerCopy : core.marker.Copy types.WinnerRule
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PlacementRule}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 136:9-136:14
+    Source: 'crates/haligward-core/src/types.rs', lines 167:9-167:14
     Visibility: public -/
 def types.PlacementRule.Insts.CoreCloneClone.clone
   (self : types.PlacementRule) : Result types.PlacementRule := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PlacementRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 136:9-136:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 167:9-167:14 -/
 @[reducible]
 def types.PlacementRule.Insts.CoreCloneClone : core.clone.Clone
   types.PlacementRule := {
@@ -2165,7 +2399,7 @@ def types.PlacementRule.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::PlacementRule}]
-    Source: 'crates/haligward-core/src/types.rs', lines 136:16-136:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 167:16-167:20 -/
 @[reducible]
 def types.PlacementRule.Insts.CoreMarkerCopy : core.marker.Copy
   types.PlacementRule := {
@@ -2173,35 +2407,35 @@ def types.PlacementRule.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::OrderCmp}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 143:9-143:14
+    Source: 'crates/haligward-core/src/types.rs', lines 174:9-174:14
     Visibility: public -/
 def types.OrderCmp.Insts.CoreCloneClone.clone
   (self : types.OrderCmp) : Result types.OrderCmp := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::OrderCmp}]
-    Source: 'crates/haligward-core/src/types.rs', lines 143:9-143:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 174:9-174:14 -/
 @[reducible]
 def types.OrderCmp.Insts.CoreCloneClone : core.clone.Clone types.OrderCmp := {
   clone := types.OrderCmp.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::OrderCmp}]
-    Source: 'crates/haligward-core/src/types.rs', lines 143:16-143:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 174:16-174:20 -/
 @[reducible]
 def types.OrderCmp.Insts.CoreMarkerCopy : core.marker.Copy types.OrderCmp := {
   cloneInst := types.OrderCmp.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProfileSelKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 151:9-151:14
+    Source: 'crates/haligward-core/src/types.rs', lines 182:9-182:14
     Visibility: public -/
 def types.ProfileSelKind.Insts.CoreCloneClone.clone
   (self : types.ProfileSelKind) : Result types.ProfileSelKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::ProfileSelKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 151:9-151:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 182:9-182:14 -/
 @[reducible]
 def types.ProfileSelKind.Insts.CoreCloneClone : core.clone.Clone
   types.ProfileSelKind := {
@@ -2209,7 +2443,7 @@ def types.ProfileSelKind.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::ProfileSelKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 151:16-151:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 182:16-182:20 -/
 @[reducible]
 def types.ProfileSelKind.Insts.CoreMarkerCopy : core.marker.Copy
   types.ProfileSelKind := {
@@ -2217,35 +2451,35 @@ def types.ProfileSelKind.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::KnobKind}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 158:9-158:14
+    Source: 'crates/haligward-core/src/types.rs', lines 189:9-189:14
     Visibility: public -/
 def types.KnobKind.Insts.CoreCloneClone.clone
   (self : types.KnobKind) : Result types.KnobKind := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::KnobKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 158:9-158:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 189:9-189:14 -/
 @[reducible]
 def types.KnobKind.Insts.CoreCloneClone : core.clone.Clone types.KnobKind := {
   clone := types.KnobKind.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::KnobKind}]
-    Source: 'crates/haligward-core/src/types.rs', lines 158:16-158:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 189:16-189:20 -/
 @[reducible]
 def types.KnobKind.Insts.CoreMarkerCopy : core.marker.Copy types.KnobKind := {
   cloneInst := types.KnobKind.Insts.CoreCloneClone
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PublicationPhase}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 181:9-181:14
+    Source: 'crates/haligward-core/src/types.rs', lines 212:9-212:14
     Visibility: public -/
 def types.PublicationPhase.Insts.CoreCloneClone.clone
   (self : types.PublicationPhase) : Result types.PublicationPhase := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::PublicationPhase}]
-    Source: 'crates/haligward-core/src/types.rs', lines 181:9-181:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 212:9-212:14 -/
 @[reducible]
 def types.PublicationPhase.Insts.CoreCloneClone : core.clone.Clone
   types.PublicationPhase := {
@@ -2253,7 +2487,7 @@ def types.PublicationPhase.Insts.CoreCloneClone : core.clone.Clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::PublicationPhase}]
-    Source: 'crates/haligward-core/src/types.rs', lines 181:16-181:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 212:16-212:20 -/
 @[reducible]
 def types.PublicationPhase.Insts.CoreMarkerCopy : core.marker.Copy
   types.PublicationPhase := {
@@ -2261,14 +2495,14 @@ def types.PublicationPhase.Insts.CoreMarkerCopy : core.marker.Copy
 }
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::CoreError}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 190:9-190:14
+    Source: 'crates/haligward-core/src/types.rs', lines 221:9-221:14
     Visibility: public -/
 def types.CoreError.Insts.CoreCloneClone.clone
   (self : types.CoreError) : Result types.CoreError := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::CoreError}]
-    Source: 'crates/haligward-core/src/types.rs', lines 190:9-190:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 221:9-221:14 -/
 @[reducible]
 def types.CoreError.Insts.CoreCloneClone : core.clone.Clone types.CoreError
   := {
@@ -2276,7 +2510,7 @@ def types.CoreError.Insts.CoreCloneClone : core.clone.Clone types.CoreError
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::CoreError}]
-    Source: 'crates/haligward-core/src/types.rs', lines 190:16-190:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 221:16-221:20 -/
 @[reducible]
 def types.CoreError.Insts.CoreMarkerCopy : core.marker.Copy types.CoreError
   := {
@@ -2284,7 +2518,7 @@ def types.CoreError.Insts.CoreMarkerCopy : core.marker.Copy types.CoreError
 }
 
 /-- [haligward_core::types::Verdict]
-    Source: 'crates/haligward-core/src/types.rs', lines 246:0-250:1
+    Source: 'crates/haligward-core/src/types.rs', lines 277:0-281:1
     Visibility: public -/
 @[discriminant isize]
 inductive types.Verdict where
@@ -2293,21 +2527,21 @@ inductive types.Verdict where
 | Close : Std.U16 → types.Verdict
 
 /-- [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Verdict}::clone]:
-    Source: 'crates/haligward-core/src/types.rs', lines 245:9-245:14
+    Source: 'crates/haligward-core/src/types.rs', lines 276:9-276:14
     Visibility: public -/
 def types.Verdict.Insts.CoreCloneClone.clone
   (self : types.Verdict) : Result types.Verdict := do
   ok self
 
 /-- Trait implementation: [haligward_core::types::{impl core::clone::Clone for haligward_core::types::Verdict}]
-    Source: 'crates/haligward-core/src/types.rs', lines 245:9-245:14 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 276:9-276:14 -/
 @[reducible]
 def types.Verdict.Insts.CoreCloneClone : core.clone.Clone types.Verdict := {
   clone := types.Verdict.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [haligward_core::types::{impl core::marker::Copy for haligward_core::types::Verdict}]
-    Source: 'crates/haligward-core/src/types.rs', lines 245:16-245:20 -/
+    Source: 'crates/haligward-core/src/types.rs', lines 276:16-276:20 -/
 @[reducible]
 def types.Verdict.Insts.CoreMarkerCopy : core.marker.Copy types.Verdict := {
   cloneInst := types.Verdict.Insts.CoreCloneClone

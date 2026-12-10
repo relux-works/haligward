@@ -218,10 +218,10 @@ fn gate4_owned_loc_ceiling_and_strip_boundary() -> TestResult {
         "measured {m:?}"
     );
     assert!(
-        m.production() <= 20_930 && m.core <= 7_490,
+        m.production() <= 25_000 && m.core <= 7_490 && m.tests <= 16_500,
         "measured {m:?}"
     );
-    assert!(m.grand_total() <= 34_930, "measured {m:?}");
+    assert!(m.grand_total() <= 41_500, "measured {m:?}");
     // The partition is real: tests are measured separately and are not production.
     assert!(m.tests > 0 && m.conformance > 0, "measured {m:?}");
     assert_eq!(m.production() + m.tests, m.grand_total());
@@ -356,14 +356,22 @@ fn gate4_control_ceilings_detect_overflow() -> TestResult {
         })?,
         ["loc-total"]
     );
-    // Production stays under every ceiling; only the added test lines push the grand total over 130.
+    // Production stays under every ceiling; only test LOC exceeds `tests` (`40`).
+    assert_eq!(
+        plant_failures(Plant {
+            core_tests: 41,
+            ..base
+        })?,
+        ["loc-tests"]
+    );
+    // Production and tests each stay under their own ceilings; their sum exceeds `grand_total` (`130`).
     assert_eq!(
         plant_failures(Plant {
             core: 28,
             shell: 30,
             lean: 29,
             wire: 0,
-            core_tests: 100,
+            core_tests: 40,
             ..Plant::default()
         })?,
         ["loc-grand-total"]

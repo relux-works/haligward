@@ -386,12 +386,10 @@ impl AgentApi {
         json!({"schema":"haligward-agentapi/v1","batch_atomic":true,"batch_behavior":"All statements validate in order against a chained candidate; the final candidate commits once.","operations":ops,"top_level":TOP_KEYS,"formats":["compact","json"],"knob_address_forms":["knob string","path array"],"dry_run":"Full validation; no durable writes"})
     }
     pub fn guide(&self) -> Result<Value> {
-        let harnesses: Vec<&str> = (0..4)
-            .map(harness_from_index)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .iter()
-            .map(|h| h.canonical())
-            .collect();
+        let mut harnesses = Vec::with_capacity(4);
+        for index in 0..4 {
+            harnesses.push(harness_from_index(index)?.canonical());
+        }
         Ok(
             json!({"schema":"haligward-configurator-guide/v1","host":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH},"config":self.store.show_status()?,"vocabularies":{"harnesses":harnesses,"credential_stores":["native","file","keychain"],"postures":["permissive","hardened"],"isolation":["shared","isolated"],"schemas":[1,2,3,5,7,11,12],"startup_verification":[0,1,2,3]},"api":self.schema(),"examples":["m 'set_env(path=[\"isolation\",\"*\",\"codex\"], value=\"isolated\")' --dry-run","q 'env_configured(knob=\"source_signers.github.com/example-org/repo\")'","m 'unset_source_signer(source=\"github.com/example-org/repo\")' --confirm"]}),
         )
@@ -511,17 +509,15 @@ fn project(value: Value, fields: &[String]) -> Result<Value> {
     Ok(Value::Object(out))
 }
 pub fn error_value(error: &ShellError) -> Value {
+    let verdict = match error.verdict_kind() {
+        VerdictKind::Admit => "Admit",
+        VerdictKind::Refuse => "Refuse",
+        VerdictKind::Close => "Close",
+    };
     let mut err = serde_json::Map::from_iter([
         ("code".into(), json!(error.code())),
         ("stable_code".into(), json!(error.stable_code())),
-        (
-            "verdict".into(),
-            json!(match error.verdict_kind() {
-                VerdictKind::Admit => "Admit",
-                VerdictKind::Refuse => "Refuse",
-                VerdictKind::Close => "Close",
-            }),
-        ),
+        ("verdict".into(), json!(verdict)),
     ]);
     if let Some(detail) = error.detail() {
         err.insert("detail".into(), json!(detail));

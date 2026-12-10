@@ -31,6 +31,28 @@ pub fn harness_from_index(index: u32) -> Result<Harness, CoreError> {
     }
 }
 
+/// Validated enabled-harness bitmask strictly within `HARNESS_ALL_MASK` (`0x000F`).
+/// Private field enforces boundary parsing via `parse_harness_mask`.
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct HarnessMask {
+    bits: u32,
+}
+
+/// Parses a raw enabled-harness bitmask into a validated `HarnessMask`.
+pub fn parse_harness_mask(bits: u32) -> Result<HarnessMask, CoreError> {
+    if bits > HARNESS_ALL_MASK {
+        Err(CoreError::UnsupportedHarness)
+    } else {
+        Ok(HarnessMask { bits })
+    }
+}
+
+/// Returns the raw bitmask carried by a validated `HarnessMask`.
+pub fn harness_mask_bits(mask: HarnessMask) -> u32 {
+    mask.bits
+}
+
 fn check_mask_in_catalog(enabled_mask: u32) -> Result<(), CoreError> {
     if enabled_mask > HARNESS_ALL_MASK {
         Err(CoreError::UnsupportedHarness)
@@ -42,20 +64,19 @@ fn check_mask_in_catalog(enabled_mask: u32) -> Result<(), CoreError> {
 /// Gate for every filesystem write, probe, credential read or launch on
 /// behalf of a harness: a disabled harness gets zero effects. A mask carrying
 /// bits outside the closed catalog is refused.
-pub fn harness_effect_allowed(enabled_mask: u32, h: Harness) -> Result<(), CoreError> {
-    check_mask_in_catalog(enabled_mask)?;
-    if (enabled_mask & harness_bit(h)) == 0 {
+pub fn harness_effect_allowed(mask: HarnessMask, h: Harness) -> Result<(), CoreError> {
+    check_mask_in_catalog(mask.bits)?;
+    if (mask.bits & harness_bit(h)) == 0 {
         Err(CoreError::HarnessDisabled)
     } else {
         Ok(())
     }
 }
 
-/// Unforgeable staged-publication witness minted strictly by
-/// `begin_staged_publication` (`HW-CORE-009`). Private fields prevent safe
-/// callers outside `haligward-core` from constructing a staged witness directly.
+/// Linear, move-only unforgeable staged-publication witness minted strictly by
+/// `begin_staged_publication` (`HW-CORE-009`). Private fields and absence of
+/// `Copy`/`Clone` prevent forging or reusing a single staged witness twice.
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
-#[derive(Clone, Copy)]
 pub struct StagedPublication {
     admitted: bool,
     preimage_verified: bool,

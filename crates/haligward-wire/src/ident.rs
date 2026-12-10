@@ -43,10 +43,11 @@ identifier!(RepoRelPath);
 identifier!(ProfileId);
 fn portable_component(s: &str) -> bool {
     let base = s.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    !s.is_empty()
-        && !matches!(s, "." | "..")
+    let len = u32::try_from(s.len()).unwrap_or(u32::MAX);
+    let has_forbidden = s.chars().any(|c| c.is_control() || ":/\\".contains(c));
+    haligward_core::ident::validate_repo_rel_component(len, s == ".", s == "..", has_forbidden)
+        .is_ok()
         && !s.ends_with(['.', ' '])
-        && !s.chars().any(|c| c.is_control() || ":/\\".contains(c))
         && !matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         && !(base.len() == 4
             && (base.starts_with("COM") || base.starts_with("LPT"))
@@ -54,7 +55,10 @@ fn portable_component(s: &str) -> bool {
 }
 impl RepoRelPath {
     pub fn parse(s: &str) -> Result<Self> {
-        if s.chars().count() > 4096 || !s.split('/').all(portable_component) {
+        let char_len = u32::try_from(s.chars().count()).unwrap_or(u32::MAX);
+        if haligward_core::ident::validate_canonical_length(char_len).is_err()
+            || !s.split('/').all(portable_component)
+        {
             return Err(WireError::PathInvalidComponent);
         }
         Ok(Self(s.to_owned()))
@@ -64,17 +68,28 @@ impl ProfileId {
     pub fn parse(s: &str) -> Result<Self> {
         if s.len() > 128
             || !s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            || !s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
             || !portable_component(s)
         {
             return Err(WireError::InvalidKnobValue);
+        }
+        for b in s.bytes() {
+            if !haligward_core::ident::is_valid_component_byte(b) {
+                return Err(WireError::InvalidKnobValue);
+            }
         }
         Ok(Self(s.to_owned()))
     }
 }
 fn valid_host(s: &str) -> bool {
-    s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+    if !s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) {
+        return false;
+    }
+    for b in s.bytes() {
+        if !haligward_core::ident::is_valid_host_byte(b.to_ascii_lowercase()) {
+            return false;
+        }
+    }
+    true
 }
 impl SourceId {
     /// Accepts a canonical ID in addition to Go's network URL/SCP inputs.
@@ -118,9 +133,8 @@ impl SourceId {
             return Err(fail);
         }
         let canonical = format!("{}/{path}", host.to_ascii_lowercase());
-        if canonical.chars().count() > 4096 {
-            return Err(fail);
-        }
+        let char_len = u32::try_from(canonical.chars().count()).unwrap_or(u32::MAX);
+        haligward_core::ident::validate_canonical_length(char_len)?;
         Ok(Self(canonical))
     }
     /// Manifest sources must explicitly use a network URL or SCP syntax.
@@ -136,8 +150,19 @@ impl SourceId {
 }
 pub fn matches_prefix(identity: &str, prefix: &str) -> bool {
     let prefix = prefix.trim().trim_end_matches('/');
-    !prefix.is_empty()
-        && (identity == prefix || identity.strip_prefix(prefix).is_some_and(|tail| tail.starts_with('/')))
+    if prefix.is_empty() {
+        return false;
+    }
+    let (Ok(id_len), Ok(prefix_len)) = (u32::try_from(identity.len()), u32::try_from(prefix.len()))
+    else {
+        return false;
+    };
+    let prefix_equal = identity.starts_with(prefix);
+    let next_is_slash = identity
+        .as_bytes()
+        .get(prefix.len())
+        .is_some_and(|b| *b == b'/');
+    haligward_core::ident::prefix_match_boundary(id_len, prefix_len, prefix_equal, next_is_slash)
 }
 pub fn repo_cache_key(source: &SourceId) -> String {
     sha256_hex(format!("hw-repo-cache-v1:{source}").as_bytes())

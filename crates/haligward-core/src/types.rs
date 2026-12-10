@@ -100,9 +100,40 @@ pub enum SkillRuntimeMode {
 
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
-pub struct SkillCapabilitySet {
-    pub declared: u32,
-    pub enforceable: u32,
+pub enum SystemPolicyDecision {
+    Absent,
+    Trusted,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub enum PathStepKind {
+    Normal,
+    Dot,
+    DotDot,
+    Absolute,
+    ForbiddenByte,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub enum FileDecision {
+    Include,
+    Exclude,
+}
+
+#[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
+pub struct SourceTrustInput {
+    pub posture: Posture,
+    pub source_allowed: bool,
+    pub require_signers: bool,
+    pub signer_configured: bool,
+    pub signer_in_allowlist: bool,
+    pub alg: SigAlg,
+    pub sig_verified: bool,
+    pub is_tag: bool,
+    pub tag_target_matches: bool,
 }
 
 #[cfg_attr(feature = "debug", derive(Debug, PartialEq, Eq))]

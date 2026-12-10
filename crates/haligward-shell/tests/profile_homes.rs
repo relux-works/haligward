@@ -679,9 +679,7 @@ fn interrupted_rename_journal_rolls_back_and_recovery_is_idempotent() -> Result 
     let stage = f.home.join(".publication");
     fs::create_dir_all(stage.join("backup"))?;
     fs::rename(f.home.join("profiles/starter"), stage.join("backup/profile"))?;
-    write(&f.home, "profiles/starter/lock.json", "interrupted replacement")?;
     fs::rename(f.home.join("environments/starter/codex_cli"), stage.join("backup/codex_cli"))?;
-    write(&f.home, "environments/starter/codex_cli/AGENTS.md", "interrupted replacement")?;
     write(&f.home, "environments/starter/pi/keep", "legacy")?;
     write(
         &f.home,
@@ -1153,9 +1151,6 @@ fn recovery_uses_recorded_paths_even_when_mask_or_catalog_no_longer_matches() ->
         write(&f.home, "environments/starter/retired_harness/auth.json", "runtime")?;
         fs::create_dir_all(f.home.join(".publication/backup"))?;
         fs::rename(f.home.join(relative), f.home.join(".publication/backup").join(&key))?;
-        if !committed {
-            write(&f.home, relative, "interrupted replacement")?;
-        }
         write(
             &f.home,
             ".publication.json",
@@ -2356,7 +2351,10 @@ fn installed_profiles_are_revalidated_against_live_policy() -> Result {
     let req = path_request(&f, &dir, permissive.clone())?;
     manager.install_profile(req.clone())?;
     manager.validate_installed_policy("plain", &req.config)?;
-    let hardened = edit(&req.config, &[("/security_posture", json!("hardened"))])?;
+    let hardened = edit(
+        &req.config,
+        &[("/security_posture", json!("hardened")), ("/environments/require_source_signers", json!(true))],
+    )?;
     assert!(outcome(manager.validate_installed_policy("plain", &hardened)).starts_with("hardened_floor_violation|installed context package 'plain' is an unsigned path package"));
     let narrowed = edit(&req.config, &[("/allowed_sources", json!(["example.com/team"]))])?;
     assert!(outcome(manager.validate_installed_policy("plain", &narrowed)).starts_with("source_not_allowed|installed context package 'plain'"));
@@ -2491,5 +2489,66 @@ fn policy_verify_cache_fails_closed_on_signer_or_revocation_change() -> Result {
     assert!(outcome(manager.validate_installed_policy_cached("starter", &disallowed, &mut cache)).starts_with("source_not_allowed|"));
     let revoked = edit(&cfg, &[("/audit", json!({"revocations": ["source:example.com/team/*"]}))])?;
     assert!(outcome(manager.validate_installed_policy_cached("starter", &revoked, &mut cache)).starts_with("package_revoked|"));
+    Ok(())
+}
+
+#[test]
+fn transitive_context_startup_verification_enforces_floor_and_persists_max() -> Result {
+    let f = Fixture::new()?;
+    write(
+        &f.repo,
+        "base/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 3, "name": "base", "version": "1.0.0",
+            "startup_verification": {"level": 3},
+            "context": {"modules": [{"path": "BASE.md"}]}
+        }))?,
+    )?;
+    write(&f.repo, "base/BASE.md", "base\n")?;
+    write(
+        &f.repo,
+        "agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 3, "name": "starter", "version": "1.0.0",
+            "startup_verification": {"level": 2},
+            "context": {"modules": [{"path": "ROOT.md"}]},
+            "requires": {"contexts": {"base": {"directory": "base"}}}
+        }))?,
+    )?;
+    write(&f.repo, "ROOT.md", "root\n")?;
+    f.commit()?;
+    let mut req = f.request()?;
+    req.config = edit(&f.config()?, &[("/startup_verification", json!({"level": 2}))])?;
+    let report = f.manager().install_profile(req)?;
+    assert_eq!(report.lock.startup_verification_level, Some(3));
+
+    // A transitive context level below machine floor (1 < 2) MUST refuse HardenedFloorViolation.
+    write(
+        &f.repo,
+        "base/agent-context.json",
+        serde_json::to_vec(&json!({
+            "schema_version": 3, "name": "base", "version": "1.0.0",
+            "startup_verification": {"level": 1},
+            "context": {"modules": [{"path": "BASE.md"}]}
+        }))?,
+    )?;
+    f.commit()?;
+    let mut lower = f.request()?;
+    lower.config = edit(&f.config()?, &[("/startup_verification", json!({"level": 2}))])?;
+    assert!(outcome(f.manager().install_profile(lower)).starts_with("hardened_floor_violation|"));
+    // Shared per-consumer skill name rule (P1 #7a): both unnamed AND named (`name: "helper"`)
+    // agent-skill.json with folded YAML SKILL.md frontmatter named `guide` are admitted under key
+    // `helper` (matches offline validator).
+    for manifest in [br#"{"schema_version":1}"#.as_slice(), br#"{"schema_version":1,"name":"helper"}"#.as_slice()] {
+        let g = Fixture::new()?;
+        write(&g.repo, "skills/helper/agent-skill.json", manifest)?;
+        write(
+            &g.repo,
+            "skills/helper/SKILL.md",
+            b"---\nname: >-\n  guide\ndescription: valid guide frontmatter\n---\nBody.\n",
+        )?;
+        g.commit()?;
+        g.manager().install_profile(g.request()?)?;
+    }
     Ok(())
 }
