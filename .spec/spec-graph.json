@@ -1,6 +1,11 @@
 {
-  "board_seq": 1084,
+  "board_seq": 1096,
   "edges": [
+    {
+      "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "FSPEC-001"
+    },
     {
       "kind": "supports",
       "source": "AXIOM-261126-39atr4",
@@ -905,6 +910,18 @@
       "support_state": "supported",
       "title": "CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)",
       "type": "conformance"
+    },
+    {
+      "depth": 1,
+      "entity_id": "ent_hie2xn3ld2cy2svylrfuaarhza",
+      "file": "specs/FSPEC-001.md",
+      "key": "FSPEC-001",
+      "rev_id": "rev_6tgben5u75nxcdjqzkcccnxt6a",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)",
+      "type": "fspec"
     }
   ],
   "project_id": "proj_l55wt34i7pombcantpkdyridpy",
@@ -913,15 +930,16 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 39
+      "accepted": 40
     },
     "by_type": {
       "axiom": 1,
       "conformance": 16,
+      "fspec": 1,
       "registry": 1,
       "spec": 21
     },
-    "support_edges": 87,
-    "total_nodes": 39
+    "support_edges": 88,
+    "total_nodes": 40
   }
 }

@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1084`
-- **Published Nodes:** `39` (`87` epistemic edges)
+- **Board Sequence (`board_seq`):** `1096`
+- **Published Nodes:** `40` (`88` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -50,3 +50,4 @@
 | [CONF-015](./specs/CONF-015.md) | `conformance` | `accepted` | `supported` | r3 (`rev_fajx7ztjn7vkhhcifxsedmebou`) | CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024) |
 | [CONF-016](./specs/CONF-016.md) | `conformance` | `accepted` | `supported` | r1 (`rev_kykumtyj6lh7eaqxtvmmiohoju`) | CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor) |
 | [CONF-017](./specs/CONF-017.md) | `conformance` | `accepted` | `supported` | r1 (`rev_5pvshokbbv2r7kwrpqeuln2uk4`) | CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution) |
+| [FSPEC-001](./specs/FSPEC-001.md) | `fspec` | `accepted` | `supported` | r1 (`rev_6tgben5u75nxcdjqzkcccnxt6a`) | FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061) |
