@@ -1,5 +1,5 @@
 {
-  "board_seq": 1147,
+  "board_seq": 1149,
   "edges": [
     {
       "kind": "supports",
@@ -948,11 +948,11 @@
       "entity_id": "ent_k2xbwvtsccphcqlxpiqqjq5yhu",
       "file": "specs/CONF-018.md",
       "key": "CONF-018",
-      "rev_id": "rev_m4i3l5tds3bhd3jgkc3hxj5x2q",
-      "rev_no": 1,
+      "rev_id": "rev_mbqpz4fggy6iiwt3xytzcyv6nq",
+      "rev_no": 2,
       "state": "accepted",
-      "support_state": "unsupported",
-      "title": "CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)",
+      "support_state": "supported",
+      "title": "CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)",
       "type": "conformance"
     },
     {
