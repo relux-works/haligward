@@ -1,6 +1,6 @@
-<!-- axiloom-spec-sync: key=PROOF-001 type=proof state=accepted rev_no=1 rev_id=rev_nfcqt7putxxgzwj6o7tqw2466e -->
+<!-- axiloom-spec-sync: key=PROOF-001 type=proof state=accepted rev_no=2 rev_id=rev_47nl4bufmi4pedglrtlpedu7de -->
 
-> **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `unsupported` · **Revision:** `r1` (`rev_nfcqt7putxxgzwj6o7tqw2466e`)
+> **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `supported` · **Revision:** `r2` (`rev_47nl4bufmi4pedglrtlpedu7de`)
 > **Grounded On:** [FSPEC-001](./FSPEC-001.md)
 
 # PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)

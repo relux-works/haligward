@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1142`
+- **Board Sequence (`board_seq`):** `1145`
 - **Published Nodes:** `43` (`95` support edges)
 
 ## Table of Contents
@@ -53,7 +53,7 @@
   - [`CONF-018` — CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)](./specs/CONF-018.md) (`accepted`)
 - **8. Additional Published Knowledge**
   - [`FSPEC-001` — FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)](./specs/FSPEC-001.md) (`accepted`)
-  - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)](./specs/PROOF-001.md) (`accepted`)
+  - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)](./specs/PROOF-001.md) (`accepted`)
 
 ---
 
@@ -1916,9 +1916,9 @@ Every core error variant maps injectively via `core_error_code` to a stable non-
 
 ---
 
-### PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)
+### PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)
 
-- **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `2` · **Revision:** `r1` (`rev_nfcqt7putxxgzwj6o7tqw2466e`)
+- **Key:** `PROOF-001` · **Type:** `proof` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r2` (`rev_47nl4bufmi4pedglrtlpedu7de`)
 - **Grounded On:** `FSPEC-001`
 
 # PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)

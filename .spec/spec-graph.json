@@ -1,5 +1,5 @@
 {
-  "board_seq": 1142,
+  "board_seq": 1145,
   "edges": [
     {
       "kind": "supports",
@@ -987,11 +987,11 @@
       "entity_id": "ent_i55e43s6w4otmgpbhgjdj4cerm",
       "file": "specs/PROOF-001.md",
       "key": "PROOF-001",
-      "rev_id": "rev_nfcqt7putxxgzwj6o7tqw2466e",
-      "rev_no": 1,
+      "rev_id": "rev_47nl4bufmi4pedglrtlpedu7de",
+      "rev_no": 2,
       "state": "accepted",
-      "support_state": "unsupported",
-      "title": "PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)",
+      "support_state": "supported",
+      "title": "PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)",
       "type": "proof"
     }
   ],

@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1142`
+- **Board Sequence (`board_seq`):** `1145`
 - **Published Nodes:** `43` (`95` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -53,4 +53,4 @@
 | [CONF-017](./specs/CONF-017.md) | `conformance` | `accepted` | `supported` | r1 (`rev_5pvshokbbv2r7kwrpqeuln2uk4`) | CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution) |
 | [CONF-018](./specs/CONF-018.md) | `conformance` | `accepted` | `unsupported` | r1 (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`) | CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment) |
 | [FSPEC-001](./specs/FSPEC-001.md) | `fspec` | `accepted` | `supported` | r5 (`rev_fz3x2rcxayd62xpmra5gyfmaoy`) | FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061) |
-| [PROOF-001](./specs/PROOF-001.md) | `proof` | `accepted` | `unsupported` | r1 (`rev_nfcqt7putxxgzwj6o7tqw2466e`) | PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry) |
+| [PROOF-001](./specs/PROOF-001.md) | `proof` | `accepted` | `supported` | r2 (`rev_47nl4bufmi4pedglrtlpedu7de`) | PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`) |
