@@ -1,8 +1,8 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1104`
-- **Published Nodes:** `42` (`94` support edges)
+- **Board Sequence (`board_seq`):** `1106`
+- **Published Nodes:** `43` (`95` support edges)
 
 ## Table of Contents
 
@@ -50,6 +50,7 @@
   - [`CONF-015` — CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)](./specs/CONF-015.md) (`accepted`)
   - [`CONF-016` — CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)](./specs/CONF-016.md) (`accepted`)
   - [`CONF-017` — CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)](./specs/CONF-017.md) (`accepted`)
+  - [`CONF-018` — CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)](./specs/CONF-018.md) (`accepted`)
 - **8. Additional Published Knowledge**
   - [`FSPEC-001` — FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)](./specs/FSPEC-001.md) (`accepted`)
   - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for haligward-core (58 Theorems, 0 Sorry)](./specs/PROOF-001.md) (`accepted`)
@@ -1291,6 +1292,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 - **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `4` · **Revision:** `r1` (`rev_4kfkkoa3kihb45ydvyzgbfll2a`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `FSPEC-001`, `SPEC-004`, `SPEC-021`, `SPEC-024`
+- **Supports:** `CONF-018`
 
 # SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)
 
@@ -1780,6 +1782,35 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 1. **`CONF-017-01` (`HW-ATT-007`):** `AttachmentEntry.ingress_args` accepts `0..=16` args `<= 256 B` without ASCII control bytes; refuses `17` args, `257 B` arg, NUL/newline/DEL bytes; `haligward attachment set <slot> --ingress-args '["watch"]'` preserves existing slot fields and appears in `attachment list` and `attachment get <slot>`.
 2. **`CONF-017-02` (`HW-ATT-008`):** Provider reply with `"ingress": true` sets opt-in; omitted `"ingress"` defaults to `false`; provider reply attempting to supply `"executable"` or `"args"` fails closed with `provider_invalid_json`.
 3. **`CONF-017-03` (`HW-ATT-009`):** `haligward attachment resolve --seat <seat> --json` emits `haligward-attachments-resolved/v1` with `startup_attachments` and `ingress[]` strictly for `ok|degraded` + non-empty host `ingress_args` + provider `ingress: true`; omits slots lacking `ingress_args`, returning `ingress: false`, returning `unavailable`, or failing `env_key_refused`; writes `0o600` key-only `startup.log`; handles absent/empty `attachments[]` with exit `0` and empty arrays; aborts fail-closed on `required: true` + `unavailable` after writing `startup.log`.
+
+---
+
+### CONF-018: Executable Conformance Suite for SPEC-027 (Native validate-repo, B10/Core-Shell Seam & Gate-4 LOC Amendment)
+
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `5` · **Revision:** `r1` (`rev_m4i3l5tds3bhd3jgkc3hxj5x2q`)
+- **Grounded On:** `SPEC-027`
+
+# CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
+
+## 1. Scope
+Executable Rust conformance suite verifying `SPEC-027` (`HW-VREPO-001..008`) via `TOOL-006` (`rust-test 0.2.0` offloaded to the secondary build host) and real-binary CLI smoke tests.
+
+## 2. Suite Inventory
+- `crates/haligward-shell/tests/validate_repo.rs` (`12` integration & real-binary CLI tests covering `HW-VREPO-001..005`):
+  - `renders_aliases_and_both_pins_from_a_linked_checkout`
+  - `filesystem_refuses_links_special_entries_and_artifacts`
+  - `filesystem_limits_size_and_depth`
+  - `validates_all_modules_and_catalog_parity`
+  - `rejects_bad_catalogs_and_strict_json_in_all_three_inputs`
+  - `checks_dependency_sources_pins_keys_and_directories`
+  - `guards_cycles_and_checks_weight_diagnostics`
+  - `root_weight_overrides_conflicting_transitive_weights`
+  - `enforces_inclusive_targets_and_exclusive_hard_caps`
+  - `scans_portability_rules_and_never_echoes_matched_secrets`
+  - `cli_contract_accepts_both_formats_without_home`
+  - `cli_contract_distinguishes_usage_and_unavailable`
+- `crates/haligward-shell/src/config_store.rs` (`b10_hardened_posture_refuses_system_env_override_before_opening`, `missing_posture_is_hardened_and_runtime_edits_preserve_authority`) covering `HW-VREPO-006..007`.
+- `crates/haligward-conformance/tests/conf015.rs` (`conf015_gate4_amended_ceilings_and_strip_boundary`, `conf015_control_parity_ceilings_detect_overflow`) & `conf013.rs` (`gate4_owned_loc_ceiling_and_strip_boundary`, `gate4_control_ceilings_detect_overflow`) covering `HW-VREPO-008`.
 
 ---
 
