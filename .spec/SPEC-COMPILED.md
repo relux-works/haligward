@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1174`
+- **Board Sequence (`board_seq`):** `1176`
 - **Published Nodes:** `43` (`92` support edges)
 
 ## Table of Contents
@@ -1290,7 +1290,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)
 
-- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r5` (`rev_pg7yojzq4vkmc65garoi7r6qy4`)
+- **Key:** `SPEC-027` · **Type:** `spec` · **State:** `accepted` · **Support:** `supported` · **Depth:** `2` · **Revision:** `r6` (`rev_w6ycvsnernq5w644rfs3q7wxwy`)
 - **Grounded On:** `AXIOM-261126-39atr4`, `FSPEC-001`
 - **Supports:** `CONF-018`
 
@@ -1319,7 +1319,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## 4. Closed Wire / CLI / Config Contract & Deterministic Refusal Codes
 - **CLI Surface:** `haligward profile validate-repo <dir> [--json]` (also compatible with global `--json` or `--format json|compact`; combining `--json` with explicit `--format` refuses with exit `2` `duplicate_argument`).
-- **Closed Finding Codes:** `missing_catalog`, `invalid_catalog`, `invalid_catalog_budgets`, `invalid_catalog_profile`, `duplicate_catalog_directory`, `catalog_kind_mismatch`, `invalid_role_tier`, `stale_catalog_entry`, `missing_catalog_entry`, `catalog_name_mismatch`, `catalog_version_mismatch`, `catalog_composes_mismatch`, `invalid_context_schema`, `weight_invalid`, `duplicate_module_environment`, `non_portable_same_repo_dep`, `same_repo_pin_forbidden`, `missing_context_dependency`, `invalid_skill_directory`, `invalid_skill_selector`, `dependency_name_mismatch`, `duplicate_profile_name`, `skill_name_mismatch`, `invalid_skill_manifest`, `invalid_skill_frontmatter`, `skill_bounds_exceeded`, `missing_module`, `invalid_module_bytes`, `repo_module_limit`, `closure_cycle`, `closure_unavailable`, `closure_budget_exceeded`, `non_root_weights`, `weights_duplicate`, `weight_unknown`, `weight_conflict`, `own_budget_exceeded`, `pin40_target_exceeded`, `pin40_hard_cap_exceeded`, `pin64_hard_cap_exceeded`, `portability_violation`, `secret_detected`, `hidden_unicode`, `invalid_portability_config`, `invalid_scan_text`, `stray_artifact_forbidden`, `repo_symlink_forbidden`, `repo_depth_exceeded`, `repo_file_limit`, `repo_entry_limit`, `repo_path_invalid`, `repo_entry_unavailable`, `conflicting_skill`, `diagnostics_truncated`, `unsupported_skill_dependency`, skill-filter codes (`skill.broken_relative_reference`, `skill.errors_truncated`, `skill.hidden_unicode_injection`, `skill.issues_truncated`, `skill.script_missing_shebang`, `skill.script_not_executable`, `skill.secret_detected`, `skill.skill_md_size_exceeded`, `skill.skill_md_size_warning`), and forwarded strict CCJ-1/wire boundary codes (`invalid_json`, `duplicate_json_key`, `json_depth_exceeded`, `ccj1_invalid_number`, `invalid_knob_value`, `unknown_field`, `unsupported_schema_version`, `invalid_source_identity`, `path_invalid_component`, `path_escape_refused`, `path_depth_exceeded`, `unsupported_harness`, `hard_excluded_skill_path`, `required_skill_file_missing`, `closure_cycle_detected`).
+- **Closed Finding Codes:** `missing_catalog`, `invalid_catalog`, `invalid_catalog_budgets`, `invalid_catalog_profile`, `duplicate_catalog_directory`, `catalog_kind_mismatch`, `invalid_role_tier`, `stale_catalog_entry`, `missing_catalog_entry`, `catalog_name_mismatch`, `catalog_version_mismatch`, `catalog_composes_mismatch`, `invalid_context_schema`, `weight_invalid`, `duplicate_module_environment`, `non_portable_same_repo_dep`, `same_repo_pin_forbidden`, `missing_context_dependency`, `invalid_skill_directory`, `invalid_skill_selector`, `dependency_name_mismatch`, `duplicate_profile_name`, `skill_name_mismatch`, `invalid_skill_manifest`, `invalid_skill_frontmatter`, `skill_bounds_exceeded`, `missing_module`, `invalid_module_bytes`, `repo_module_limit`, `closure_cycle`, `closure_unavailable`, `closure_budget_exceeded`, `non_root_weights`, `weights_duplicate`, `weight_unknown`, `weight_conflict`, `own_budget_exceeded`, `pin40_target_exceeded`, `pin40_hard_cap_exceeded`, `pin64_hard_cap_exceeded`, `portability_violation`, `secret_detected`, `hidden_unicode`, `invalid_portability_config`, `invalid_scan_text`, `stray_artifact_forbidden`, `repo_symlink_forbidden`, `repo_depth_exceeded`, `repo_file_limit`, `repo_entry_limit`, `repo_path_invalid`, `repo_entry_unavailable`, `conflicting_skill`, `diagnostics_truncated`, `unsupported_skill_dependency`, skill-filter codes (`skill.broken_relative_reference`, `skill.errors_truncated`, `skill.hidden_unicode_injection`, `skill.issues_truncated`, `skill.script_missing_shebang`, `skill.script_not_executable`, `skill.secret_detected`, `skill.skill_md_size_exceeded`, `skill.skill_md_size_warning`), and forwarded strict CCJ-1/wire boundary codes (`invalid_json`, `duplicate_json_key`, `json_depth_exceeded`, `ccj1_invalid_number`, `invalid_knob_value`, `unknown_field`, `unsupported_schema_version`, `invalid_source_identity`, `path_invalid_component`, `path_escape_refused`, `path_depth_exceeded`, `unsupported_harness`, `hard_excluded_skill_path`, `required_skill_file_missing`, `closure_cycle_detected`, `provider_response_overflow`, `evidence_unavailable`, `lock_digest_mismatch`, `unsupported_lock_schema`, `unsupported_marker_schema`, `skill_capability_denied`, `skill_exec_bounds_exceeded`).
 
 ## 5. Honest Threat Model & Security Invariants
 - **Untrusted Checkout Traversal:** Malicious repositories containing symlink loops, FIFOs/device nodes, deep directory trees, or multi-gigabyte files cannot hang, escape `<dir>`, or exhaust RAM because traversal uses `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` with `fstat` dev/ino verification and strict entry/depth/file/total byte caps.
@@ -1787,7 +1787,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r5` (`rev_ayb75f7vx7gjwaasyn3gxkj7ty`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r5` (`rev_ayb75f7vx7gjwaasyn3gxkj7ty`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)

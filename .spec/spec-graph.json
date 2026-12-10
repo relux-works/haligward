@@ -1,5 +1,5 @@
 {
-  "board_seq": 1174,
+  "board_seq": 1176,
   "edges": [
     {
       "kind": "supports",
@@ -732,8 +732,8 @@
       "entity_id": "ent_vwhyxc6ddgfsaft3ygzfpbp2si",
       "file": "specs/SPEC-027.md",
       "key": "SPEC-027",
-      "rev_id": "rev_pg7yojzq4vkmc65garoi7r6qy4",
-      "rev_no": 5,
+      "rev_id": "rev_w6ycvsnernq5w644rfs3q7wxwy",
+      "rev_no": 6,
       "state": "accepted",
       "support_state": "supported",
       "title": "SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`)",
@@ -951,7 +951,7 @@
       "rev_id": "rev_ayb75f7vx7gjwaasyn3gxkj7ty",
       "rev_no": 5,
       "state": "accepted",
-      "support_state": "supported",
+      "support_state": "unsupported",
       "title": "CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)",
       "type": "conformance"
     },
