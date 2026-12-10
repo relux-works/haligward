@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1149`
+- **Board Sequence (`board_seq`):** `1154`
 - **Published Nodes:** `43` (`92` support edges)
 
 ## Table of Contents
@@ -50,7 +50,7 @@
   - [`CONF-015` — CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024)](./specs/CONF-015.md) (`accepted`)
   - [`CONF-016` — CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor)](./specs/CONF-016.md) (`accepted`)
   - [`CONF-017` — CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution)](./specs/CONF-017.md) (`accepted`)
-  - [`CONF-018` — CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)](./specs/CONF-018.md) (`accepted`)
+  - [`CONF-018` — CONF-018: Executable Conformance Suite for SPEC-027 (HW-VREPO-001..008)](./specs/CONF-018.md) (`accepted`)
 - **8. Additional Published Knowledge**
   - [`FSPEC-001` — FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061)](./specs/FSPEC-001.md) (`accepted`)
   - [`PROOF-001` — PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`)](./specs/PROOF-001.md) (`accepted`)
@@ -1785,9 +1785,9 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ---
 
-### CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
+### CONF-018: Executable Conformance Suite for SPEC-027 (HW-VREPO-001..008)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r2` (`rev_mbqpz4fggy6iiwt3xytzcyv6nq`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r3` (`rev_6mjw35ismbnh3xhrdyewurmgiu`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
@@ -1796,7 +1796,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 Executable Rust conformance suite verifying `SPEC-027` (`HW-VREPO-001..008`) via `TOOL-006` (`rust-test 0.2.0` offloaded to the secondary build host) and real-binary CLI smoke tests.
 
 ## 2. Suite Inventory
-- `crates/haligward-shell/tests/validate_repo.rs` (`12` integration & real-binary CLI tests covering `HW-VREPO-001..005`):
+- `crates/haligward-shell/tests/validate_repo.rs` (`15` integration & real-binary CLI tests covering `HW-VREPO-001..005`):
   - `renders_aliases_and_both_pins_from_a_linked_checkout`
   - `filesystem_refuses_links_special_entries_and_artifacts`
   - `filesystem_limits_size_and_depth`
@@ -1805,10 +1805,13 @@ Executable Rust conformance suite verifying `SPEC-027` (`HW-VREPO-001..008`) via
   - `checks_dependency_sources_pins_keys_and_directories`
   - `guards_cycles_and_checks_weight_diagnostics`
   - `root_weight_overrides_conflicting_transitive_weights`
+  - `validates_skill_installer_parity_and_consumer_filters`
+  - `bounds_retained_diagnostics_and_rejects_bad_catalog_identity`
   - `enforces_inclusive_targets_and_exclusive_hard_caps`
   - `scans_portability_rules_and_never_echoes_matched_secrets`
   - `cli_contract_accepts_both_formats_without_home`
   - `cli_contract_distinguishes_usage_and_unavailable`
+  - `cli_contract_validates_exits_traversal_and_home_free`
 - `crates/haligward-shell/src/config_store.rs` (`b10_hardened_posture_refuses_system_env_override_before_opening`, `missing_posture_is_hardened_and_runtime_edits_preserve_authority`) covering `HW-VREPO-006..007`.
 - `crates/haligward-conformance/tests/conf015.rs` (`conf015_gate4_amended_ceilings_and_strip_boundary`, `conf015_control_parity_ceilings_detect_overflow`) & `conf013.rs` (`gate4_owned_loc_ceiling_and_strip_boundary`, `gate4_control_ceilings_detect_overflow`) covering `HW-VREPO-008`.
 

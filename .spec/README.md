@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1149`
+- **Board Sequence (`board_seq`):** `1154`
 - **Published Nodes:** `43` (`92` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -51,6 +51,6 @@
 | [CONF-015](./specs/CONF-015.md) | `conformance` | `accepted` | `supported` | r3 (`rev_fajx7ztjn7vkhhcifxsedmebou`) | CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024) |
 | [CONF-016](./specs/CONF-016.md) | `conformance` | `accepted` | `supported` | r1 (`rev_kykumtyj6lh7eaqxtvmmiohoju`) | CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor) |
 | [CONF-017](./specs/CONF-017.md) | `conformance` | `accepted` | `supported` | r1 (`rev_5pvshokbbv2r7kwrpqeuln2uk4`) | CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution) |
-| [CONF-018](./specs/CONF-018.md) | `conformance` | `accepted` | `supported` | r2 (`rev_mbqpz4fggy6iiwt3xytzcyv6nq`) | CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`) |
+| [CONF-018](./specs/CONF-018.md) | `conformance` | `accepted` | `supported` | r3 (`rev_6mjw35ismbnh3xhrdyewurmgiu`) | CONF-018: Executable Conformance Suite for SPEC-027 (HW-VREPO-001..008) |
 | [FSPEC-001](./specs/FSPEC-001.md) | `fspec` | `accepted` | `supported` | r5 (`rev_fz3x2rcxayd62xpmra5gyfmaoy`) | FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061) |
 | [PROOF-001](./specs/PROOF-001.md) | `proof` | `accepted` | `supported` | r2 (`rev_47nl4bufmi4pedglrtlpedu7de`) | PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`) |
