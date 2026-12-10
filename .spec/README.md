@@ -3,7 +3,7 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1162`
+- **Board Sequence (`board_seq`):** `1168`
 - **Published Nodes:** `43` (`92` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
@@ -33,7 +33,7 @@
 | [SPEC-024](./specs/SPEC-024.md) | `spec` | `accepted` | `supported` | r3 (`rev_jlyy5anudbq4zhuejp3lelqvca`) | SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008) |
 | [SPEC-025](./specs/SPEC-025.md) | `spec` | `accepted` | `supported` | r1 (`rev_zmi6q5v3t74n4btxmv6jmuaoay`) | SPEC-025: Abstract Seat Attachments (attachment-provider/v1), Launch Env Policy & One-Command Seat Lifecycle (HW-ATT-001..006) |
 | [SPEC-026](./specs/SPEC-026.md) | `spec` | `accepted` | `supported` | r1 (`rev_pbwuzhmjtl23iielsacxmcqqgi`) | SPEC-026: Decoupled Push Ingress (attachment-ingress/v1) & Host Attachment Resolution (HW-ATT-007..009) |
-| [SPEC-027](./specs/SPEC-027.md) | `spec` | `accepted` | `supported` | r3 (`rev_rtwpsp4e2r3xsvcdjl6hcav2iy`) | SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`) |
+| [SPEC-027](./specs/SPEC-027.md) | `spec` | `accepted` | `supported` | r5 (`rev_pg7yojzq4vkmc65garoi7r6qy4`) | SPEC-027: Native Offline Profile Repository Validation (`haligward profile validate-repo`), Core-Shell Seam Closure & Gate-4 LOC Amendment (`HW-VREPO-001..008`) |
 | [REG-001](./specs/REG-001.md) | `registry` | `accepted` | `supported` | r4 (`rev_hkb5c5g3qmm5o6p4qdre2csxwa`) | REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry |
 | [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `supported` | r4 (`rev_trsxyjwh4vi2cbxin5hcjgyg6q`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
 | [CONF-002](./specs/CONF-002.md) | `conformance` | `accepted` | `supported` | r4 (`rev_knxujr2jb34lkm4iklqeqme6wy`) | CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009) |
@@ -51,6 +51,6 @@
 | [CONF-015](./specs/CONF-015.md) | `conformance` | `accepted` | `supported` | r3 (`rev_fajx7ztjn7vkhhcifxsedmebou`) | CONF-015: Curator Parity Conformance, d617 Byte-Identical Compose Render, Managed-Home Seeds, Built-In MCP S4, Explicit Workspace Pre-Trust (HW-ENV-010) & Black-Box E2E Suite (SPEC-006, SPEC-024) |
 | [CONF-016](./specs/CONF-016.md) | `conformance` | `accepted` | `supported` | r1 (`rev_kykumtyj6lh7eaqxtvmmiohoju`) | CONF-016: Executable Conformance Vectors for SPEC-025 (Attachment Provider v1, Launch Env Policy & Live Doctor) |
 | [CONF-017](./specs/CONF-017.md) | `conformance` | `accepted` | `supported` | r1 (`rev_5pvshokbbv2r7kwrpqeuln2uk4`) | CONF-017: Executable Conformance Vectors for SPEC-026 (Attachment Ingress Args & Host Resolution) |
-| [CONF-018](./specs/CONF-018.md) | `conformance` | `accepted` | `supported` | r4 (`rev_5woxxxtsgx7x7dal76z6owysfa`) | CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`) |
+| [CONF-018](./specs/CONF-018.md) | `conformance` | `accepted` | `unsupported` | r4 (`rev_5woxxxtsgx7x7dal76z6owysfa`) | CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`) |
 | [FSPEC-001](./specs/FSPEC-001.md) | `fspec` | `accepted` | `supported` | r5 (`rev_fz3x2rcxayd62xpmra5gyfmaoy`) | FSPEC-001: Haligward Pure Verified Core Invariants (haligward-core, HW-FCORE-001..061) |
 | [PROOF-001](./specs/PROOF-001.md) | `proof` | `accepted` | `supported` | r2 (`rev_47nl4bufmi4pedglrtlpedu7de`) | PROOF-001: Machine-Checked Lean 4 Proof Suite for `haligward-core` (`FSPEC-001`) |
