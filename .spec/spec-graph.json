@@ -1,5 +1,5 @@
 {
-  "board_seq": 1101,
+  "board_seq": 1103,
   "edges": [
     {
       "kind": "supports",
@@ -113,8 +113,18 @@
     },
     {
       "kind": "supports",
+      "source": "AXIOM-261126-39atr4",
+      "target": "SPEC-027"
+    },
+    {
+      "kind": "supports",
       "source": "FSPEC-001",
       "target": "PROOF-001"
+    },
+    {
+      "kind": "supports",
+      "source": "FSPEC-001",
+      "target": "SPEC-027"
     },
     {
       "kind": "supports",
@@ -165,6 +175,11 @@
       "kind": "supports",
       "source": "SPEC-004",
       "target": "REG-001"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-004",
+      "target": "SPEC-027"
     },
     {
       "kind": "supports",
@@ -403,6 +418,11 @@
     },
     {
       "kind": "supports",
+      "source": "SPEC-021",
+      "target": "SPEC-027"
+    },
+    {
+      "kind": "supports",
       "source": "SPEC-022",
       "target": "CONF-013"
     },
@@ -430,6 +450,11 @@
       "kind": "supports",
       "source": "SPEC-024",
       "target": "SPEC-025"
+    },
+    {
+      "kind": "supports",
+      "source": "SPEC-024",
+      "target": "SPEC-027"
     },
     {
       "kind": "supports",
@@ -714,6 +739,18 @@
     },
     {
       "depth": 4,
+      "entity_id": "ent_vwhyxc6ddgfsaft3ygzfpbp2si",
+      "file": "specs/SPEC-027.md",
+      "key": "SPEC-027",
+      "rev_id": "rev_4kfkkoa3kihb45ydvyzgbfll2a",
+      "rev_no": 1,
+      "state": "accepted",
+      "support_state": "supported",
+      "title": "SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008)",
+      "type": "spec"
+    },
+    {
+      "depth": 4,
       "entity_id": "ent_7ckf4jcahtjzyiv7ijjr25r7ry",
       "file": "specs/REG-001.md",
       "key": "REG-001",
@@ -947,7 +984,7 @@
   "schema": "axiloom-spec-graph/v2",
   "stats": {
     "by_state": {
-      "accepted": 41
+      "accepted": 42
     },
     "by_type": {
       "axiom": 1,
@@ -955,9 +992,9 @@
       "fspec": 1,
       "proof": 1,
       "registry": 1,
-      "spec": 21
+      "spec": 22
     },
-    "support_edges": 89,
-    "total_nodes": 41
+    "support_edges": 94,
+    "total_nodes": 42
   }
 }

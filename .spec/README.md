@@ -3,8 +3,8 @@
 > Generated directly from published Axiloom `knowledge` nodes (`accepted`, `superseded`, `deprecated`, `retired`). Do not hand-edit; refresh via `axiloom spec sync --commit`.
 
 - **Project:** `Haligward` (`proj_l55wt34i7pombcantpkdyridpy`)
-- **Board Sequence (`board_seq`):** `1101`
-- **Published Nodes:** `41` (`89` epistemic edges)
+- **Board Sequence (`board_seq`):** `1103`
+- **Published Nodes:** `42` (`94` epistemic edges)
 - **Artifacts:** [SPEC-COMPILED.md](./SPEC-COMPILED.md) · [spec-graph.json](./spec-graph.json) · `./specs/<KEY>.md`
 
 ## Table of Contents & Status
@@ -33,6 +33,7 @@
 | [SPEC-024](./specs/SPEC-024.md) | `spec` | `accepted` | `supported` | r3 (`rev_jlyy5anudbq4zhuejp3lelqvca`) | SPEC-024: Curator Parity Restoration (P0-1..P0-4, P1-1..P1-10, P2), Built-In Managed-Home Seeds & MCP Native Writers, Compose E2 Byte-Identity, and Gate 4 Test-LOC Amendment (HW-PARITY-001..008) |
 | [SPEC-025](./specs/SPEC-025.md) | `spec` | `accepted` | `supported` | r1 (`rev_zmi6q5v3t74n4btxmv6jmuaoay`) | SPEC-025: Abstract Seat Attachments (attachment-provider/v1), Launch Env Policy & One-Command Seat Lifecycle (HW-ATT-001..006) |
 | [SPEC-026](./specs/SPEC-026.md) | `spec` | `accepted` | `supported` | r1 (`rev_pbwuzhmjtl23iielsacxmcqqgi`) | SPEC-026: Decoupled Push Ingress (attachment-ingress/v1) & Host Attachment Resolution (HW-ATT-007..009) |
+| [SPEC-027](./specs/SPEC-027.md) | `spec` | `accepted` | `supported` | r1 (`rev_4kfkkoa3kihb45ydvyzgbfll2a`) | SPEC-027: Native Offline Profile Repository Validation (haligward profile validate-repo), Core-Shell Seam Closure & Gate-4 LOC Amendment (HW-VREPO-001..008) |
 | [REG-001](./specs/REG-001.md) | `registry` | `accepted` | `supported` | r4 (`rev_hkb5c5g3qmm5o6p4qdre2csxwa`) | REG-001: Haligward Closed Manifest Schema, Provider Role, Diagnostic & Refusal Code Registry |
 | [CONF-001](./specs/CONF-001.md) | `conformance` | `accepted` | `supported` | r4 (`rev_trsxyjwh4vi2cbxin5hcjgyg6q`) | CONF-001: Haligward Core Context, Skill, CCJ-1, SkillCheck & Managed-Home Conformance Suite (SPEC-004, SPEC-005, SPEC-006) |
 | [CONF-002](./specs/CONF-002.md) | `conformance` | `accepted` | `supported` | r4 (`rev_knxujr2jb34lkm4iklqeqme6wy`) | CONF-002: Configurable Per-Harness Credential Store Conformance Vector Suite (SPEC-009) |
