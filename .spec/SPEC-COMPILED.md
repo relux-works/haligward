@@ -1,7 +1,7 @@
 # Haligward — Unified Compiled Specification
 
 - **Project ID:** `proj_l55wt34i7pombcantpkdyridpy`
-- **Board Sequence (`board_seq`):** `1176`
+- **Board Sequence (`board_seq`):** `1178`
 - **Published Nodes:** `43` (`92` support edges)
 
 ## Table of Contents
@@ -1787,7 +1787,7 @@ The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHOULD`, and `MAY` are t
 
 ### CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)
 
-- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `unsupported` · **Depth:** `3` · **Revision:** `r5` (`rev_ayb75f7vx7gjwaasyn3gxkj7ty`)
+- **Key:** `CONF-018` · **Type:** `conformance` · **State:** `accepted` · **Support:** `supported` · **Depth:** `3` · **Revision:** `r6` (`rev_auk2k3bhsbwu2mzkeato7ekfmu`)
 - **Grounded On:** `SPEC-027`
 
 # CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)

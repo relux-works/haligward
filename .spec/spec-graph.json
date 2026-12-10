@@ -1,5 +1,5 @@
 {
-  "board_seq": 1176,
+  "board_seq": 1178,
   "edges": [
     {
       "kind": "supports",
@@ -948,10 +948,10 @@
       "entity_id": "ent_k2xbwvtsccphcqlxpiqqjq5yhu",
       "file": "specs/CONF-018.md",
       "key": "CONF-018",
-      "rev_id": "rev_ayb75f7vx7gjwaasyn3gxkj7ty",
-      "rev_no": 5,
+      "rev_id": "rev_auk2k3bhsbwu2mzkeato7ekfmu",
+      "rev_no": 6,
       "state": "accepted",
-      "support_state": "unsupported",
+      "support_state": "supported",
       "title": "CONF-018: Executable Conformance Suite for `SPEC-027` (`HW-VREPO-001..008`)",
       "type": "conformance"
     },
